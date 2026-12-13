@@ -144,9 +144,22 @@ sealed interface Frame {
     data class Computer(val botId: String, val state: String) : Frame
     data object Config : Frame
     data class Runtime(val event: RuntimeEvent) : Frame
+    data class DeviceToolRequest(
+        val requestId: String,
+        val tool: String,
+        val args: JsonObject = JsonObject(emptyMap()),
+    ) : Frame
     data class Unknown(val kind: String) : Frame
 
 }
+
+@Serializable
+data class DeviceToolResult(
+    val requestId: String,
+    val ok: Boolean,
+    val result: JsonObject? = null,
+    val error: String? = null,
+)
 
 val Frame.threadId: String?
     get() = when (this) {
@@ -219,6 +232,11 @@ object FrameSerializer : KSerializer<Frame> {
                 RuntimeEvent.serializer(),
                 objectValue.required("event"),
             ))
+            "device.tool_request" -> Frame.DeviceToolRequest(
+                requestId = objectValue.requiredString("requestId"),
+                tool = objectValue.requiredString("tool"),
+                args = objectValue["args"]?.jsonObject ?: JsonObject(emptyMap()),
+            )
             else -> Frame.Unknown(kind)
         }
     }
@@ -347,6 +365,12 @@ private fun Frame.toJsonObject(output: JsonEncoder): JsonObject = buildJsonObjec
         is Frame.Runtime -> {
             put("kind", "runtime")
             put("event", output.json.encodeToJsonElement(RuntimeEvent.serializer(), event))
+        }
+        is Frame.DeviceToolRequest -> {
+            put("kind", "device.tool_request")
+            put("requestId", requestId)
+            put("tool", tool)
+            put("args", args)
         }
         is Frame.Unknown -> put("kind", kind)
     }

@@ -8,6 +8,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.openmausbot.companion.audio.VoicePreviewPlayer
 import com.openmausbot.companion.audio.VoiceNotePlayer
 import com.openmausbot.companion.avatar.AvatarImageStore
+import com.openmausbot.companion.connector.DeviceToolDispatcher
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.discovery.NsdDiscovery
 import com.openmausbot.companion.lifecycle.AlwaysOnConnectionService
@@ -20,6 +21,7 @@ import com.openmausbot.companion.permissions.CompanionPermissions
 import com.openmausbot.companion.sharing.ShareInbox
 import com.openmausbot.companion.storage.AlwaysOnPreferences
 import com.openmausbot.companion.storage.DataStoreConnectionStore
+import com.openmausbot.companion.storage.DeviceConnectorPreferences
 import com.openmausbot.companion.storage.OnboardingPreferences
 import com.openmausbot.companion.storage.KeystoreTokenStore
 import com.openmausbot.companion.ui.FilePreviews
@@ -69,6 +71,10 @@ class OpenMausApp : Application() {
         private set
     lateinit var alwaysOn: AlwaysOnPreferences
         private set
+    lateinit var deviceConnectorPreferences: DeviceConnectorPreferences
+        private set
+    lateinit var deviceToolDispatcher: DeviceToolDispatcher
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -87,6 +93,8 @@ class OpenMausApp : Application() {
         discovery = NsdDiscovery(this)
         permissions = CompanionPermissions(this)
         onboarding = OnboardingPreferences(this)
+        deviceConnectorPreferences = DeviceConnectorPreferences(this)
+        deviceToolDispatcher = DeviceToolDispatcher(this, deviceConnectorPreferences, permissions)
         observeNetworkAvailability()
         session = Session(
             scope = appScope,
@@ -101,6 +109,7 @@ class OpenMausApp : Application() {
             },
             notificationSink = notifications,
             networkAvailable = networkAvailable,
+            deviceToolHandler = deviceToolDispatcher::dispatch,
         )
         avatars = AvatarImageStore(fetch = session::avatarData)
         voicePreview = VoicePreviewPlayer(this)

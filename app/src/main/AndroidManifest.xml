@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!--
       Background connection so completion, question, and approval notifications
       still arrive after the app is closed. remoteMessaging is the type for
@@ -218,6 +220,15 @@
             android:exported="false"
             android:foregroundServiceType="microphone"
             android:stopWithTask="true" />
+
+        <service
+            android:name=".connector.DeviceNotificationListenerService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!--
           Restarts AlwaysOnConnectionService after a reboot, only when the user

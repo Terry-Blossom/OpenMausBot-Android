@@ -1,6 +1,11 @@
 package com.openmausbot.companion.ui
 
+import android.Manifest
 import android.content.ClipData
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +62,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.openmausbot.companion.R
 import com.openmausbot.companion.core.ActivityDetail
 import com.openmausbot.companion.core.Connection
@@ -64,6 +71,8 @@ import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.storage.AppLanguage
 import com.openmausbot.companion.storage.AppThemeMode
 import com.openmausbot.companion.storage.ChatFontSize
+import com.openmausbot.companion.storage.ConnectorToolKind
+import com.openmausbot.companion.storage.DeviceConnectorPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -387,6 +396,33 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+
+            if (matches(
+                    "Android",
+                    "connector",
+                    "コネクタ",
+                    "calendar",
+                    "カレンダー",
+                    "contacts",
+                    "連絡先",
+                    "notifications",
+                    "通知",
+                    "phone",
+                    "電話",
+                    "dial",
+                    "発信",
+                )
+            ) {
+                val context = LocalContext.current
+                val connectorPrefs = remember(context, environment.deviceConnectorPreferences) {
+                    environment.deviceConnectorPreferences ?: DeviceConnectorPreferences(context)
+                }
+                AndroidConnectorSection(
+                    isJa = language == AppLanguage.JA,
+                    preferences = connectorPrefs,
+                    permissions = environment.permissions,
+                )
             }
 
             if (connection != null && matches(strings.unpairPhone, strings.removeComputer, "unpair")) {
@@ -929,4 +965,152 @@ internal fun shortenedAddress(address: String): String {
     if (address.length <= 14) return address
     val leading = minOf(20, maxOf(8, address.length - 8))
     return address.take(leading) + "…" + address.takeLast(6)
+}
+
+@Composable
+private fun AndroidConnectorSection(
+    isJa: Boolean,
+    preferences: DeviceConnectorPreferences,
+    permissions: com.openmausbot.companion.permissions.CompanionPermissions,
+) {
+    val context = LocalContext.current
+    val config by preferences.config.collectAsState()
+
+    var calendarGranted by remember { mutableStateOf(permissions.calendarGranted()) }
+    var contactsGranted by remember { mutableStateOf(permissions.contactsGranted()) }
+    var notificationAccess by remember { mutableStateOf(permissions.notificationAccessEnabled(context)) }
+
+    fun refreshPermissions() {
+        calendarGranted = permissions.calendarGranted()
+        contactsGranted = permissions.contactsGranted()
+        notificationAccess = permissions.notificationAccessEnabled(context)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshPermissions()
+    }
+
+    val calendarLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        calendarGranted = granted || permissions.calendarGranted()
+    }
+    val contactsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        contactsGranted = granted || permissions.contactsGranted()
+    }
+
+    SettingsSection(if (isJa) "Android コネクタ（試作）" else "Android Connector (Preview)") {
+        ConnectorToolRow(
+            title = if (isJa) "カレンダー読み取り" else "Calendar read",
+            subtitle = if (isJa) {
+                "権限: ${if (calendarGranted) "許可済み" else "未許可"}"
+            } else {
+                "Permission: ${if (calendarGranted) "Granted" else "Not granted"}"
+            },
+            checked = config.calendarEnabled,
+            onCheckedChange = { preferences.setEnabled(ConnectorToolKind.CALENDAR, it) },
+            actionLabel = if (!calendarGranted) {
+                if (isJa) "権限を許可" else "Grant permission"
+            } else {
+                null
+            },
+            onActionClick = { calendarLauncher.launch(Manifest.permission.READ_CALENDAR) },
+        )
+
+        ConnectorToolRow(
+            title = if (isJa) "連絡先検索" else "Contacts search",
+            subtitle = if (isJa) {
+                "権限: ${if (contactsGranted) "許可済み" else "未許可"}"
+            } else {
+                "Permission: ${if (contactsGranted) "Granted" else "Not granted"}"
+            },
+            checked = config.contactsEnabled,
+            onCheckedChange = { preferences.setEnabled(ConnectorToolKind.CONTACTS, it) },
+            actionLabel = if (!contactsGranted) {
+                if (isJa) "権限を許可" else "Grant permission"
+            } else {
+                null
+            },
+            onActionClick = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) },
+        )
+
+        ConnectorToolRow(
+            title = if (isJa) "直近の通知一覧" else "Recent notifications",
+            subtitle = if (isJa) {
+                "通知アクセス: ${if (notificationAccess) "有効" else "無効"}（通知アクセス権限が必要です）"
+            } else {
+                "Notification access: ${if (notificationAccess) "Enabled" else "Disabled"} (notification access permission required)"
+            },
+            checked = config.notificationsEnabled,
+            onCheckedChange = { preferences.setEnabled(ConnectorToolKind.NOTIFICATIONS, it) },
+            actionLabel = if (isJa) "設定を開く" else "Open settings",
+            onActionClick = {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }
+            },
+        )
+
+        ConnectorToolRow(
+            title = if (isJa) "電話の発信画面" else "Phone dialer",
+            subtitle = if (isJa) {
+                "発信画面を開くだけです（自動発信はしません）。アプリが開いているときのみ動作します。"
+            } else {
+                "Only opens the dialer screen (never auto-calls). Works only while the app is open."
+            },
+            checked = config.phoneDialEnabled,
+            onCheckedChange = { preferences.setEnabled(ConnectorToolKind.PHONE_DIAL, it) },
+        )
+    }
+}
+
+@Composable
+private fun ConnectorToolRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+            )
+        }
+        if (actionLabel != null && onActionClick != null) {
+            TextButton(onClick = onActionClick) {
+                Text(actionLabel)
+            }
+        }
+    }
 }

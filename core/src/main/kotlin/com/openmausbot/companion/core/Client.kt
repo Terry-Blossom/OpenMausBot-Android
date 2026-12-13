@@ -1007,6 +1007,11 @@ class CompanionClient(
     suspend fun shareTask(botId: String, threadId: String): ShareTaskResponse =
         send(makeRequest("POST", "/api/bots/${segment(botId)}/tasks/${segment(threadId)}/share"))
 
+    suspend fun submitDeviceToolResult(result: DeviceToolResult) {
+        val body = CompanionJson.encodeToJsonElement(DeviceToolResult.serializer(), result).jsonObject
+        sendUnit(makeRequest("POST", "/api/device/tool-result", body = body))
+    }
+
     fun events(since: String?, screens: Boolean = false): Flow<StreamFrame> {
         val query = buildList {
             add("screens" to if (screens) "on" else "off")

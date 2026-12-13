@@ -80,6 +80,8 @@ class Session(
     private val afterAttachmentDownload: suspend () -> Unit = {},
     /** Connectivity signal; when false, reconnect waits for a network instead of polling. */
     private val networkAvailable: StateFlow<Boolean> = MutableStateFlow(true),
+    /** Optional handler for server-initiated device tool requests; null returns not-configured. */
+    private val deviceToolHandler: (suspend (Frame.DeviceToolRequest) -> DeviceToolResult)? = null,
 ) {
     sealed interface Status {
         data object Unpaired : Status
@@ -882,6 +884,26 @@ class Session(
                                 _status.value = Status.Live
                                 promoteWorkingRoute()
                                 refreshConnectionMetadata(activeClient)
+                            }
+                            is Frame.DeviceToolRequest -> {
+                                scope.launch {
+                                    val result = runCatching {
+                                        deviceToolHandler?.invoke(payload)
+                                            ?: DeviceToolResult(
+                                                requestId = payload.requestId,
+                                                ok = false,
+                                                error = "Device tool handler is not configured",
+                                            )
+                                    }.getOrElse { error ->
+                                        DeviceToolResult(
+                                            requestId = payload.requestId,
+                                            ok = false,
+                                            error = error.message ?: "Device tool execution failed",
+                                        )
+                                    }
+                                    runCatching { activeClient.submitDeviceToolResult(result) }
+                                }
+                                _state.update { it.advance(frame.seq) }
                             }
                             else -> {
                                 _state.update { it.apply(frame) }

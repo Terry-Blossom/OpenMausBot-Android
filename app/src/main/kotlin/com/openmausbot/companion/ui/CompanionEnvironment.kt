@@ -14,6 +14,7 @@ import com.openmausbot.companion.permissions.CompanionPermissions
 import com.openmausbot.companion.sharing.ShareInbox
 import com.openmausbot.companion.storage.OnboardingPreferences
 import com.openmausbot.companion.storage.ChatPreferences
+import com.openmausbot.companion.storage.DeviceConnectorPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -137,6 +138,8 @@ class CompanionEnvironment(
     val alwaysOnEnabled: StateFlow<Boolean>,
     /** Flips the always-on setting and starts/stops the service to match. */
     val onToggleAlwaysOn: () -> Unit,
+    /** Opt-in toggles for Android Connector tools. */
+    val deviceConnectorPreferences: DeviceConnectorPreferences? = null,
 )
 
 val LocalCompanion = staticCompositionLocalOf<CompanionEnvironment> {

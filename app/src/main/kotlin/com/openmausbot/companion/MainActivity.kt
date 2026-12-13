@@ -196,6 +196,7 @@ class MainActivity : ComponentActivity() {
             shareInbox = app.shareInbox,
             alwaysOnEnabled = app.alwaysOn.enabled,
             onToggleAlwaysOn = ::toggleAlwaysOn,
+            deviceConnectorPreferences = app.deviceConnectorPreferences,
         )
 
         handleIntent(intent)
