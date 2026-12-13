@@ -7,6 +7,7 @@ import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.OptionCard
 import com.openmausbot.companion.core.PendingApproval
 import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.chatSummaries
 import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -147,6 +148,26 @@ class RosterLayoutTest {
         } finally {
             Locale.setDefault(original)
         }
+    }
+
+    @Test
+    fun `department group chats appear in sidebarSections and search rosterThreadRows`() {
+        val deptRoom = room(id = "room-dept").copy(name = "Launch Sync", section = "Research")
+        val generalRoom = room(id = "room-gen").copy(name = "General")
+        val state = CompanionState(
+            bots = listOf(bot(id = "bot-1").copy(section = "Research")),
+            rooms = listOf(deptRoom, generalRoom),
+        )
+
+        val sections = state.sidebarSections
+        assertEquals(1, sections.size)
+        assertEquals("Research", sections.single().name)
+        assertEquals(listOf("room-dept"), sections.single().channels.map { it.id })
+        assertTrue(deptRoom.isDepartmentGroupChat())
+
+        val summaries = state.chatSummaries()
+        val searchHits = rosterThreadRows(summaries, "Launch")
+        assertEquals(listOf("room-dept"), searchHits.map { it.id })
     }
 }
 

@@ -189,9 +189,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
     // Only a search has rows to filter; the unsearched roster is assembled
     // section by section below.
     val rows = remember(summaries, query, state.queuedThreadIds) {
-        rosterThreadRows(summaries, query, state.queuedThreadIds).filter { summary ->
-            (summary.chat as? Chat.RoomChat)?.room?.isDepartmentGroupChat() != true
-        }
+        rosterThreadRows(summaries, query, state.queuedThreadIds)
     }
     val approvals = remember(state) { state.pendingApprovals }
     val waiting = remember(state, approvals) { RosterLayout.waitingChats(state, approvals) }
@@ -454,10 +452,11 @@ fun RosterScreen(navigator: CompanionNavigator) {
                     }
                     items(generalChannels, key = { "general-room-${it.id}" }) { row(it) }
 
-                    // Desktop sidebar sections (departments): header, then section chiefs and bots (no per-department channels).
+                    // Desktop sidebar sections (departments): header, then section chiefs, bots, and channels.
                     state.sidebarSections.forEach { section ->
                         val inSection = section.chiefs.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] } +
-                            section.bots.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] }
+                            section.bots.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] } +
+                            section.channels.filter { it.isDepartmentGroupChat() }.mapNotNull { summariesById[it.id] }
                         if (inSection.isNotEmpty()) {
                             val collapsed = section.id in collapsedSections
                             item(key = "section-header-${section.id}") {

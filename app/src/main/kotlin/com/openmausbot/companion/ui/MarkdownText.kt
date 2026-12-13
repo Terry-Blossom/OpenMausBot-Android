@@ -14,11 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,8 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.unit.Dp
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -51,6 +59,8 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openmausbot.companion.R
+import com.openmausbot.companion.core.LocalMessageLink
 import com.openmausbot.companion.core.Markdown
 import com.openmausbot.companion.core.MarkdownBlock
 
@@ -107,6 +117,7 @@ private fun MarkdownBlockView(block: MarkdownBlock, tail: Boolean) {
     val muted = secondaryTint
     val chatFontSize = LocalChatFontSize.current
     val textDecoration = LocalMarkdownTextDecoration.current
+    val linkInlineContent = rememberLinkInlineContent(markdownLinkColor())
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         fontSize = chatFontSize.fontSp.sp,
         lineHeight = chatFontSize.lineHeightSp.sp,
@@ -114,7 +125,7 @@ private fun MarkdownBlockView(block: MarkdownBlock, tail: Boolean) {
     )
     when (block) {
         is MarkdownBlock.Paragraph ->
-            Text(inline(block.text, tail, muted), style = bodyStyle)
+            Text(inline(block.text, tail, muted), style = bodyStyle, inlineContent = linkInlineContent)
 
         is MarkdownBlock.Heading ->
             // Three sizes, not six. A chat bubble is not a document, and an h4
@@ -128,12 +139,13 @@ private fun MarkdownBlockView(block: MarkdownBlock, tail: Boolean) {
                 },
                 fontWeight = FontWeight.SemiBold,
                 textDecoration = textDecoration,
+                inlineContent = linkInlineContent,
                 modifier = Modifier.padding(top = 2.dp),
             )
 
-        is MarkdownBlock.Bullet -> MarkerRow("•", block.indent, block.text, tail, muted)
+        is MarkdownBlock.Bullet -> MarkerRow("•", block.indent, block.text, tail, muted, linkInlineContent)
 
-        is MarkdownBlock.Ordered -> MarkerRow("${block.number}.", block.indent, block.text, tail, muted)
+        is MarkdownBlock.Ordered -> MarkerRow("${block.number}.", block.indent, block.text, tail, muted, linkInlineContent)
 
         is MarkdownBlock.Quote ->
             Row(
@@ -146,7 +158,7 @@ private fun MarkdownBlockView(block: MarkdownBlock, tail: Boolean) {
                         .fillMaxHeight()
                         .background(muted.copy(alpha = 0.4f), RoundedCornerShape(1.5.dp)),
                 )
-                Text(inline(block.text, tail, muted), style = bodyStyle, color = muted)
+                Text(inline(block.text, tail, muted), style = bodyStyle, color = muted, inlineContent = linkInlineContent)
             }
 
         is MarkdownBlock.Code -> MarkdownCodeBlock(
@@ -273,6 +285,7 @@ private fun MarkdownTableBlock(
     rows: List<List<String>>,
     muted: Color,
 ) {
+    val linkInlineContent = rememberLinkInlineContent(markdownLinkColor())
     val colCount = headers.size.coerceAtLeast(1)
     val colWidths = remember(headers, rows) {
         List(colCount) { col ->
@@ -306,6 +319,7 @@ private fun MarkdownTableBlock(
                             fontWeight = FontWeight.SemiBold,
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
+                        inlineContent = linkInlineContent,
                         modifier = Modifier
                             .width(colWidths[col])
                             .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -332,6 +346,7 @@ private fun MarkdownTableBlock(
                                 lineHeight = 19.sp,
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
+                            inlineContent = linkInlineContent,
                             modifier = Modifier
                                 .width(colWidths[col])
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -347,7 +362,14 @@ private fun MarkdownTableBlock(
 }
 
 @Composable
-private fun MarkerRow(symbol: String, indent: Int, text: String, tail: Boolean, muted: Color) {
+private fun MarkerRow(
+    symbol: String,
+    indent: Int,
+    text: String,
+    tail: Boolean,
+    muted: Color,
+    linkInlineContent: Map<String, InlineTextContent>,
+) {
     val chatFontSize = LocalChatFontSize.current
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         fontSize = chatFontSize.fontSp.sp,
@@ -365,13 +387,77 @@ private fun MarkerRow(symbol: String, indent: Int, text: String, tail: Boolean, 
             color = muted,
             modifier = Modifier.widthIn(min = 16.dp),
         )
-        Text(inline(text, tail, muted), style = bodyStyle)
+        Text(inline(text, tail, muted), style = bodyStyle, inlineContent = linkInlineContent)
     }
 }
 
+private const val INLINE_EYE_ID = "link-eye"
+private const val INLINE_DOWNLOAD_ID = "link-download"
+
+private val PREVIEWABLE_EXTENSIONS = setOf(
+    "html", "htm", "md", "markdown", "pdf", "txt", "json", "xml", "yaml", "yml",
+    "toml", "ini", "cfg", "conf", "log", "csv", "tsv", "rtf",
+    "kt", "kts", "java", "ts", "tsx", "js", "jsx", "py", "rb", "go", "rs",
+    "c", "cpp", "h", "hpp", "cs", "swift", "sh", "bash", "zsh", "ps1", "sql",
+    "css", "scss", "less", "vue", "svelte", "php", "r", "dart", "lua", "pl",
+    "ex", "exs", "clj", "scala", "gradle", "properties", "env",
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif",
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+)
+
+internal fun isPreviewableDesktopFile(path: String): Boolean {
+    val name = path.substringAfterLast('/').substringAfterLast('\\')
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return ext in PREVIEWABLE_EXTENSIONS
+}
+
+@Composable
+private fun markdownLinkColor(): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) Color(0xFF7DC0FF) else Color(0xFF005BBC)
+}
+
+@Composable
+private fun rememberLinkInlineContent(linkColor: Color): Map<String, InlineTextContent> =
+    remember(linkColor) {
+        val placeholder = Placeholder(
+            width = 14.sp,
+            height = 12.sp,
+            placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+        )
+        mapOf(
+            INLINE_EYE_ID to InlineTextContent(placeholder) {
+                Box(
+                    modifier = Modifier.padding(start = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_eye),
+                        contentDescription = null,
+                        tint = linkColor,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            },
+            INLINE_DOWNLOAD_ID to InlineTextContent(placeholder) {
+                Box(
+                    modifier = Modifier.padding(start = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_download),
+                        contentDescription = null,
+                        tint = linkColor,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            },
+        )
+    }
+
 @Composable
 private fun inline(text: String, tail: Boolean, muted: Color): AnnotatedString {
-    val linkColor = MaterialTheme.colorScheme.primary
+    val linkColor = markdownLinkColor()
     val opener = LocalLinkOpener.current
     return buildAnnotatedString {
         for (span in InlineMarkdown.parse(text)) {
@@ -388,6 +474,7 @@ private fun inline(text: String, tail: Boolean, muted: Color): AnnotatedString {
             if (url == null) {
                 withStyle(style) { append(span.text) }
             } else {
+                val resolved = LocalMessageLink.resolve(url)
                 withLink(
                     LinkAnnotation.Url(
                         url,
@@ -400,7 +487,15 @@ private fun inline(text: String, tail: Boolean, muted: Color): AnnotatedString {
                         // With an opener the UriHandler is never consulted.
                         linkInteractionListener = opener?.let { open -> LinkInteractionListener { open(url) } },
                     ),
-                ) { append(span.text) }
+                ) {
+                    append(span.text)
+                    if (resolved is LocalMessageLink.DesktopFile) {
+                        appendInlineContent(
+                            id = if (isPreviewableDesktopFile(resolved.path)) INLINE_EYE_ID else INLINE_DOWNLOAD_ID,
+                            alternateText = " ",
+                        )
+                    }
+                }
             }
         }
         appendCaret(tail, muted)

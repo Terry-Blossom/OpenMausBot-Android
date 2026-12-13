@@ -101,4 +101,22 @@ class MarkdownLinkTapTest {
             tapLink("see <https://example.com/a> now", "see https://example.com/a now", 0.5f),
         )
     }
+
+    @Test
+    fun `a bare local windows path tap opens the path`() {
+        val path = """C:\a\b.txt"""
+        assertEquals(
+            listOf(path),
+            tapLink("see $path now", "see $path  now", 0.5f),
+        )
+    }
+
+    @Test
+    fun `an inline code local windows path tap opens the path`() {
+        val path = """C:\a\b.txt"""
+        assertEquals(
+            listOf(path),
+            tapLink("see `$path` now", "see $path  now", 0.5f),
+        )
+    }
 }

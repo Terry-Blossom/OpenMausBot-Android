@@ -52,6 +52,23 @@ object InlineMarkdown {
         while (index < source.length) {
             val character = source[index]
 
+            // UNC paths (`\\server\share\file`) start with `\\`, which would otherwise
+            // be consumed as an escaped backslash below.
+            if (link == null &&
+                character == '\\' &&
+                index + 1 < source.length &&
+                source[index + 1] == '\\' &&
+                autolinkBoundary(source, index)
+            ) {
+                val auto = bareUncPath(source, index)
+                if (auto != null) {
+                    flush()
+                    out += InlineSpan(auto.text, styles, auto.url)
+                    index = auto.end + 1
+                    continue
+                }
+            }
+
             // Escapes first: a backslashed punctuation mark is that character.
             if (character == '\\' && index + 1 < source.length && source[index + 1] in ESCAPABLE) {
                 buffer.append(source[index + 1])
@@ -64,10 +81,11 @@ object InlineMarkdown {
                 val close = findCodeClose(source, index + fence, fence)
                 if (close >= 0) {
                     flush()
+                    val codeText = stripCodeSpacing(source.substring(index + fence, close))
                     out += InlineSpan(
-                        stripCodeSpacing(source.substring(index + fence, close)),
+                        codeText,
                         styles + InlineStyle.CODE,
-                        link,
+                        link ?: localPathInCodeSpan(codeText),
                     )
                     index = close + fence
                     continue
@@ -155,11 +173,15 @@ object InlineMarkdown {
                     continue
                 }
             }
-            if (link == null &&
-                (character == 'h' || character == 'H' || character == 'w' || character == 'W') &&
-                autolinkBoundary(source, index)
-            ) {
-                val auto = bareAutolink(source, index)
+            if (link == null && autolinkBoundary(source, index)) {
+                val auto = when {
+                    character == 'h' || character == 'H' || character == 'w' || character == 'W' ||
+                        character == 'f' || character == 'F' ->
+                        bareAutolink(source, index) ?: bareWindowsPath(source, index)
+                    character.isLetter() && character.code < 128 -> bareWindowsPath(source, index)
+                    character == '/' -> barePosixPath(source, index)
+                    else -> null
+                }
                 if (auto != null) {
                     flush()
                     out += InlineSpan(auto.text, styles, auto.url)
@@ -392,12 +414,66 @@ object InlineMarkdown {
      */
     private fun bareAutolink(source: String, from: Int): Autolink? {
         val www = source.regionMatches(from, "www.", 0, 4, ignoreCase = true)
+        val file = source.regionMatches(from, "file://", 0, 7, ignoreCase = true)
         val schemeLength = when {
             source.regionMatches(from, "https://", 0, 8, ignoreCase = true) -> 8
             source.regionMatches(from, "http://", 0, 7, ignoreCase = true) -> 7
+            file -> 7
             www -> 4
             else -> return null
         }
+        val end = scanAutolinkEnd(source, from)
+        val text = source.substring(from, end)
+        if (file) {
+            if (text.length <= schemeLength) return null
+            return Autolink(text, text, end - 1)
+        }
+        val host = text.substring(schemeLength).takeWhile { it != '/' && it != '?' && it != '#' }
+        if (host.isEmpty()) return null
+        // `www.` alone is not a host: GFM wants a further dot in the domain.
+        if (www && '.' !in text.substring(4).takeWhile { it != '/' && it != '?' && it != '#' }) return null
+        return Autolink(text, if (www) "https://$text" else text, end - 1)
+    }
+
+    private fun bareWindowsPath(source: String, from: Int): Autolink? {
+        if (from + 2 >= source.length) return null
+        val drive = source[from]
+        if (!drive.isLetter() || drive.code >= 128 || source[from + 1] != ':' || source[from + 2] != '\\') {
+            return null
+        }
+        val end = scanAutolinkEnd(source, from)
+        val text = source.substring(from, end)
+        if (!WINDOWS_PATH_REGEX.matches(text)) return null
+        return Autolink(text, text, end - 1)
+    }
+
+    private fun barePosixPath(source: String, from: Int): Autolink? {
+        if (from + 1 >= source.length || source[from] != '/' || source[from + 1] == '/') return null
+        val end = scanAutolinkEnd(source, from)
+        val text = source.substring(from, end)
+        if (!POSIX_PATH_REGEX.matches(text)) return null
+        return Autolink(text, text, end - 1)
+    }
+
+    private fun bareUncPath(source: String, from: Int): Autolink? {
+        if (from + 2 >= source.length || source[from] != '\\' || source[from + 1] != '\\' || source[from + 2] == '\\') {
+            return null
+        }
+        val end = scanAutolinkEnd(source, from)
+        val text = source.substring(from, end)
+        if (!UNC_PATH_REGEX.matches(text)) return null
+        return Autolink(text, text, end - 1)
+    }
+
+    private fun localPathInCodeSpan(text: String): String? = when {
+        WINDOWS_PATH_REGEX.matches(text) -> text
+        POSIX_PATH_REGEX.matches(text) -> text
+        UNC_PATH_REGEX.matches(text) -> text
+        text.startsWith("file://", ignoreCase = true) && text.length > 7 && text.none(Char::isWhitespace) -> text
+        else -> null
+    }
+
+    private fun scanAutolinkEnd(source: String, from: Int): Int {
         var end = from
         while (end < source.length && !isAutolinkStop(source[end])) end += 1
         // Sentence punctuation and brackets unbalanced within the run belong
@@ -412,28 +488,27 @@ object InlineMarkdown {
                 else -> break
             }
         }
-        val text = source.substring(from, end)
-        val host = text.substring(schemeLength).takeWhile { it != '/' && it != '?' && it != '#' }
-        if (host.isEmpty()) return null
-        // `www.` alone is not a host: GFM wants a further dot in the domain.
-        if (www && '.' !in text.substring(4).takeWhile { it != '/' && it != '?' && it != '#' }) return null
-        return Autolink(text, if (www) "https://$text" else text, end - 1)
+        return end
     }
 
     /** `<https://…>` — the brackets are syntax, so the run shows the URL itself. */
     private fun angleAutolink(source: String, from: Int): Autolink? {
         val start = from + 1
+        val file = source.regionMatches(start, "file://", 0, 7, ignoreCase = true)
         val schemeLength = when {
             source.regionMatches(start, "https://", 0, 8, ignoreCase = true) -> 8
             source.regionMatches(start, "http://", 0, 7, ignoreCase = true) -> 7
+            file -> 7
             else -> return null
         }
         var end = start
         while (end < source.length && source[end] != '>' && !isAutolinkStop(source[end])) end += 1
         if (end >= source.length || source[end] != '>' || end <= start + schemeLength) return null
         val text = source.substring(start, end)
-        val host = text.substring(schemeLength).takeWhile { it != '/' && it != '?' && it != '#' }
-        if (host.isEmpty()) return null
+        if (!file) {
+            val host = text.substring(schemeLength).takeWhile { it != '/' && it != '?' && it != '#' }
+            if (host.isEmpty()) return null
+        }
         return Autolink(text, text, end)
     }
 
@@ -466,6 +541,9 @@ object InlineMarkdown {
     private val AUTOLINK_OPENERS = setOf('(', '[', '{', '"', '\'', '*', '_', '~', '`', '「', '『', '（', '【')
     private val AUTOLINK_STOPS = setOf('、', '。', '，', '．', '：', '；', '！', '？', '「', '」', '『', '』', '（', '）', '【', '】', '・')
     private val AUTOLINK_TRAILING_PUNCTUATION = setOf('?', '!', '.', ',', ':', '*', '_', '~', '"', '\'')
+    private val POSIX_PATH_REGEX = Regex("^/(?:[^\\s/][^/]*/)+[^/]+$")
+    private val WINDOWS_PATH_REGEX = Regex("^[A-Za-z]:\\\\(?:[^\\\\]+\\\\?)+$")
+    private val UNC_PATH_REGEX = Regex("^\\\\\\\\[^\\\\]+(?:\\\\[^\\\\]+)+$")
 
     /**
      * The index just past a title beginning at [from], or null when it never

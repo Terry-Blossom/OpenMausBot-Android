@@ -536,4 +536,75 @@ class InlineMarkdownTest {
         val spans = InlineMarkdown.parse("**a** `b` ~~c~~ [d](https://e) _f_")
         assertTrue(spans.all { it.text.isNotEmpty() })
     }
+
+    @Test
+    fun `bare windows path in plain text is detected as a link`() {
+        val path = """C:\Users\yotsu\.openmausbot\workspaces\d81a8341-0177-4e91-9dc4-3ea45d006d20\wiki-news\site\2026-12-13\reader.html"""
+        val spans = InlineMarkdown.parse("Open $path.")
+        assertEquals("Open ", spans[0].text)
+        assertNull(spans[0].link)
+        assertEquals(path, spans[1].text)
+        assertEquals(path, spans[1].link)
+        assertEquals(".", spans[2].text)
+        assertNull(spans[2].link)
+    }
+
+    @Test
+    fun `windows path inside inline code preserves code style and sets link`() {
+        val path = """C:\Users\yotsu\.openmausbot\workspaces\d81a8341-0177-4e91-9dc4-3ea45d006d20\wiki-news\site\2026-12-13\reader.html"""
+        val spans = InlineMarkdown.parse("See `$path` now")
+        assertEquals("See ", spans[0].text)
+        assertNull(spans[0].link)
+        assertEquals(path, spans[1].text)
+        assertEquals(setOf(InlineStyle.CODE), spans[1].styles)
+        assertEquals(path, spans[1].link)
+        assertEquals(" now", spans[2].text)
+        assertNull(spans[2].link)
+    }
+
+    @Test
+    fun `posix path in plain text and inline code is detected as a link`() {
+        val path = "/Users/yotsu/docs/report.md"
+        val bare = InlineMarkdown.parse("See $path for details")
+        assertEquals(path, bare[1].text)
+        assertEquals(path, bare[1].link)
+
+        val code = InlineMarkdown.parse("See `$path` for details")
+        assertEquals(path, code[1].text)
+        assertEquals(setOf(InlineStyle.CODE), code[1].styles)
+        assertEquals(path, code[1].link)
+
+        // Single-segment slash tokens like `/help` are not treated as file paths.
+        val slashCmd = InlineMarkdown.parse("Run `/help` or /status")
+        assertTrue(slashCmd.all { it.link == null })
+    }
+
+    @Test
+    fun `unc path in plain text and inline code is detected as a link`() {
+        val path = """\\fileserver\shared\reports\q4.xlsx"""
+        val bare = InlineMarkdown.parse("Open $path now")
+        assertEquals(path, bare[1].text)
+        assertEquals(path, bare[1].link)
+
+        val code = InlineMarkdown.parse("Open `$path` now")
+        assertEquals(path, code[1].text)
+        assertEquals(setOf(InlineStyle.CODE), code[1].styles)
+        assertEquals(path, code[1].link)
+    }
+
+    @Test
+    fun `file url in plain text angle brackets and inline code is detected as a link`() {
+        val url = "file:///Users/yotsu/site/reader.html"
+        assertEquals(url, InlineMarkdown.parse("Open $url.")[1].link)
+        assertEquals(url, InlineMarkdown.parse("Open <$url>")[1].link)
+        val code = InlineMarkdown.parse("`$url`").single()
+        assertEquals(setOf(InlineStyle.CODE), code.styles)
+        assertEquals(url, code.link)
+    }
+
+    @Test
+    fun `external http and https links are detected`() {
+        val http = InlineMarkdown.parse("Visit http://example.com/a and https://example.org/b.")
+        assertEquals(listOf("http://example.com/a", "https://example.org/b"), http.mapNotNull { it.link })
+    }
 }
