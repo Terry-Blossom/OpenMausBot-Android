@@ -71,6 +71,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -1816,15 +1818,19 @@ fun WorkingBubble(
     // the way MausAvatar does, so turning it off mid-turn stops the shimmer on
     // the next frame. Still, the label simply sits at full strength.
     var moving by remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(true) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
         val durationScale = coroutineContext[MotionDurationScale]
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            snapshotFlow { (durationScale?.scaleFactor ?: 1f) > 0f }
+            snapshotFlow { shown && (durationScale?.scaleFactor ?: 1f) > 0f }
                 .collectLatest { live ->
                     moving = live
                     if (!live) return@collectLatest
-                    while (true) withFrameNanos(clock.onFrame)
+                    while (true) {
+                        withFrameNanos(clock.onFrame)
+                        delay(MausFrameClock.FRAME_INTERVAL_MILLIS)
+                    }
                 }
         }
     }
@@ -1852,7 +1858,11 @@ fun WorkingBubble(
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     // The reference's live line: the bot's face, then a line of status whose
     // light sweeps left to right — no bubble, nothing that becomes the reply.
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { shown = !it.boundsInWindow().isEmpty },
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

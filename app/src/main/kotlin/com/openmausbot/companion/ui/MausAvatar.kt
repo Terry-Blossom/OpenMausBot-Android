@@ -47,6 +47,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 /**
@@ -234,7 +235,10 @@ internal fun MausAvatar(
                 .collectLatest { live ->
                     moving = live
                     if (!live) return@collectLatest
-                    while (true) withFrameNanos(clock.onFrame)
+                    while (true) {
+                        withFrameNanos(clock.onFrame)
+                        delay(MausFrameClock.FRAME_INTERVAL_MILLIS)
+                    }
                 }
         }
     }
@@ -334,6 +338,10 @@ internal class MausFrameClock {
             published = elapsed
             nanos.longValue = elapsed
         }
+    }
+
+    companion object {
+        const val FRAME_INTERVAL_MILLIS = 34L
     }
 }
 

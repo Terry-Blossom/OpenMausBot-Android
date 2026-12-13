@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -76,6 +78,8 @@ class Session(
     },
     /** Test seam for the handoff between a completed transfer and its caller. */
     private val afterAttachmentDownload: suspend () -> Unit = {},
+    /** Connectivity signal; when false, reconnect waits for a network instead of polling. */
+    private val networkAvailable: StateFlow<Boolean> = MutableStateFlow(true),
 ) {
     sealed interface Status {
         data object Unpaired : Status
@@ -140,6 +144,11 @@ class Session(
     private var endpointRefreshJob: Job? = null
     private var streamGeneration = 0
     private var reconnectDelaySeconds: Long = 0
+    @Volatile
+    private var inBackground: Boolean = false
+    @Volatile
+    private var sleepingForReconnect: Boolean = false
+    private val reconnectWakeup = Channel<Unit>(Channel.CONFLATED)
     private var screenWatchers = 0
     private val gate = Mutex()
     private val notificationGate = Mutex()
@@ -579,6 +588,21 @@ class Session(
         _pairingInvite.value = null
     }
 
+    /**
+     * Updates foreground/background state so background reconnects back off longer
+     * to save radio and CPU power, while returning to the foreground wakes any
+     * sleeping backoff immediately.
+     */
+    fun setBackground(background: Boolean) {
+        inBackground = background
+        if (!background) {
+            reconnectDelaySeconds = 0
+            if (sleepingForReconnect) {
+                reconnectWakeup.trySend(Unit)
+            }
+        }
+    }
+
     /** Called when the app comes to the front, and once at launch. */
     fun connect() {
         scope.launch {
@@ -894,10 +918,42 @@ class Session(
             if (advancedToUntriedRoute) {
                 // Initial route pass: fail over to an untried route without exponential backoff.
                 delay(50)
+            } else if (!networkAvailable.value) {
+                // No active network: suspend until connectivity returns rather than
+                // waking the radio on a timer.
+                reconnectDelaySeconds = 0
+                sleepingForReconnect = true
+                try {
+                    networkAvailable.first { it }
+                } finally {
+                    sleepingForReconnect = false
+                }
             } else {
                 initialPass = false
-                reconnectDelaySeconds = if (reconnectDelaySeconds == 0L) 1L else minOf(reconnectDelaySeconds * 2, 15L)
-                delay(reconnectDelaySeconds * 1_000)
+                val maxDelay = if (inBackground) {
+                    BACKGROUND_MAX_RECONNECT_DELAY_SECONDS
+                } else {
+                    FOREGROUND_MAX_RECONNECT_DELAY_SECONDS
+                }
+                reconnectDelaySeconds = if (reconnectDelaySeconds == 0L) 1L else minOf(reconnectDelaySeconds * 2, maxDelay)
+                reconnectWakeup.tryReceive()
+                sleepingForReconnect = true
+                try {
+                    withTimeoutOrNull(reconnectDelaySeconds * 1_000) {
+                        reconnectWakeup.receive()
+                    }
+                } finally {
+                    sleepingForReconnect = false
+                }
+                if (!networkAvailable.value && currentCoroutineContext().isActive) {
+                    reconnectDelaySeconds = 0
+                    sleepingForReconnect = true
+                    try {
+                        networkAvailable.first { it }
+                    } finally {
+                        sleepingForReconnect = false
+                    }
+                }
             }
         }
     }
@@ -2573,6 +2629,8 @@ class Session(
     }
 
     companion object {
+        const val FOREGROUND_MAX_RECONNECT_DELAY_SECONDS = 15L
+        const val BACKGROUND_MAX_RECONNECT_DELAY_SECONDS = 120L
         const val STORAGE_UNAVAILABLE_MESSAGE =
             "This phone couldn't read its saved connection just now."
         const val SPENT_QR_MESSAGE =

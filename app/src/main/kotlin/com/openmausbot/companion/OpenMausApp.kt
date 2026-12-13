@@ -1,6 +1,9 @@
 package com.openmausbot.companion
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.openmausbot.companion.audio.VoicePreviewPlayer
 import com.openmausbot.companion.audio.VoiceNotePlayer
@@ -24,6 +27,7 @@ import com.openmausbot.companion.ui.UiPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -35,6 +39,7 @@ import kotlinx.coroutines.launch
 class OpenMausApp : Application() {
     private val appJob = SupervisorJob()
     val appScope = CoroutineScope(appJob + Dispatchers.Main.immediate)
+    private val networkAvailable = MutableStateFlow(true)
 
     lateinit var session: Session
         private set
@@ -82,6 +87,7 @@ class OpenMausApp : Application() {
         discovery = NsdDiscovery(this)
         permissions = CompanionPermissions(this)
         onboarding = OnboardingPreferences(this)
+        observeNetworkAvailability()
         session = Session(
             scope = appScope,
             connectionStore = DataStoreConnectionStore(this),
@@ -94,6 +100,7 @@ class OpenMausApp : Application() {
                     ?: android.os.Build.MODEL
             },
             notificationSink = notifications,
+            networkAvailable = networkAvailable,
         )
         avatars = AvatarImageStore(fetch = session::avatarData)
         voicePreview = VoicePreviewPlayer(this)
@@ -133,6 +140,36 @@ class OpenMausApp : Application() {
                     AlwaysOnConnectionService.start(this@OpenMausApp)
                 }
             }
+        }
+    }
+
+    private fun observeNetworkAvailability() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val hasNetwork = runCatching {
+            val active = cm.activeNetwork
+            val caps = active?.let(cm::getNetworkCapabilities)
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }.getOrDefault(true)
+        networkAvailable.value = hasNetwork
+
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    networkAvailable.value = true
+                }
+
+                override fun onLost(network: Network) {
+                    val active = cm.activeNetwork
+                    val caps = active?.let(cm::getNetworkCapabilities)
+                    networkAvailable.value =
+                        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    networkAvailable.value =
+                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+            })
         }
     }
 }

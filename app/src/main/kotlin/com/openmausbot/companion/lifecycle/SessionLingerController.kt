@@ -84,6 +84,7 @@ class SessionLingerController(
 
     override fun onStart(owner: LifecycleOwner) {
         foreground = true
+        session.setBackground(false)
         // Invalidate before stopping the anchor: the resulting onDestroy must
         // not be able to disconnect the stream we are about to keep.
         val closing = openToken
@@ -98,6 +99,7 @@ class SessionLingerController(
 
     override fun onStop(owner: LifecycleOwner) {
         foreground = false
+        session.setBackground(true)
         // AlwaysOnConnectionService is already holding the process open for as
         // long as the user left it enabled — this window would only ever be
         // redundant (service still running) or premature (service between

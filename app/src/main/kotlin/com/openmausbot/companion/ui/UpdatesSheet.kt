@@ -405,7 +405,12 @@ private fun UpdateRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        ChatAvatar(chat = update.chat, size = 40.dp, state = face)
+        ChatAvatar(
+            chat = update.chat,
+            size = 40.dp,
+            state = face,
+            animated = face != MausState.IDLE,
+        )
 
         Column(
             modifier = Modifier.weight(1f),
