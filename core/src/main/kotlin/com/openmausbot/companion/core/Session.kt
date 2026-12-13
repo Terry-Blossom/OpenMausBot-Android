@@ -2629,6 +2629,31 @@ class Session(
         }
     }
 
+    suspend fun registerPhoneSelf(registration: PhoneRegistration) {
+        val activeClient = client ?: throw APIError.Transport("Not connected.")
+        activeClient.putPhoneSelf(registration)
+    }
+
+    suspend fun unregisterPhoneSelf() {
+        val activeClient = client ?: return
+        activeClient.deletePhoneSelf()
+    }
+
+    suspend fun pollPhoneJob(): PhoneJob? {
+        val activeClient = client ?: throw APIError.Transport("Not connected.")
+        return activeClient.pollPhoneJob()
+    }
+
+    suspend fun leasePhoneJob(jobId: String): Boolean {
+        val activeClient = client ?: throw APIError.Transport("Not connected.")
+        return activeClient.leasePhoneJob(jobId)
+    }
+
+    suspend fun submitPhoneJobResult(jobId: String, result: PhoneJobResult) {
+        val activeClient = client ?: throw APIError.Transport("Not connected.")
+        activeClient.submitPhoneJobResult(jobId, result)
+    }
+
     private suspend fun perform(quietly: Boolean = false, body: suspend (CompanionClient) -> Unit) {
         val activeClient = client ?: return
         val connectionId = _connection.value?.id

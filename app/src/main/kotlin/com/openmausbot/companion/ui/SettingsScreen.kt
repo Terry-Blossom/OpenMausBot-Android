@@ -994,11 +994,15 @@ private fun AndroidConnectorSection(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         calendarGranted = granted || permissions.calendarGranted()
+        (context.applicationContext as? com.openmausbot.companion.OpenMausApp)
+            ?.phoneJobCoordinator?.refreshPermissions()
     }
     val contactsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         contactsGranted = granted || permissions.contactsGranted()
+        (context.applicationContext as? com.openmausbot.companion.OpenMausApp)
+            ?.phoneJobCoordinator?.refreshPermissions()
     }
 
     SettingsSection(if (isJa) "Android コネクタ（試作）" else "Android Connector (Preview)") {

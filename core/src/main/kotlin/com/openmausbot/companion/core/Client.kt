@@ -193,6 +193,17 @@ class CompanionClient(
         .writeTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
+    /** Long-polling client for `/api/phones/self/jobs` (server `PHONE_POLL_MS` is 20s). */
+    private val phonePollClient = baseClient.newBuilder()
+        .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
+        .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
+        .dns(endpoint?.dns ?: baseClient.dns)
+        .callTimeout(PHONE_POLL_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .connectTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(PHONE_POLL_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
     /** Read identity without sending the saved bearer to a potentially replaced server. */
     suspend fun environment(): ServerEnvironment {
         connection.requireServerTransport()
@@ -1012,6 +1023,31 @@ class CompanionClient(
         sendUnit(makeRequest("POST", "/api/device/tool-result", body = body))
     }
 
+    suspend fun putPhoneSelf(registration: PhoneRegistration) {
+        val body = CompanionJson.encodeToJsonElement(PhoneRegistration.serializer(), registration).jsonObject
+        sendUnit(makeRequest("PUT", "/api/phones/self", body = body))
+    }
+
+    suspend fun deletePhoneSelf() {
+        sendUnit(makeRequest("DELETE", "/api/phones/self"))
+    }
+
+    suspend fun pollPhoneJob(): PhoneJob? =
+        send<PhoneJobPollResponse>(
+            makeRequest("GET", "/api/phones/self/jobs"),
+            phonePollClient,
+        ).job
+
+    suspend fun leasePhoneJob(jobId: String): Boolean =
+        send<PhoneJobLeaseResponse>(
+            makeRequest("POST", "/api/phones/self/jobs/${segment(jobId)}/lease"),
+        ).active
+
+    suspend fun submitPhoneJobResult(jobId: String, result: PhoneJobResult) {
+        val body = CompanionJson.encodeToJsonElement(PhoneJobResult.serializer(), result).jsonObject
+        sendUnit(makeRequest("POST", "/api/phones/self/jobs/${segment(jobId)}/result", body = body))
+    }
+
     fun events(since: String?, screens: Boolean = false): Flow<StreamFrame> {
         val query = buildList {
             add("screens" to if (screens) "on" else "off")
@@ -1160,6 +1196,8 @@ class CompanionClient(
         private const val AVATAR_GENERATION_TIMEOUT_SECONDS = 150L
         /** The harness allows the updater three minutes; leave room to hear back. */
         private const val CLAUDE_UPDATE_TIMEOUT_SECONDS = 200L
+        private const val PHONE_POLL_READ_TIMEOUT_SECONDS = 35L
+        private const val PHONE_POLL_CALL_TIMEOUT_SECONDS = 45L
         private const val STREAM_IDLE_TIMEOUT_SECONDS = 90L
         private const val AVATAR_MAX_BYTES = 10 * 1_024 * 1_024
         const val SHARE_FILE_MAX_BYTES = 25 * 1_024 * 1_024

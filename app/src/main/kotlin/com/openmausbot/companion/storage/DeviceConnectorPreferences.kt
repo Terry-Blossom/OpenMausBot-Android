@@ -2,6 +2,7 @@ package com.openmausbot.companion.storage
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,8 +19,13 @@ enum class ConnectorToolKind(val toolName: String) {
     ;
 
     companion object {
-        fun fromToolName(name: String): ConnectorToolKind? =
-            entries.firstOrNull { it.toolName == name }
+        fun fromToolName(name: String): ConnectorToolKind? = when (name) {
+            "android_calendar_list", "PHONE_LIST_EVENTS" -> CALENDAR
+            "android_contacts_search", "PHONE_SEARCH_CONTACTS" -> CONTACTS
+            "android_notifications_recent" -> NOTIFICATIONS
+            "android_phone_dial" -> PHONE_DIAL
+            else -> null
+        }
     }
 }
 
@@ -63,6 +69,17 @@ class DeviceConnectorPreferences(private val prefs: SharedPreferences) {
         return saved
     }
 
+    /** Returns a durable install ID matching `^[\\w-]{8,64}$`. */
+    fun installId(): String {
+        val existing = prefs.getString(KEY_INSTALL_ID, null)
+        if (!existing.isNullOrBlank() && INSTALL_ID_REGEX.matches(existing)) {
+            return existing
+        }
+        val generated = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_INSTALL_ID, generated).apply()
+        return generated
+    }
+
     private fun readConfig(): DeviceConnectorConfig = DeviceConnectorConfig(
         calendarEnabled = prefs.getBoolean(KEY_CALENDAR_ENABLED, false),
         contactsEnabled = prefs.getBoolean(KEY_CONTACTS_ENABLED, false),
@@ -83,5 +100,7 @@ class DeviceConnectorPreferences(private val prefs: SharedPreferences) {
         const val KEY_CONTACTS_ENABLED = "contacts_enabled"
         const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
         const val KEY_PHONE_DIAL_ENABLED = "phone_dial_enabled"
+        const val KEY_INSTALL_ID = "phone_install_id"
+        private val INSTALL_ID_REGEX = Regex("^[\\w-]{8,64}$")
     }
 }

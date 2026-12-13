@@ -9,6 +9,7 @@ import com.openmausbot.companion.audio.VoicePreviewPlayer
 import com.openmausbot.companion.audio.VoiceNotePlayer
 import com.openmausbot.companion.avatar.AvatarImageStore
 import com.openmausbot.companion.connector.DeviceToolDispatcher
+import com.openmausbot.companion.connector.PhoneJobCoordinator
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.discovery.NsdDiscovery
 import com.openmausbot.companion.lifecycle.AlwaysOnConnectionService
@@ -30,8 +31,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -75,6 +78,8 @@ class OpenMausApp : Application() {
         private set
     lateinit var deviceToolDispatcher: DeviceToolDispatcher
         private set
+    lateinit var phoneJobCoordinator: PhoneJobCoordinator
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -96,21 +101,45 @@ class OpenMausApp : Application() {
         deviceConnectorPreferences = DeviceConnectorPreferences(this)
         deviceToolDispatcher = DeviceToolDispatcher(this, deviceConnectorPreferences, permissions)
         observeNetworkAvailability()
+        val deviceNameProvider: () -> String = {
+            // User-visible device name; Settings.Global.DEVICE_NAME on API 25+.
+            android.provider.Settings.Global.getString(contentResolver, "device_name")
+                ?.takeIf { it.isNotBlank() }
+                ?: android.os.Build.MODEL
+        }
         session = Session(
             scope = appScope,
             connectionStore = DataStoreConnectionStore(this),
             tokenStore = KeystoreTokenStore(this),
             onboardingStore = onboarding,
-            deviceNameProvider = {
-                // User-visible device name; Settings.Global.DEVICE_NAME on API 25+.
-                android.provider.Settings.Global.getString(contentResolver, "device_name")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: android.os.Build.MODEL
-            },
+            deviceNameProvider = deviceNameProvider,
             notificationSink = notifications,
             networkAvailable = networkAvailable,
             deviceToolHandler = deviceToolDispatcher::dispatch,
         )
+        phoneJobCoordinator = PhoneJobCoordinator.forSession(
+            scope = appScope,
+            session = session,
+            isLiveFlow = session.status
+                .map { it is Session.Status.Live }
+                .stateIn(appScope, SharingStarted.Eagerly, session.status.value is Session.Status.Live),
+            connectionIdFlow = session.connection
+                .map { it?.id }
+                .stateIn(appScope, SharingStarted.Eagerly, session.connection.value?.id),
+            configFlow = deviceConnectorPreferences.config,
+            isCalendarGranted = permissions::calendarGranted,
+            isContactsGranted = permissions::contactsGranted,
+            installIdProvider = deviceConnectorPreferences::installId,
+            deviceNameProvider = deviceNameProvider,
+            appVersionProvider = {
+                runCatching {
+                    packageManager.getPackageInfo(packageName, 0).versionName
+                }.getOrNull()
+            },
+            dispatcher = deviceToolDispatcher,
+        )
+        phoneJobCoordinator.start()
+        phoneJobCoordinator.observeLifecycle(ProcessLifecycleOwner.get().lifecycle)
         avatars = AvatarImageStore(fetch = session::avatarData)
         voicePreview = VoicePreviewPlayer(this)
         voiceNotes = VoiceNotePlayer(this)

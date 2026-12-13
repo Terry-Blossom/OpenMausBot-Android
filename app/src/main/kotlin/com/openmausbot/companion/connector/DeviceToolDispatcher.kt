@@ -5,6 +5,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.openmausbot.companion.core.DeviceToolResult
 import com.openmausbot.companion.core.Frame
+import com.openmausbot.companion.core.PhoneJob
+import com.openmausbot.companion.core.PhoneJobErrorCode
+import com.openmausbot.companion.core.PhoneJobResult
 import com.openmausbot.companion.permissions.CompanionPermissions
 import com.openmausbot.companion.storage.ConnectorToolKind
 import com.openmausbot.companion.storage.DeviceConnectorPreferences
@@ -12,15 +15,18 @@ import kotlinx.serialization.json.JsonObject
 
 interface DeviceToolExecutor {
     suspend fun calendarList(args: JsonObject): JsonObject
+    suspend fun phoneListEvents(args: JsonObject): JsonObject
     suspend fun contactsSearch(args: JsonObject): JsonObject
+    suspend fun phoneSearchContacts(args: JsonObject): JsonObject
     suspend fun notificationsRecent(args: JsonObject): JsonObject
     suspend fun phoneDial(args: JsonObject): JsonObject
 }
 
 /**
- * Dispatches [Frame.DeviceToolRequest] frames to the corresponding Android
- * tool provider after verifying tool name, opt-in toggle state, and foreground
- * BAL constraints. Never logs arguments or personal data.
+ * Dispatches [Frame.DeviceToolRequest] frames and `/api/phones/self/jobs`
+ * [PhoneJob] items to the corresponding Android tool provider after verifying
+ * tool name, opt-in toggle state, and foreground BAL constraints.
+ * Never logs arguments or personal data.
  */
 class DeviceToolDispatcher(
     private val isToolEnabled: (ConnectorToolKind) -> Boolean,
@@ -40,58 +46,70 @@ class DeviceToolDispatcher(
     )
 
     suspend fun dispatch(request: Frame.DeviceToolRequest): DeviceToolResult {
-        val kind = ConnectorToolKind.fromToolName(request.tool)
-            ?: return DeviceToolResult(
+        val outcome = executeTool(request.tool, request.args)
+        return if (outcome.ok) {
+            DeviceToolResult(
+                requestId = request.requestId,
+                ok = true,
+                result = outcome.result,
+            )
+        } else {
+            DeviceToolResult(
                 requestId = request.requestId,
                 ok = false,
-                error = "Unknown tool: ${request.tool}",
+                error = outcome.error,
+            )
+        }
+    }
+
+    suspend fun dispatchPhoneJob(job: PhoneJob): PhoneJobResult =
+        executeTool(job.tool, job.arguments)
+
+    private suspend fun executeTool(tool: String, args: JsonObject): PhoneJobResult {
+        val kind = ConnectorToolKind.fromToolName(tool)
+            ?: return PhoneJobResult.failure(
+                error = "Unknown tool: $tool",
+                code = PhoneJobErrorCode.UNSUPPORTED,
             )
 
         if (!isToolEnabled(kind)) {
-            return DeviceToolResult(
-                requestId = request.requestId,
-                ok = false,
-                error = "Tool '${request.tool}' is disabled in Android settings",
+            return PhoneJobResult.failure(
+                error = "Tool '$tool' is disabled in Android settings",
+                code = PhoneJobErrorCode.DENIED,
             )
         }
 
         if (kind == ConnectorToolKind.PHONE_DIAL && !isAppInForeground()) {
-            return DeviceToolResult(
-                requestId = request.requestId,
-                ok = false,
+            return PhoneJobResult.failure(
                 error = "Cannot open dialer while app is in background",
+                code = PhoneJobErrorCode.FOREGROUND_REQUIRED,
             )
         }
 
         return try {
-            val result = when (kind) {
-                ConnectorToolKind.CALENDAR -> executor.calendarList(request.args)
-                ConnectorToolKind.CONTACTS -> executor.contactsSearch(request.args)
-                ConnectorToolKind.NOTIFICATIONS -> executor.notificationsRecent(request.args)
-                ConnectorToolKind.PHONE_DIAL -> executor.phoneDial(request.args)
+            val result = when (tool) {
+                "PHONE_LIST_EVENTS" -> executor.phoneListEvents(args)
+                "PHONE_SEARCH_CONTACTS" -> executor.phoneSearchContacts(args)
+                else -> when (kind) {
+                    ConnectorToolKind.CALENDAR -> executor.calendarList(args)
+                    ConnectorToolKind.CONTACTS -> executor.contactsSearch(args)
+                    ConnectorToolKind.NOTIFICATIONS -> executor.notificationsRecent(args)
+                    ConnectorToolKind.PHONE_DIAL -> executor.phoneDial(args)
+                }
             }
-            DeviceToolResult(
-                requestId = request.requestId,
-                ok = true,
-                result = result,
-            )
+            PhoneJobResult.success(result)
         } catch (_: SecurityException) {
-            DeviceToolResult(
-                requestId = request.requestId,
-                ok = false,
-                error = "Permission denied for ${request.tool}",
+            PhoneJobResult.failure(
+                error = "Permission denied for $tool",
+                code = PhoneJobErrorCode.DENIED,
             )
         } catch (e: IllegalArgumentException) {
-            DeviceToolResult(
-                requestId = request.requestId,
-                ok = false,
-                error = e.message ?: "Invalid arguments for ${request.tool}",
+            PhoneJobResult.failure(
+                error = e.message ?: "Invalid arguments for $tool",
             )
         } catch (_: Throwable) {
-            DeviceToolResult(
-                requestId = request.requestId,
-                ok = false,
-                error = "Tool '${request.tool}' failed",
+            PhoneJobResult.failure(
+                error = "Tool '$tool' failed",
             )
         }
     }

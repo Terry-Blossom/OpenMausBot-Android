@@ -6,16 +6,19 @@ import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import com.openmausbot.companion.permissions.CompanionPermissions
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
@@ -79,6 +82,72 @@ class AndroidDeviceTools(
         }
     }
 
+    override suspend fun phoneListEvents(args: JsonObject): JsonObject {
+        if (!permissions.calendarGranted()) {
+            throw SecurityException("READ_CALENDAR permission is not granted")
+        }
+        val startMs = parseEpochMillis(args["from"], "from")
+        val endMs = parseEpochMillis(args["to"], "to")
+        if (endMs < startMs) {
+            throw IllegalArgumentException("to must not be before from")
+        }
+        val calendarFilter = args.optionalString("calendar")?.trim()?.takeIf { it.isNotEmpty() }
+        val limit = (args.optionalInt("limit") ?: DEFAULT_CALENDAR_LIMIT).coerceIn(1, MAX_CALENDAR_LIMIT)
+        val zone = ZoneId.systemDefault()
+
+        val events = withContext(Dispatchers.IO) {
+            val projection = arrayOf(
+                CalendarContract.Instances.EVENT_ID,
+                CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.END,
+                CalendarContract.Instances.EVENT_LOCATION,
+                CalendarContract.Instances.ALL_DAY,
+                CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+            )
+            val result = mutableListOf<JsonObject>()
+            CalendarContract.Instances.query(context.contentResolver, projection, startMs, endMs)?.use { cursor ->
+                val eventIdIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
+                val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                val endIdx = cursor.getColumnIndex(CalendarContract.Instances.END)
+                val locationIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
+                val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                val calendarIdx = cursor.getColumnIndex(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+
+                while (cursor.moveToNext() && result.size < limit) {
+                    val calendarName = if (calendarIdx >= 0) cursor.getString(calendarIdx) else null
+                    if (calendarFilter != null && !calendarName.equals(calendarFilter, ignoreCase = true)) {
+                        continue
+                    }
+                    val id = if (eventIdIdx >= 0) cursor.getLong(eventIdIdx).toString() else ""
+                    val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else ""
+                    val beginMs = if (beginIdx >= 0) cursor.getLong(beginIdx) else startMs
+                    val finishMs = if (endIdx >= 0) cursor.getLong(endIdx) else beginMs
+                    val location = if (locationIdx >= 0) cursor.getString(locationIdx)?.takeIf { it.isNotBlank() } else null
+                    val allDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) != 0 else false
+
+                    result.add(
+                        buildJsonObject {
+                            put("id", id)
+                            put("title", title)
+                            put("start", formatIso8601(beginMs, zone))
+                            put("end", formatIso8601(finishMs, zone))
+                            put("allDay", allDay)
+                            location?.let { put("location", it) }
+                            calendarName?.takeIf { it.isNotBlank() }?.let { put("calendar", it) }
+                        },
+                    )
+                }
+            }
+            result
+        }
+
+        return buildJsonObject {
+            put("events", JsonArray(events))
+        }
+    }
+
     override suspend fun contactsSearch(args: JsonObject): JsonObject {
         if (!permissions.contactsGranted()) {
             throw SecurityException("READ_CONTACTS permission is not granted")
@@ -126,6 +195,84 @@ class AndroidDeviceTools(
                 }
             }
             result
+        }
+
+        return buildJsonObject {
+            put("contacts", JsonArray(contacts))
+        }
+    }
+
+    override suspend fun phoneSearchContacts(args: JsonObject): JsonObject {
+        if (!permissions.contactsGranted()) {
+            throw SecurityException("READ_CONTACTS permission is not granted")
+        }
+        val query = args.optionalString("query")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException("query must not be blank")
+        val limit = (args.optionalInt("limit") ?: DEFAULT_CONTACTS_LIMIT).coerceIn(1, MAX_CONTACTS_LIMIT)
+
+        val contacts = withContext(Dispatchers.IO) {
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+            )
+            val selection =
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR ${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?"
+            val pattern = "%$query%"
+            val selectionArgs = arrayOf(pattern, pattern)
+            val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+
+            data class ContactAccumulator(
+                val id: String,
+                var name: String,
+                val phones: LinkedHashSet<String> = linkedSetOf(),
+            )
+
+            val grouped = linkedMapOf<String, ContactAccumulator>()
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder,
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numberIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+
+                while (cursor.moveToNext()) {
+                    val contactId = if (idIdx >= 0) cursor.getLong(idIdx).toString() else ""
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                    val number = if (numberIdx >= 0) cursor.getString(numberIdx)?.trim()?.takeIf { it.isNotEmpty() } else null
+                    val key = contactId.ifEmpty { name }
+                    val existing = grouped[key]
+                    if (existing == null) {
+                        if (grouped.size >= limit) continue
+                        val acc = ContactAccumulator(id = contactId, name = name)
+                        number?.let { acc.phones.add(it) }
+                        grouped[key] = acc
+                    } else {
+                        if (existing.name.isEmpty() && name.isNotEmpty()) existing.name = name
+                        number?.let { existing.phones.add(it) }
+                    }
+                }
+            }
+
+            grouped.values.map { acc ->
+                val phoneList = acc.phones.toList()
+                buildJsonObject {
+                    put("id", acc.id)
+                    put("name", acc.name)
+                    put(
+                        "phones",
+                        buildJsonArray {
+                            phoneList.forEach { add(JsonPrimitive(it)) }
+                        },
+                    )
+                    phoneList.firstOrNull()?.let { put("phoneNumber", it) }
+                }
+            }
         }
 
         return buildJsonObject {
@@ -195,5 +342,25 @@ class AndroidDeviceTools(
         private const val DEFAULT_NOTIFICATIONS_LIMIT = 20
         private const val MAX_NOTIFICATIONS_LIMIT = 50
         private val VALID_DIAL_REGEX = Regex("^[0-9+*#\\-() ]+$")
+
+        internal fun parseEpochMillis(element: JsonElement?, fieldName: String): Long {
+            val primitive = element as? JsonPrimitive
+                ?: throw IllegalArgumentException("$fieldName is required")
+            if (!primitive.isString) {
+                primitive.longOrNull?.let { return it }
+            }
+            val raw = primitive.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: throw IllegalArgumentException("$fieldName must not be blank")
+            return runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+                .recoverCatching { Instant.parse(raw).toEpochMilli() }
+                .getOrElse {
+                    raw.toLongOrNull()
+                        ?: throw IllegalArgumentException("Invalid ISO 8601 timestamp for $fieldName")
+                }
+        }
+
+        internal fun formatIso8601(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+            Instant.ofEpochMilli(epochMs).atZone(zone).toOffsetDateTime().toString()
     }
 }
