@@ -1,4 +1,4 @@
-# OpenMausBot Android Client
+# OpenMausBot Android
 
 English | [日本語](README.ja.md)
 
