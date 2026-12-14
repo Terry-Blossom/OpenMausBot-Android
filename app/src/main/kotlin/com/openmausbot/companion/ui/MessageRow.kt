@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
@@ -1951,7 +1952,7 @@ fun WorkingBubble(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(16.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             when (step.state) {
@@ -1959,17 +1960,17 @@ fun WorkingBubble(
                                     modifier = Modifier.size(11.dp),
                                     strokeWidth = 1.5.dp,
                                 )
-                                WorkingStepState.DONE -> Text(
-                                    text = "✓",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppColors.status.success,
+                                WorkingStepState.DONE -> Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = AppColors.status.success,
+                                    modifier = Modifier.size(13.dp),
                                 )
-                                WorkingStepState.FAILED -> Text(
-                                    text = "✕",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.error,
+                                WorkingStepState.FAILED -> Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(13.dp),
                                 )
                             }
                         }

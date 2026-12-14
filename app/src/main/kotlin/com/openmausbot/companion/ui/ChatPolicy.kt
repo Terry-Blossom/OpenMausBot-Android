@@ -15,6 +15,7 @@ import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.chat
 import com.openmausbot.companion.core.TranscriptRow
 import com.openmausbot.companion.core.webhookContent
+import com.openmausbot.companion.storage.AppLanguage
 
 /**
  * The decisions the chat and roster screens make that are worth testing without
@@ -193,7 +194,12 @@ object ChatActions {
      * fresh thread over the one question on screen that only a person can
      * answer.
      */
-    fun sheet(chat: Chat, hasPendingApproval: Boolean, canAddAttachment: Boolean): List<ChatAction> {
+    fun sheet(
+        chat: Chat,
+        hasPendingApproval: Boolean,
+        canAddAttachment: Boolean,
+        strings: AppStrings = AppStrings.forLanguage(AppLanguage.EN),
+    ): List<ChatAction> {
         val bot = (chat as? Chat.BotChat)?.bot
         val out = mutableListOf<ChatAction>()
         // Attachments first, for a bot and a room alike — the order of iOS's
@@ -201,43 +207,43 @@ object ChatActions {
         // while a send or an import is in flight.
         out += ChatAction(
             id = ChatActionId.PHOTOS,
-            title = "Photo Library",
-            subtitle = "Add a photo to this message",
+            title = strings.plusPhotosTitle,
+            subtitle = strings.plusPhotosSubtitle,
             enabled = canAddAttachment,
         )
         out += ChatAction(
             id = ChatActionId.FILES,
-            title = "Choose File",
-            subtitle = "Add a document from Files",
+            title = strings.plusFilesTitle,
+            subtitle = strings.plusFilesSubtitle,
             enabled = canAddAttachment,
         )
         if (bot != null) {
             out += ChatAction(
                 id = ChatActionId.NEW_TASK,
-                title = "New thread",
-                subtitle = "Start a fresh thread with ${bot.name}",
+                title = strings.plusNewThreadTitle,
+                subtitle = strings.plusNewThreadBotSubtitle(bot.name),
                 enabled = TaskRules.canCreate(bot),
             )
             out += ChatAction(
                 id = ChatActionId.TASKS,
-                title = "Threads",
-                subtitle = "Switch, rename or remove one",
+                title = strings.plusThreadsTitle,
+                subtitle = strings.plusThreadsSubtitle,
             )
             out += ChatAction(
                 id = ChatActionId.SETTINGS,
-                title = "Bot settings",
-                subtitle = "Model, profile, voice and notifications",
+                title = strings.plusBotSettingsTitle,
+                subtitle = strings.plusBotSettingsSubtitle,
             )
             out += ChatAction(
                 id = ChatActionId.WATCH_COMPUTER,
-                title = "Watch computer",
-                subtitle = "Live view of what ${bot.name} is doing",
+                title = strings.plusWatchComputerTitle,
+                subtitle = strings.plusWatchComputerSubtitle(bot.name),
             )
         } else if (chat.supportsTasks) {
             out += ChatAction(
                 id = ChatActionId.NEW_TASK,
-                title = "New thread",
-                subtitle = "Start a fresh conversation in ${chat.name}",
+                title = strings.plusNewThreadTitle,
+                subtitle = strings.plusNewThreadRoomSubtitle(chat.name),
                 // iOS: `disabled: current.busy || hasPendingApproval`, on the room
                 // branch only — a channel waiting on an answer does not get a
                 // second thread started over it.
@@ -245,25 +251,25 @@ object ChatActions {
             )
             out += ChatAction(
                 id = ChatActionId.TASKS,
-                title = "Threads",
-                subtitle = "Switch, rename or remove one",
+                title = strings.plusThreadsTitle,
+                subtitle = strings.plusThreadsSubtitle,
             )
         }
         out += ChatAction(
             id = ChatActionId.SHARE_MARKDOWN,
-            title = "Share transcript",
-            subtitle = "This thread as Markdown",
+            title = strings.plusShareMarkdownTitle,
+            subtitle = strings.plusShareMarkdownSubtitle,
         )
         out += ChatAction(
             id = ChatActionId.SHARE_JSON,
-            title = "Share as JSON",
-            subtitle = "Structured transcript data",
+            title = strings.plusShareJsonTitle,
+            subtitle = strings.plusShareJsonSubtitle,
         )
         if (chat.busy && bot != null) {
             out += ChatAction(
                 id = ChatActionId.INTERRUPT,
-                title = "Interrupt",
-                subtitle = "Stop the current turn",
+                title = strings.plusInterruptTitle,
+                subtitle = strings.plusInterruptSubtitle,
                 destructive = true,
             )
         }

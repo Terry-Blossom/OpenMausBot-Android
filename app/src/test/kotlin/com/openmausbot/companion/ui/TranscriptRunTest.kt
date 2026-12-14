@@ -250,6 +250,32 @@ class ChatActionsTest {
         assertTrue(ChatActionId.INTERRUPT in ids)
     }
 
+    @Test
+    fun `plus sheet actions are localized in Japanese for bot and room chats`() {
+        val ja = AppStrings.forLanguage(com.openmausbot.companion.storage.AppLanguage.JA)
+        val botActions = ChatActions.sheet(
+            chat = Chat.BotChat(bot(busy = true)),
+            hasPendingApproval = false,
+            canAddAttachment = true,
+            strings = ja,
+        )
+        assertTrue(botActions.isNotEmpty())
+        assertTrue(botActions.all { action ->
+            action.title.any { it.code > 127 } && action.subtitle.any { it.code > 127 }
+        })
+
+        val roomActions = ChatActions.sheet(
+            chat = Chat.RoomChat(taskCapableRoom()),
+            hasPendingApproval = false,
+            canAddAttachment = true,
+            strings = ja,
+        )
+        assertTrue(roomActions.isNotEmpty())
+        assertTrue(roomActions.all { action ->
+            action.title.any { it.code > 127 } && action.subtitle.any { it.code > 127 }
+        })
+    }
+
     /** The sheet with nothing waiting on an answer, which is most of these cases. */
     private fun sheet(chat: Chat) = ChatActions.sheet(chat, hasPendingApproval = false, canAddAttachment = true)
 

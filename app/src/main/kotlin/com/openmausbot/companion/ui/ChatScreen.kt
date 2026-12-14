@@ -1435,10 +1435,16 @@ private fun LoadedChat(
             )
         }
 
+        val appStrings = LocalAppStrings.current
         PlusSheet(
             open = showingPlus,
-            actions = remember(chat, pendingApproval, canAddAttachment) {
-                ChatActions.sheet(chat, hasPendingApproval = pendingApproval, canAddAttachment = canAddAttachment)
+            actions = remember(chat, pendingApproval, canAddAttachment, appStrings) {
+                ChatActions.sheet(
+                    chat = chat,
+                    hasPendingApproval = pendingApproval,
+                    canAddAttachment = canAddAttachment,
+                    strings = appStrings,
+                )
             },
             onDismiss = { showingPlus = false },
             onAction = {
@@ -2104,6 +2110,7 @@ private fun BoxScope.PlusSheet(
     onDismiss: () -> Unit,
     onAction: (ChatActionId) -> Unit,
 ) {
+    val closeLabel = LocalAppStrings.current.closeLabel
     AnimatedVisibility(
         visible = open,
         enter = fadeIn(tween(PLUS_MILLIS)),
@@ -2122,7 +2129,7 @@ private fun BoxScope.PlusSheet(
                     role = Role.Button,
                     onClick = onDismiss,
                 )
-                .semantics { contentDescription = "Close" },
+                .semantics { contentDescription = closeLabel },
         )
     }
 
