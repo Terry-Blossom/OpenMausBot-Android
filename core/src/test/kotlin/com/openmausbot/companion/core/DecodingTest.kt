@@ -666,6 +666,59 @@ class DecodingTest {
     }
 
     @Test
+    fun decodesTheObjectRescueNoticePc0206Sends() {
+        // PC 0.1.206 changed `tool.rescue` from a boolean to an object carrying
+        // the notice's ids. Decoding the object as a Boolean threw, the SSE
+        // reader dropped that frame, and the missing node then hid every later
+        // message on the active branch — including the bot's reply.
+        val frame = CompanionJson.decodeFromString<StreamFrame>(
+            """{"kind":"message","seq":11,"threadId":"t1","message":{"id":"m2","role":"bot","kind":"activity","at":2,"parentId":"m1",
+               "tool":{"name":"notice: PM didn't hear back from Command Code.","ok":true,
+               "rescue":{"botId":"b1","threadId":"t1","turnId":"turn-1","requestMessageId":"req-1","instanceId":"commandCode","ai":"Command Code","over":true}}}}""",
+        ).frame as Frame.Message
+        assertEquals(Message.Kind.ACTIVITY, frame.message.kind)
+        assertEquals(true, frame.message.tool?.rescue)
+
+        val legacy = CompanionJson.decodeFromString<Message>(
+            """{"id":"m3","role":"bot","kind":"activity","at":3,"tool":{"name":"rescue","ok":true,"rescue":true}}""",
+        )
+        assertEquals(true, legacy.tool?.rescue)
+
+        val plain = CompanionJson.decodeFromString<Message>(
+            """{"id":"m4","role":"bot","kind":"activity","at":4,"tool":{"name":"Read","ok":true}}""",
+        )
+        assertNull(plain.tool?.rescue)
+    }
+
+    @Test
+    fun aRescueNoticeDoesNotBreakTheActiveBranchForLaterReplies() {
+        val bot = Bot(id = "b1", threadId = "t1", activeLeafId = "m1")
+        var state = CompanionState(
+            bots = listOf(bot),
+            messages = mapOf("t1" to listOf(
+                Message("m1", Message.Role.BOT, Message.Kind.TEXT, 1.0, text = "Ready"),
+            )),
+            activeLeafIds = mapOf("t1" to "m1"),
+        )
+        state = state.apply(Frame.Message(
+            "t1",
+            Message("m2", Message.Role.USER, Message.Kind.TEXT, 2.0, text = "go", parentId = "m1"),
+        ))
+        val rescue = CompanionJson.decodeFromString<StreamFrame>(
+            """{"kind":"message","seq":12,"threadId":"t1","message":{"id":"m3","role":"bot","kind":"activity","at":3,"parentId":"m2",
+               "tool":{"name":"notice: Command Code answered after a slow start.","ok":true,
+               "rescue":{"botId":"b1","threadId":"t1","turnId":"turn-1","settled":true}}}}""",
+        )
+        state = state.apply(rescue)
+        state = state.apply(Frame.Message(
+            "t1",
+            Message("m4", Message.Role.BOT, Message.Kind.TEXT, 4.0, text = "Done", parentId = "m3"),
+        ))
+
+        assertEquals(listOf("m1", "m2", "m3", "m4"), state.visibleTranscript("t1").map(Message::id))
+    }
+
+    @Test
     fun decodesSecretCredentialCardPayloadAndLifecycleFlags() {
         val pending = CompanionJson.decodeFromString<Message>(
             """{"id":"m10","role":"bot","kind":"secret","at":4,"text":"Open OpenMausBot on your computer to enter GitHub Token.",

@@ -156,6 +156,32 @@ data class ToolStep(
     val detail: String? = null,
 )
 
+/**
+ * Accepts both the boolean older computers send for `tool.rescue` and the
+ * object PC 0.1.206 sends with the notice's ids. Either present form means the
+ * activity is a rescue notice; null stays absent.
+ */
+object FlexibleRescueSerializer : KSerializer<Boolean?> {
+    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor
+
+    override fun deserialize(decoder: Decoder): Boolean? {
+        val input = decoder as? JsonDecoder
+            ?: throw SerializationException("tool.rescue can only be decoded from JSON")
+        return when (val element = input.decodeJsonElement()) {
+            is JsonNull -> null
+            is JsonObject -> true
+            is JsonPrimitive -> element.booleanOrNull
+            else -> null
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: Boolean?) {
+        val output = encoder as? JsonEncoder
+            ?: throw SerializationException("tool.rescue can only be encoded as JSON")
+        output.encodeJsonElement(if (value == null) JsonNull else JsonPrimitive(value))
+    }
+}
+
 @Serializable
 data class ToolActivity(
     val name: String = "",
@@ -170,6 +196,7 @@ data class ToolActivity(
     val claudeUpdate: Boolean? = null,
     val itemId: String? = null,
     val label: String? = null,
+    @Serializable(with = FlexibleRescueSerializer::class)
     val rescue: Boolean? = null,
     val step: ToolStep? = null,
 )
