@@ -133,6 +133,8 @@ private fun CompanionState.lastLine(threadId: String): String {
         Message.Kind.WIDGET -> last.text?.takeIf { it.isNotBlank() }
             ?: last.widget?.settled?.label?.takeIf { it.isNotBlank() }
             ?: "Interactive card"
+        Message.Kind.SECRET -> last.secret?.label?.takeIf { it.isNotBlank() }
+            ?: last.text.orEmpty()
     }
 }
 

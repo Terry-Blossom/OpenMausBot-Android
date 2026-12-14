@@ -754,6 +754,46 @@ class CompanionClient(
         )
     }
 
+    suspend fun saveSecretCard(
+        botId: String,
+        threadId: String,
+        messageId: String,
+        value: String,
+        address: String? = null,
+    ) {
+        if (!isSafeRouteId(threadId)) throw APIError.BadUrl
+        val body = buildJsonObject {
+            put("threadId", threadId)
+            put("value", value)
+            address?.trim()?.takeIf { it.isNotEmpty() }?.let { put("address", it) }
+        }
+        sendUnit(
+            makeRequest(
+                "POST",
+                "/api/bots/${segment(botId)}/secret-cards/${segment(messageId)}/save",
+                body = body,
+            ),
+        )
+    }
+
+    suspend fun dismissSecretCard(
+        botId: String,
+        threadId: String,
+        messageId: String,
+    ) {
+        if (!isSafeRouteId(threadId)) throw APIError.BadUrl
+        val body = buildJsonObject {
+            put("threadId", threadId)
+        }
+        sendUnit(
+            makeRequest(
+                "POST",
+                "/api/bots/${segment(botId)}/secret-cards/${segment(messageId)}/dismiss",
+                body = body,
+            ),
+        )
+    }
+
     suspend fun respond(
         threadId: String,
         requestId: String,

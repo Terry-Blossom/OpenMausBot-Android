@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Room
@@ -104,6 +107,7 @@ internal fun RoomFeedView(
     var settled by remember(room.id) { mutableStateOf(false) }
     var autoFollow by remember(room.id) { mutableStateOf(true) }
     var programmaticScroll by remember(room.id) { mutableStateOf(false) }
+    var scrollToBottomTrigger by remember(room.id) { mutableIntStateOf(0) }
 
     LaunchedEffect(room.id, entries.size) {
         if (entries.isEmpty()) return@LaunchedEffect
@@ -142,6 +146,16 @@ internal fun RoomFeedView(
                     totalItemsCount = totalItemsCount,
                 )
             }
+        }
+    }
+
+    LaunchedEffect(room.id, scrollToBottomTrigger) {
+        if (scrollToBottomTrigger <= 0 || entries.isEmpty()) return@LaunchedEffect
+        programmaticScroll = true
+        try {
+            listState.animateScrollToItem(entries.lastIndex)
+        } finally {
+            programmaticScroll = false
         }
     }
 
@@ -211,6 +225,25 @@ internal fun RoomFeedView(
                         }
                     }
                 }
+            }
+            if (ScrollFollowPolicy.shouldShowJumpToBottom(
+                    settled = settled,
+                    autoFollow = autoFollow,
+                    canScrollForward = listState.canScrollForward,
+                )
+            ) {
+                ChromeButton(
+                    icon = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (isJa) "一番下へ" else "Jump to latest",
+                    onClick = {
+                        autoFollow = true
+                        scrollToBottomTrigger++
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 12.dp)
+                        .zIndex(3f),
+                )
             }
         }
 

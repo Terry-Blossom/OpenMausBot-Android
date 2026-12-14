@@ -489,6 +489,11 @@ object MessageActions {
         Message.Kind.ACTIVITY, Message.Kind.SCREEN, Message.Kind.DIGEST -> null
         Message.Kind.COMPACTION -> message.compaction?.summary ?: message.text?.takeIf { it.isNotBlank() }
         Message.Kind.WIDGET -> message.text?.takeIf { it.isNotBlank() }
+        Message.Kind.SECRET -> message.secret
+            ?.let { s -> listOf(s.label, s.description).filter { it.isNotBlank() } }
+            ?.takeIf { it.isNotEmpty() }
+            ?.joinToString("\n\n")
+            ?: message.text?.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -773,4 +778,30 @@ object ScrollFollowPolicy {
         autoFollow: Boolean,
         itemCount: Int,
     ): Boolean = settled && autoFollow && itemCount > 0
+
+    fun shouldShowJumpToBottom(
+        settled: Boolean,
+        autoFollow: Boolean,
+        canScrollForward: Boolean,
+    ): Boolean = settled && (!autoFollow || canScrollForward)
+}
+
+/** Visibility rules for the floating chat header controls. */
+object ChatHeaderPolicy {
+    fun shouldShowBackButton(): Boolean = true
+}
+
+/** Rules for rendering and submitting `kind == "secret"` credential cards. */
+object SecretCardPolicy {
+    fun drawsSecretCard(message: Message): Boolean =
+        message.kind == Message.Kind.SECRET && message.secret != null
+
+    fun targetBotId(chat: Chat, message: Message): String? =
+        (chat as? Chat.BotChat)?.bot?.id ?: message.from?.botId
+
+    fun canSubmitFromMobile(secret: com.openmausbot.companion.core.SecretCardPayload): Boolean =
+        secret.isPending && secret.isCustom
+
+    fun canDismiss(secret: com.openmausbot.companion.core.SecretCardPayload): Boolean =
+        secret.isPending
 }

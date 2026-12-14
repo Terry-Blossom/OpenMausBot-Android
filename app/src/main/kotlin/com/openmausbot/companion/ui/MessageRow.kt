@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -52,6 +54,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -101,6 +104,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -684,6 +690,7 @@ private fun MessageContent(
         Message.Kind.TEXT, Message.Kind.UNKNOWN -> true
         Message.Kind.WIDGET -> message.widget == null
         Message.Kind.OPTIONS -> !QuestionCardRules.drawsQuestionCard(message)
+        Message.Kind.SECRET -> !SecretCardPolicy.drawsSecretCard(message)
         else -> false
     }
     Box(
@@ -749,6 +756,16 @@ private fun MessageContent(
         // Turn-audit chip (tool list + reply preview). Desktop shows it only
         // behind a "show tool calls" setting Android doesn't have; hide it.
         Message.Kind.DIGEST -> {}
+        Message.Kind.SECRET -> if (SecretCardPolicy.drawsSecretCard(message)) {
+            SecretCardView(
+                chat = chat,
+                message = message,
+                openLink = openLink,
+                textSelectable = textSelectable,
+            )
+        } else if (!message.text.isNullOrEmpty()) {
+            TextBubble(chat.threadId, message, endsRun, openLink, openAttachment, textSelectable)
+        }
         // A message kind from a newer computer. Almost everything the harness
         // sends carries `text`, so showing it is usually the whole message and
         // always better than a gap in the transcript. When there is nothing to
@@ -2109,3 +2126,290 @@ private fun pcActivityLabel(
 /** One sweep of light across the status line, and how wide the light is. */
 private const val SHIMMER_PERIOD_MS = 1_600L
 private const val SHIMMER_BAND = 0.35f
+
+/**
+ * Credential / password input card (`kind == "secret"`), matching the desktop
+ * card palette and frame of [CardView].
+ */
+@Composable
+private fun SecretCardView(
+    chat: Chat,
+    message: Message,
+    openLink: ((String, Message) -> Unit)?,
+    textSelectable: Boolean = false,
+) {
+    val secret = message.secret ?: return
+    val session = LocalCompanion.current.session
+    val scope = rememberCoroutineScope()
+    val isJa = LocalAppStrings.current.isJa
+    val targetBotId = SecretCardPolicy.targetBotId(chat, message)
+
+    var secretValue by remember(message.id) { mutableStateOf("") }
+    var emailAddress by remember(message.id) { mutableStateOf(secret.address.orEmpty()) }
+    var revealed by remember(message.id) { mutableStateOf(false) }
+    var submitting by remember(message.id) { mutableStateOf(false) }
+    var submitError by remember(message.id) { mutableStateOf<String?>(null) }
+
+    val needsEmailAddress = secret.isEmail && secret.address.isNullOrBlank()
+    val canSubmit = SecretCardPolicy.canSubmitFromMobile(secret) && targetBotId != null
+    val canDismiss = SecretCardPolicy.canDismiss(secret) && targetBotId != null
+    val isStopped = secret.stopped == true
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(secondaryTint.copy(alpha = 0.13f), RoundedCornerShape(22.dp))
+            .then(
+                if (textSelectable || secret.isPending) {
+                    Modifier.border(
+                        if (textSelectable) 2.dp else 1.5.dp,
+                        MaterialTheme.colorScheme.primary,
+                        RoundedCornerShape(22.dp),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = secret.label.ifBlank {
+                    if (isJa) "認証情報の入力" else "Enter credential"
+                },
+                style = MaterialTheme.typography.titleMedium.copy(
+                    textDecoration = if (isStopped) TextDecoration.LineThrough else null,
+                ),
+                color = if (isStopped) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else Color.Unspecified,
+            )
+        }
+
+        val bodyText = secret.description.ifBlank { message.text.orEmpty() }
+        if (bodyText.isNotBlank()) {
+            SelectableBody(textSelectable) {
+                Text(bodyText, style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+            }
+        }
+
+        val helpUrl = secret.helpUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (helpUrl != null && openLink != null) {
+            TextButton(
+                onClick = { openLink(helpUrl, message) },
+                modifier = Modifier.align(Alignment.Start),
+            ) {
+                Text(if (isJa) "取得手順を開く" else "Open instructions")
+            }
+        }
+
+        when {
+            secret.isSaved -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color(MausPalette.argb("green")),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (isJa) "保存済み" else "Saved",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(MausPalette.argb("green")),
+                    )
+                }
+            }
+            secret.dismissed == true -> {
+                Text(
+                    text = if (isJa) "スキップ済み" else "Skipped",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = secondaryTint,
+                )
+            }
+            secret.superseded == true -> {
+                Text(
+                    text = if (isJa) "新しいリクエストに置き換わりました" else "Replaced by a newer request",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = secondaryTint,
+                )
+            }
+            secret.stopped == true -> {
+                Text(
+                    text = if (isJa) "タスク停止のため終了しました" else "Stopped with its task",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = secondaryTint,
+                )
+            }
+            canSubmit -> {
+                if (needsEmailAddress) {
+                    OutlinedTextField(
+                        value = emailAddress,
+                        onValueChange = {
+                            emailAddress = it
+                            submitError = null
+                        },
+                        enabled = !submitting,
+                        singleLine = true,
+                        label = { Text(if (isJa) "メールアドレス" else "Email address") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedTextField(
+                    value = secretValue,
+                    onValueChange = {
+                        secretValue = it
+                        submitError = null
+                    },
+                    enabled = !submitting,
+                    singleLine = true,
+                    label = { Text(secret.label.ifBlank { if (isJa) "値" else "Value" }) },
+                    placeholder = secret.placeholder?.takeIf { it.isNotBlank() }?.let { ph ->
+                        { Text(ph) }
+                    },
+                    visualTransformation = if (revealed) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        TextButton(onClick = { revealed = !revealed }) {
+                            Text(
+                                text = if (revealed) {
+                                    if (isJa) "隠す" else "Hide"
+                                } else {
+                                    if (isJa) "表示" else "Show"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                val errorText = submitError ?: secret.error
+                if (!errorText.isNullOrBlank()) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = {
+                            val botId = targetBotId ?: return@Button
+                            submitting = true
+                            submitError = null
+                            val valueToSend = secretValue
+                            val addrToSend = if (secret.isEmail) emailAddress else null
+                            scope.launch {
+                                val res = session.saveSecretCard(
+                                    botId = botId,
+                                    threadId = chat.threadId,
+                                    messageId = message.id,
+                                    value = valueToSend,
+                                    address = addrToSend,
+                                )
+                                submitting = false
+                                res.onSuccess {
+                                    secretValue = ""
+                                }.onFailure { err ->
+                                    submitError = err.message ?: if (isJa) "保存に失敗しました" else "Could not save"
+                                }
+                            }
+                        },
+                        enabled = !submitting &&
+                            secretValue.trim().isNotEmpty() &&
+                            (!needsEmailAddress || emailAddress.trim().isNotEmpty()),
+                    ) {
+                        if (submitting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Text(if (isJa) "保存" else "Save")
+                        }
+                    }
+
+                    if (canDismiss) {
+                        OutlinedButton(
+                            onClick = {
+                                val botId = targetBotId ?: return@OutlinedButton
+                                submitting = true
+                                submitError = null
+                                scope.launch {
+                                    val res = session.dismissSecretCard(
+                                        botId = botId,
+                                        threadId = chat.threadId,
+                                        messageId = message.id,
+                                    )
+                                    submitting = false
+                                    res.onFailure { err ->
+                                        submitError = err.message ?: if (isJa) "スキップに失敗しました" else "Could not skip"
+                                    }
+                                }
+                            },
+                            enabled = !submitting,
+                        ) {
+                            Text(if (isJa) "スキップ" else "Skip")
+                        }
+                    }
+                }
+            }
+            else -> {
+                Text(
+                    text = if (isJa) {
+                        "この認証情報はPC版のOpenMausBotから入力してください。"
+                    } else {
+                        "Enter this credential in OpenMausBot on your computer."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryTint,
+                )
+                if (canDismiss) {
+                    OutlinedButton(
+                        onClick = {
+                            val botId = targetBotId ?: return@OutlinedButton
+                            submitting = true
+                            submitError = null
+                            scope.launch {
+                                val res = session.dismissSecretCard(
+                                    botId = botId,
+                                    threadId = chat.threadId,
+                                    messageId = message.id,
+                                )
+                                submitting = false
+                                res.onFailure { err ->
+                                    submitError = err.message ?: if (isJa) "スキップに失敗しました" else "Could not skip"
+                                }
+                            }
+                        },
+                        enabled = !submitting,
+                    ) {
+                        Text(if (isJa) "スキップ" else "Skip")
+                    }
+                }
+            }
+        }
+    }
+}

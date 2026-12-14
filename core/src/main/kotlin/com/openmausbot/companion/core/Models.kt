@@ -254,13 +254,15 @@ data class Message(
     val turnTerminal: Boolean? = null,
     /** `kind == WIDGET`: server-authored interactive widget payload. */
     val widget: WidgetPayload? = null,
+    /** `kind == SECRET`: server-authored credential/password input card. */
+    val secret: SecretCardPayload? = null,
     val serverCard: Boolean? = null,
     /** Set when the message or its turn was aborted/cancelled mid-flight. */
     val aborted: Boolean? = null,
     val cancelled: Boolean? = null,
 ) {
     @Serializable(with = MessageKindSerializer::class)
-    enum class Kind { TEXT, OPTIONS, ACTIVITY, SCREEN, DIGEST, COMPACTION, WIDGET, UNKNOWN }
+    enum class Kind { TEXT, OPTIONS, ACTIVITY, SCREEN, DIGEST, COMPACTION, WIDGET, SECRET, UNKNOWN }
 
     @Serializable(with = MessageRoleSerializer::class)
     enum class Role { BOT, USER }
@@ -283,6 +285,7 @@ object MessageKindSerializer : KSerializer<Message.Kind> {
             "digest" -> Message.Kind.DIGEST
             "compaction" -> Message.Kind.COMPACTION
             "widget" -> Message.Kind.WIDGET
+            "secret" -> Message.Kind.SECRET
             else -> Message.Kind.UNKNOWN
         }
     }
@@ -290,6 +293,34 @@ object MessageKindSerializer : KSerializer<Message.Kind> {
     override fun serialize(encoder: Encoder, value: Message.Kind) {
         encoder.encodeString(value.name.lowercase())
     }
+}
+
+@Serializable
+data class SecretCardPayload(
+    val target: String = "",
+    val label: String = "",
+    val description: String = "",
+    val reason: String? = null,
+    val placeholder: String? = null,
+    val helpUrl: String? = null,
+    val delivery: String? = null,
+    val address: String? = null,
+    val emailReading: String? = null,
+    val requestKey: String? = null,
+    val provided: Boolean? = null,
+    val dismissed: Boolean? = null,
+    val superseded: Boolean? = null,
+    val stopped: Boolean? = null,
+    val resumed: Boolean? = null,
+    val savedAt: Double? = null,
+    val error: String? = null,
+) {
+    val isCustom: Boolean get() = target == "custom"
+    val isEmail: Boolean get() = delivery == "email"
+    val isSaved: Boolean get() = provided == true || savedAt != null
+    val isClosed: Boolean
+        get() = dismissed == true || superseded == true || stopped == true || isSaved
+    val isPending: Boolean get() = !isClosed
 }
 
 object MessageRoleSerializer : KSerializer<Message.Role> {
@@ -355,6 +386,7 @@ object ResilientMessageListSerializer : KSerializer<List<Message>> {
             "digest" -> Message.Kind.DIGEST
             "compaction" -> Message.Kind.COMPACTION
             "widget" -> Message.Kind.WIDGET
+            "secret" -> Message.Kind.SECRET
             else -> Message.Kind.UNKNOWN
         }
         val text = (obj["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content

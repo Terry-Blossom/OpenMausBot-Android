@@ -160,6 +160,9 @@ internal fun previewText(message: Message, isJa: Boolean = false): String = when
     Message.Kind.WIDGET -> message.widget?.parsedRoot?.title?.takeIf { it.isNotBlank() }
         ?: message.text?.takeIf { it.isNotBlank() }
         ?: if (isJa) "インタラクティブカード" else "Interactive card"
+    Message.Kind.SECRET -> message.secret?.label?.takeIf { it.isNotBlank() }
+        ?: message.text?.takeIf { it.isNotBlank() }
+        ?: if (isJa) "認証情報の入力" else "Credential request"
     Message.Kind.UNKNOWN -> message.text.orEmpty()
 }
 

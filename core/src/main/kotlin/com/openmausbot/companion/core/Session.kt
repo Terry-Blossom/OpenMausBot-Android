@@ -1580,6 +1580,50 @@ class Session(
         }
     }
 
+    suspend fun saveSecretCard(
+        botId: String,
+        threadId: String,
+        messageId: String,
+        value: String,
+        address: String? = null,
+    ): Result<Unit> {
+        val activeClient = client ?: return Result.failure(APIError.Transport("This computer is offline."))
+        return try {
+            activeClient.saveSecretCard(botId, threadId, messageId, value, address)
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: APIError) {
+            if (error.isUnauthorized) _status.value = Status.Unauthorized
+            _actionError.value = error.message
+            Result.failure(error)
+        } catch (error: Throwable) {
+            _actionError.value = error.message
+            Result.failure(error)
+        }
+    }
+
+    suspend fun dismissSecretCard(
+        botId: String,
+        threadId: String,
+        messageId: String,
+    ): Result<Unit> {
+        val activeClient = client ?: return Result.failure(APIError.Transport("This computer is offline."))
+        return try {
+            activeClient.dismissSecretCard(botId, threadId, messageId)
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: APIError) {
+            if (error.isUnauthorized) _status.value = Status.Unauthorized
+            _actionError.value = error.message
+            Result.failure(error)
+        } catch (error: Throwable) {
+            _actionError.value = error.message
+            Result.failure(error)
+        }
+    }
+
     suspend fun answer(
         chat: Chat,
         card: OptionCard,

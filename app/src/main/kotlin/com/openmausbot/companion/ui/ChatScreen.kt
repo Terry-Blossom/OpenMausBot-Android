@@ -1420,7 +1420,15 @@ private fun LoadedChat(
             }
         }
 
-        if (!showRoomFeed && settled && !autoFollow && !showingPlus && !tabOverviewOpen) {
+        if (!showRoomFeed &&
+            ScrollFollowPolicy.shouldShowJumpToBottom(
+                settled = settled,
+                autoFollow = autoFollow,
+                canScrollForward = listState.canScrollForward,
+            ) &&
+            !showingPlus &&
+            !tabOverviewOpen
+        ) {
             ChromeButton(
                 icon = Icons.Filled.KeyboardArrowDown,
                 contentDescription = if (strings.isJa) "一番下へ" else "Jump to latest",
@@ -1640,15 +1648,13 @@ private fun ChatHeader(
                 .height(HEADER_FADE)
                 .background(Brush.verticalGradient(listOf(page.copy(alpha = 0.92f), page.copy(alpha = 0f)))),
         )
-        val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 10.dp, end = 10.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!isLandscape) {
+            if (ChatHeaderPolicy.shouldShowBackButton()) {
                 BackPill(unreadElsewhere = unreadElsewhere, onBack = onBack)
                 Spacer(Modifier.width(4.dp))
             }

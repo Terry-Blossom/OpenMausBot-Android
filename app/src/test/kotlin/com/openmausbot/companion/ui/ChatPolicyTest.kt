@@ -12,6 +12,8 @@ import com.openmausbot.companion.core.ModelSelection
 import com.openmausbot.companion.core.OptionCard
 import com.openmausbot.companion.core.Reaction
 import com.openmausbot.companion.core.Room
+import com.openmausbot.companion.core.SecretCardPayload
+import com.openmausbot.companion.core.Sender
 import com.openmausbot.companion.core.chat
 import com.openmausbot.companion.core.target
 import kotlin.test.Test
@@ -784,5 +786,74 @@ class ScrollFollowPolicyTest {
         assertFalse(ScrollFollowPolicy.shouldScrollOnUpdate(settled = false, autoFollow = true, itemCount = 5))
         assertFalse(ScrollFollowPolicy.shouldScrollOnUpdate(settled = true, autoFollow = false, itemCount = 5))
         assertFalse(ScrollFollowPolicy.shouldScrollOnUpdate(settled = true, autoFollow = true, itemCount = 0))
+    }
+
+    @Test
+    fun `jump to bottom button stays visible whenever list can scroll forward even in short landscape viewports`() {
+        assertFalse(ScrollFollowPolicy.shouldShowJumpToBottom(settled = false, autoFollow = false, canScrollForward = true))
+        assertFalse(ScrollFollowPolicy.shouldShowJumpToBottom(settled = true, autoFollow = true, canScrollForward = false))
+        assertTrue(ScrollFollowPolicy.shouldShowJumpToBottom(settled = true, autoFollow = true, canScrollForward = true))
+        assertTrue(ScrollFollowPolicy.shouldShowJumpToBottom(settled = true, autoFollow = false, canScrollForward = true))
+    }
+}
+
+class ChatHeaderPolicyTest {
+    @Test
+    fun `back button remains available in both portrait and landscape`() {
+        assertTrue(ChatHeaderPolicy.shouldShowBackButton())
+    }
+}
+
+class SecretCardPolicyTest {
+    @Test
+    fun `draws secret card only when kind is SECRET and payload is present`() {
+        val valid = Message(
+            id = "s1",
+            role = Message.Role.BOT,
+            kind = Message.Kind.SECRET,
+            at = 1.0,
+            secret = SecretCardPayload(target = "custom", label = "API Key"),
+        )
+        val missingPayload = Message(
+            id = "s2",
+            role = Message.Role.BOT,
+            kind = Message.Kind.SECRET,
+            at = 2.0,
+        )
+        assertTrue(SecretCardPolicy.drawsSecretCard(valid))
+        assertFalse(SecretCardPolicy.drawsSecretCard(missingPayload))
+    }
+
+    @Test
+    fun `resolves target bot id for both DM and room secret cards`() {
+        val dmBot = Bot(id = "bot-dm", name = "DM", threadId = "t-dm")
+        val room = room(id = "room-1")
+        val dmMsg = Message(id = "m1", role = Message.Role.BOT, kind = Message.Kind.SECRET, at = 1.0)
+        val roomMsg = Message(
+            id = "m2",
+            role = Message.Role.BOT,
+            kind = Message.Kind.SECRET,
+            at = 2.0,
+            from = Sender(botId = "bot-builder", name = "Builder"),
+        )
+        assertEquals("bot-dm", SecretCardPolicy.targetBotId(Chat.BotChat(dmBot), dmMsg))
+        assertEquals("bot-builder", SecretCardPolicy.targetBotId(Chat.RoomChat(room), roomMsg))
+        assertNull(SecretCardPolicy.targetBotId(Chat.RoomChat(room), dmMsg))
+    }
+
+    @Test
+    fun `mobile submission allowed only for pending custom secret cards`() {
+        val pendingCustom = SecretCardPayload(target = "custom", label = "Password")
+        val savedCustom = SecretCardPayload(target = "custom", label = "Password", provided = true)
+        val dismissedCustom = SecretCardPayload(target = "custom", label = "Password", dismissed = true)
+        val settingsCard = SecretCardPayload(target = "openaiApiKey", label = "OpenAI API Key")
+
+        assertTrue(SecretCardPolicy.canSubmitFromMobile(pendingCustom))
+        assertTrue(SecretCardPolicy.canDismiss(pendingCustom))
+        assertFalse(SecretCardPolicy.canSubmitFromMobile(savedCustom))
+        assertFalse(SecretCardPolicy.canDismiss(savedCustom))
+        assertFalse(SecretCardPolicy.canSubmitFromMobile(dismissedCustom))
+        assertFalse(SecretCardPolicy.canSubmitFromMobile(settingsCard))
+        assertTrue(SecretCardPolicy.canDismiss(settingsCard))
     }
 }
