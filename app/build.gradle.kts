@@ -142,28 +142,17 @@ android {
             // CI/local release APKs remain directly installable on devices.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
 
-            // R8 is off deliberately, and this line says so rather than letting
-            // the default imply it.
+            // R8 and resource shrinking are enabled for release. The keep rules
+            // in `proguard-rules.pro` protect the `@Serializable` surface in
+            // `:core` and `:app` (kotlinx.serialization looks serializers up by
+            // generated companion names), ML Kit's barcode entry points, and
+            // Tink under `androidx.security.crypto`.
             //
-            // `:core` carries 66 `@Serializable` classes, and
-            // kotlinx.serialization reaches their generated serializers
-            // reflectively: `Foo.Companion.serializer()`, looked up by name at
-            // the moment a frame is decoded. R8 sees no call site for those
-            // companions and no reference to the field names its descriptors
-            // carry, so without keep rules it renames and strips them. What
-            // comes out builds, installs, opens — and then fails the first time
-            // the phone talks to the computer, as a SerializationException on a
-            // frame off the socket, in release only, with a stack trace made of
-            // one-letter class names.
-            //
-            // Turning it on means writing and *testing* keep rules: the
-            // serializable surface in `:core` and `:app`, ML Kit's native
-            // barcode entry points, and Tink under androidx.security.crypto.
-            // Testing them means installing the minified APK and driving a real
-            // pairing and a real session against a real computer. None of that
-            // failure mode shows up in a unit test, and a minified APK that
-            // launches proves nothing. Until someone does that work, `false` is
-            // the tested state and ~34 MB is its price.
+            // The minified APK is the shipped shape, so verify it on a device
+            // with the smoke steps in `docs/ANDROID_RELEASE.md` before
+            // publishing: pairing, a live event stream/chat reply, and the
+            // Android Connector checks. Missing keep rules usually do not fail
+            // JVM unit tests and only surface in the release build.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

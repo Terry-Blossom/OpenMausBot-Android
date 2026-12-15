@@ -712,6 +712,8 @@ data class Room(
     @Serializable(with = ResilientMessageListSerializer::class)
     val messages: List<Message>? = null,
     val hasMore: Boolean? = null,
+    /** Desktop's room-level working flag; older computers omit it. */
+    val working: Boolean = false,
 )
 
 @Serializable(with = FleetSerializer::class)

@@ -319,6 +319,23 @@ object RosterLayout {
     fun memberBots(state: CompanionState, room: Room): List<Bot> =
         room.memberIds.mapNotNull { state.bot(it) }
 
+    /**
+     * A department group chat stays in its sidebar section only when it has
+     * something to say — the desktop's `departmentRoomShown` rule: messages,
+     * unread, working, a busy bot, more than one thread, or the selected room.
+     */
+    fun departmentRoomShown(
+        room: Room,
+        selectedRoomId: String?,
+        hasMessages: Boolean,
+    ): Boolean =
+        hasMessages ||
+            room.unread ||
+            room.working ||
+            room.busyBotId != null ||
+            (room.tasks?.size ?: 1) > 1 ||
+            room.id == selectedRoomId
+
     /** The header's second line: who this phone is paired with, and how it is doing. */
     fun headerSubtitle(connectionName: String?, status: Session.Status): String {
         val name = connectionName ?: NOT_PAIRED

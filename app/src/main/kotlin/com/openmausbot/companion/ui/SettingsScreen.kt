@@ -68,6 +68,7 @@ import com.openmausbot.companion.R
 import com.openmausbot.companion.core.ActivityDetail
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.SseDiagnostics
 import com.openmausbot.companion.storage.AppLanguage
 import com.openmausbot.companion.storage.AppThemeMode
 import com.openmausbot.companion.storage.ChatFontSize
@@ -130,6 +131,16 @@ fun SettingsScreen(
     var pendingComputerRemoval by remember { mutableStateOf<Connection?>(null) }
     var choosingActivity by remember { mutableStateOf(false) }
     var editingQuickReplies by remember { mutableStateOf(false) }
+    var streamDiagnostics by remember { mutableStateOf(SseDiagnostics.snapshot()) }
+    // The diagnostics object is process-wide and has no flow of its own; while
+    // this screen is open its count has to stay live, so it is re-read on a
+    // short, cheap interval and the effect is cancelled when the screen leaves.
+    LaunchedEffect(Unit) {
+        while (true) {
+            streamDiagnostics = SseDiagnostics.snapshot()
+            delay(STREAM_DIAGNOSTICS_REFRESH_MILLIS)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -208,6 +219,24 @@ fun SettingsScreen(
                     SettingsButton(strings.connectComputer, onClick = onConnect)
                 }
                 SettingsRow(strings.connection, localizedConnectionStatus(status, language))
+                if (streamDiagnostics.totalFailures > 0) {
+                    val lastFailure = streamDiagnostics.recent.lastOrNull()
+                    val detail = lastFailure?.let {
+                        if (language == AppLanguage.JA) {
+                            "${it.kind ?: "不明"} / ${it.errorType}"
+                        } else {
+                            "${it.kind ?: "unknown"} / ${it.errorType}"
+                        }
+                    }
+                    SettingsRow(
+                        if (language == AppLanguage.JA) "ストリーム診断" else "Stream diagnostics",
+                        if (language == AppLanguage.JA) {
+                            "${streamDiagnostics.totalFailures} 件" + (detail?.let { "（$it）" } ?: "")
+                        } else {
+                            "${streamDiagnostics.totalFailures} failed" + (detail?.let { " ($it)" } ?: "")
+                        },
+                    )
+                }
                 if (bound != null) {
                     SettingsButton(strings.connectAnotherComputer) {
                         haptics.play(TactileAction.CONNECT_ANOTHER_COMPUTER)
@@ -886,6 +915,8 @@ private const val ADDRESS_CLIP_LABEL = "OpenMausMobile computer address"
 /** Long enough for "Copied" to be read, short enough not to linger (iOS `:363-367`). */
 private const val COPIED_LABEL_MILLIS = 2_000L
 
+/** How often an open Settings screen re-reads the process-wide stream diagnostics. */
+private const val STREAM_DIAGNOSTICS_REFRESH_MILLIS = 1_000L
 /**
  * What the Troubleshooting section says before offering to reconnect — the port
  * of `ConnectionSecurityView.troubleshootingText` (`ios/App/SettingsView.swift:445-458`).

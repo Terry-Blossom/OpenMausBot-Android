@@ -89,12 +89,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.openmausbot.companion.R
 import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotProfilePatch
 import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.ChatSummary
+import com.openmausbot.companion.core.ChatTarget
 import com.openmausbot.companion.core.Room
 import com.openmausbot.companion.core.SearchHit
 import com.openmausbot.companion.core.Session
@@ -238,7 +242,21 @@ fun RosterScreen(navigator: CompanionNavigator) {
     var collapsedSections by rememberSaveable(stateSaver = StringSetSaver) {
         mutableStateOf(emptySet<String>())
     }
-    val now = remember(state) { System.currentTimeMillis() }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            now = System.currentTimeMillis()
+            while (true) {
+                delay(RELATIVE_TIME_TICK_MILLIS)
+                now = System.currentTimeMillis()
+            }
+        }
+    }
+    val selectedRoomId = when (val destination = navigator.current) {
+        is Destination.Chat -> (destination.target as? ChatTarget.Room)?.roomId
+        else -> null
+    }
 
     // Pinned tiles at the top of the sidebar (PC layout): Chief of Staff ALWAYS first + pinned bots.
     val pinnedTiles: List<Bot> = remember(state) {
@@ -456,7 +474,16 @@ fun RosterScreen(navigator: CompanionNavigator) {
                     state.sidebarSections.forEach { section ->
                         val inSection = section.chiefs.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] } +
                             section.bots.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] } +
-                            section.channels.filter { it.isDepartmentGroupChat() }.mapNotNull { summariesById[it.id] }
+                            section.channels
+                                .filter { room ->
+                                    room.isDepartmentGroupChat() && RosterLayout.departmentRoomShown(
+                                        room = room,
+                                        selectedRoomId = selectedRoomId,
+                                        hasMessages = room.messages?.isNotEmpty() == true ||
+                                            state.transcript(room.threadId).isNotEmpty(),
+                                    )
+                                }
+                                .mapNotNull { summariesById[it.id] }
                         if (inSection.isNotEmpty()) {
                             val collapsed = section.id in collapsedSections
                             item(key = "section-header-${section.id}") {
@@ -571,6 +598,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
                         items(hits, key = { it.id }) { hit ->
                             SearchHitRow(
                                 hit = hit,
+                                now = now,
                                 onClick = {
                                     scope.launch {
                                         session.open(hit)?.let {
@@ -1227,6 +1255,9 @@ private const val FOLDER_ATTENTION = "attention"
 private const val FOLDER_GROUPS = "groups"
 private const val FOLDER_BOTS = "bots"
 
+/** How often the roster's relative stamps refresh while the screen is started. */
+private const val RELATIVE_TIME_TICK_MILLIS = 60_000L
+
 /** Clear of the floating buttons at the top: 6 dp + a 43 dp button + 14 dp. */
 private val TOP_CLEARANCE = 63.dp
 
@@ -1455,8 +1486,7 @@ private fun HomeBottomBar(
 private val PILL_HEIGHT = 43.dp
 
 @Composable
-private fun SearchHitRow(hit: SearchHit, onClick: () -> Unit) {
-    val now = remember(hit.id) { System.currentTimeMillis() }
+private fun SearchHitRow(hit: SearchHit, now: Long, onClick: () -> Unit) {
     val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
         com.openmausbot.companion.storage.AppLanguage.JA
     Row(

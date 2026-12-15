@@ -51,6 +51,23 @@ GitHub Actions が自動でテスト → Release APK ビルド → GitHub Releas
 ## 4. ローカルビルド
 
 ```bash
-gradle :core:test :app:testDebugUnitTest
-gradle :app:assembleRelease
+./gradlew :core:test :app:testDebugUnitTest --console=plain
+./gradlew :app:lintVitalRelease :app:assembleRelease --console=plain
 ```
+
+## 5. リリースビルド最小スモークテスト
+
+R8（`isMinifyEnabled = true` / `isShrinkResources = true`）で難読化・縮小された
+APK を公開前に実機で確認する。JVM 単体テストでは keep ルール漏れを検出できないため、
+以下の最小手順を必ず実施する。
+
+1. ビルド成果物をインストールする（署名済み: `app/build/outputs/apk/release/app-release.apk`、未署名: `app-release-unsigned.apk` を署名してから）。
+   ```bash
+   adb install -r app/build/outputs/apk/release/app-release.apk
+   ```
+2. アプリを起動し、PC 版とペアリングする（QR または接続 URL）。ロスターにボット・部署・ルームが表示されること。
+3. ボットとのチャットを開き、1 通送信して返信が SSE ストリーム経由で表示されること（`SerializationException` が発生しないこと）。ルーム／部署チャットも 1 件開いて表示を確認する。
+4. 設定 →「接続」が「接続済み」になり、「再接続」が動作すること。相対時刻（今日の時刻／昨日など）が画面表示中に更新されること。
+5. 音声通話を開始し、`RECORD_AUDIO` を許可した場合に通話画面がクラッシュせず表示・終話できること。許可しない場合はクラッシュせず権限エラーが表示されること。
+6. 設定 → Android Connector でカレンダー／連絡先を許可し、一覧取得が成功すること（キャンセル済み予定が表示されないこと、`%` / `_` を含む検索語でクラッシュしないこと）。
+7. 問題発生時は `adb logcat -s OpenMausSse` で SSE デコード失敗の `kind`・例外クラス名だけを確認する（メッセージ本文や秘密情報は出力されない）。設定画面の「ストリーム診断」にも失敗件数と直近の種別が表示される。

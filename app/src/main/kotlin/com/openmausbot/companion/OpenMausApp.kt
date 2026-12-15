@@ -11,6 +11,7 @@ import com.openmausbot.companion.avatar.AvatarImageStore
 import com.openmausbot.companion.connector.DeviceToolDispatcher
 import com.openmausbot.companion.connector.PhoneJobCoordinator
 import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.SseDiagnostics
 import com.openmausbot.companion.discovery.NsdDiscovery
 import com.openmausbot.companion.lifecycle.AlwaysOnConnectionService
 import com.openmausbot.companion.lifecycle.AlwaysOnConnectionState
@@ -84,6 +85,12 @@ class OpenMausApp : Application() {
     override fun onCreate() {
         super.onCreate()
         UiPreferences.init(this)
+        SseDiagnostics.observer = { failure ->
+            android.util.Log.w(
+                "OpenMausSse",
+                "decode failed kind=${failure.kind ?: "-"} error=${failure.errorType}",
+            )
+        }
         com.openmausbot.companion.ui.updateChiefCallShortcut(
             context = this,
             chiefName = null,

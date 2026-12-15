@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
@@ -47,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +117,8 @@ internal fun CallScreen(
     var started by remember { mutableStateOf(false) }
     var sayGeneration by remember { mutableStateOf(0) }
     var speakerOn by remember { mutableStateOf(UiPreferences.callSpeakerOn.value) }
+    val latestSpeakerOn by rememberUpdatedState(speakerOn)
+    var micAllowed by remember { mutableStateOf(environment.permissions.recordAudioGranted()) }
     var callEnded by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableStateOf(0) }
     var liveClient by remember { mutableStateOf<GeminiLiveClient?>(null) }
@@ -135,24 +137,17 @@ internal fun CallScreen(
             am.mode = AudioManager.MODE_IN_COMMUNICATION
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val devices = am.availableCommunicationDevices
-                val targetDevice = if (useSpeaker) {
-                    devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                } else {
-                    val preferredOrder = listOf(
-                        AudioDeviceInfo.TYPE_BLE_HEADSET,
-                        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                        AudioDeviceInfo.TYPE_USB_HEADSET,
-                        AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
-                    )
-                    preferredOrder.firstNotNullOfOrNull { type ->
-                        devices.firstOrNull { it.type == type }
-                    }
-                }
-                if (targetDevice != null) {
-                    am.setCommunicationDevice(targetDevice)
-                } else if (!useSpeaker) {
-                    am.clearCommunicationDevice()
+                val action = CallAudioRules.routeAction(
+                    availableTypes = devices.map { it.type },
+                    currentType = am.communicationDevice?.type,
+                    useSpeaker = useSpeaker,
+                )
+                when (action) {
+                    is CallAudioRoute.SetDevice -> devices
+                        .firstOrNull { it.type == action.type }
+                        ?.let { target -> am.setCommunicationDevice(target) }
+                    CallAudioRoute.ClearDevice -> am.clearCommunicationDevice()
+                    CallAudioRoute.None -> Unit
                 }
             } else {
                 @Suppress("DEPRECATION")
@@ -187,7 +182,7 @@ internal fun CallScreen(
         runCatching { audioManager?.requestAudioFocus(focusRequest) }
         val commListener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             AudioManager.OnCommunicationDeviceChangedListener {
-                applyAudioRoute(speakerOn)
+                applyAudioRoute(latestSpeakerOn)
             }.also { listener ->
                 runCatching {
                     audioManager?.addOnCommunicationDeviceChangedListener(context.mainExecutor, listener)
@@ -199,7 +194,7 @@ internal fun CallScreen(
         val noisyReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                    applyAudioRoute(speakerOn)
+                    applyAudioRoute(latestSpeakerOn)
                 }
             }
         }
@@ -211,8 +206,7 @@ internal fun CallScreen(
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }
-        applyAudioRoute(speakerOn)
-        CallForegroundService.start(context, current.name)
+        applyAudioRoute(latestSpeakerOn)
         onDispose {
             CallForegroundService.stop(context)
             runCatching { context.unregisterReceiver(noisyReceiver) }
@@ -249,6 +243,20 @@ internal fun CallScreen(
     val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
         com.openmausbot.companion.storage.AppLanguage.JA
     val strings = LocalAppStrings.current
+
+    LaunchedEffect(Unit) {
+        if (!environment.permissions.recordAudioGranted()) {
+            note = CallRules.microphonePermissionNote(isJa)
+            environment.mic.ensure { granted ->
+                micAllowed = granted
+                note = if (granted) null else CallRules.microphoneDeniedNote(isJa)
+            }
+        }
+    }
+
+    LaunchedEffect(micAllowed, current.id) {
+        if (micAllowed && !callEnded) CallForegroundService.start(context, current.name)
+    }
 
     /**
      * Speak with the microphone closed, then return whether this call is
@@ -291,7 +299,8 @@ internal fun CallScreen(
         if (current.busy == true) phase = CallPhase.WORKING else listen()
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(micAllowed) {
+        if (!micAllowed) return@LaunchedEffect
         if (started) return@LaunchedEffect
         started = true
         spokenIds += messages.map { it.id }

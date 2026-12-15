@@ -1,6 +1,48 @@
 package com.openmausbot.companion.ui
 
+import android.media.AudioDeviceInfo
 import com.openmausbot.companion.core.Message
+
+/** What an audio-route update should do with the platform's communication device. */
+sealed class CallAudioRoute {
+    data class SetDevice(val type: Int) : CallAudioRoute()
+    data object ClearDevice : CallAudioRoute()
+    data object None : CallAudioRoute()
+}
+
+/**
+ * Pure routing decisions for an active call. The change listener fires when
+ * `setCommunicationDevice` lands, so choosing "already there" must produce
+ * [CallAudioRoute.None] and leave the device alone.
+ */
+object CallAudioRules {
+    val earpiecePreference: List<Int> = listOf(
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+    )
+
+    fun routeAction(
+        availableTypes: List<Int>,
+        currentType: Int?,
+        useSpeaker: Boolean,
+    ): CallAudioRoute {
+        val target = if (useSpeaker) {
+            availableTypes.firstOrNull { it == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        } else {
+            earpiecePreference.firstNotNullOfOrNull { preferred ->
+                availableTypes.firstOrNull { it == preferred }
+            }
+        }
+        return when {
+            target != null && target != currentType -> CallAudioRoute.SetDevice(target)
+            target == null && !useSpeaker && currentType != null -> CallAudioRoute.ClearDevice
+            else -> CallAudioRoute.None
+        }
+    }
+}
 
 /** Where a call is — `CallView.Phase` on iOS. */
 enum class CallPhase { LISTENING, SENDING, WORKING, SPEAKING }
@@ -47,6 +89,14 @@ object CallRules {
     fun noVoiceNote(name: String, isJa: Boolean = false): String =
         if (isJa) "$name の音声を有効にするにはパソコン側の設定を確認してください。"
         else "Set up voice on your computer to hear $name."
+
+    fun microphonePermissionNote(isJa: Boolean = false): String =
+        if (isJa) "音声通話を始めるにはマイクの権限が必要です。"
+        else "Microphone permission is needed to start a voice call."
+
+    fun microphoneDeniedNote(isJa: Boolean = false): String =
+        if (isJa) "マイクの権限が許可されていないため、通話を開始できません。"
+        else "Microphone permission was denied, so the call cannot start."
 
     /**
      * Approvals and questions are announced, not answered by voice: saying

@@ -42,39 +42,45 @@ class AndroidDeviceTools(
         val limit = (args.optionalInt("limit") ?: DEFAULT_CALENDAR_LIMIT).coerceIn(1, MAX_CALENDAR_LIMIT)
 
         val events = withContext(Dispatchers.IO) {
-            val projection = arrayOf(
-                CalendarContract.Instances.EVENT_ID,
-                CalendarContract.Instances.TITLE,
-                CalendarContract.Instances.BEGIN,
-                CalendarContract.Instances.END,
-                CalendarContract.Instances.EVENT_LOCATION,
-                CalendarContract.Instances.ALL_DAY,
-            )
-            val result = mutableListOf<JsonObject>()
-            CalendarContract.Instances.query(context.contentResolver, projection, startMs, endMs)?.use { cursor ->
-                val eventIdIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
-                val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
-                val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
-                val endIdx = cursor.getColumnIndex(CalendarContract.Instances.END)
-                val locationIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
-                val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+            calendarProviderResult(emptyList()) {
+                val projection = arrayOf(
+                    CalendarContract.Instances.EVENT_ID,
+                    CalendarContract.Instances.TITLE,
+                    CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.END,
+                    CalendarContract.Instances.EVENT_LOCATION,
+                    CalendarContract.Instances.ALL_DAY,
+                    CalendarContract.Instances.STATUS,
+                )
+                val result = mutableListOf<JsonObject>()
+                CalendarContract.Instances.query(context.contentResolver, projection, startMs, endMs)?.use { cursor ->
+                    val eventIdIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
+                    val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                    val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                    val endIdx = cursor.getColumnIndex(CalendarContract.Instances.END)
+                    val locationIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
+                    val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                    val statusIdx = cursor.getColumnIndex(CalendarContract.Instances.STATUS)
 
-                while (cursor.moveToNext() && result.size < limit) {
-                    result.add(
-                        buildJsonObject {
-                            if (eventIdIdx >= 0) put("eventId", cursor.getLong(eventIdIdx))
-                            if (titleIdx >= 0) cursor.getString(titleIdx)?.let { put("title", it) }
-                            if (beginIdx >= 0) put("beginMs", cursor.getLong(beginIdx))
-                            if (endIdx >= 0) put("endMs", cursor.getLong(endIdx))
-                            if (locationIdx >= 0) cursor.getString(locationIdx)?.takeIf { it.isNotBlank() }?.let {
-                                put("location", it)
-                            }
-                            if (allDayIdx >= 0) put("allDay", cursor.getInt(allDayIdx) != 0)
-                        },
-                    )
+                    while (cursor.moveToNext() && result.size < limit) {
+                        val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) cursor.getInt(statusIdx) else null
+                        if (!isCalendarEventVisible(status)) continue
+                        result.add(
+                            buildJsonObject {
+                                if (eventIdIdx >= 0) put("eventId", cursor.getLong(eventIdIdx))
+                                if (titleIdx >= 0) cursor.getString(titleIdx)?.let { put("title", it) }
+                                if (beginIdx >= 0) put("beginMs", cursor.getLong(beginIdx))
+                                if (endIdx >= 0) put("endMs", cursor.getLong(endIdx))
+                                if (locationIdx >= 0) cursor.getString(locationIdx)?.takeIf { it.isNotBlank() }?.let {
+                                    put("location", it)
+                                }
+                                if (allDayIdx >= 0) put("allDay", cursor.getInt(allDayIdx) != 0)
+                            },
+                        )
+                    }
                 }
+                result
             }
-            result
         }
 
         return buildJsonObject {
@@ -96,51 +102,57 @@ class AndroidDeviceTools(
         val zone = ZoneId.systemDefault()
 
         val events = withContext(Dispatchers.IO) {
-            val projection = arrayOf(
-                CalendarContract.Instances.EVENT_ID,
-                CalendarContract.Instances.TITLE,
-                CalendarContract.Instances.BEGIN,
-                CalendarContract.Instances.END,
-                CalendarContract.Instances.EVENT_LOCATION,
-                CalendarContract.Instances.ALL_DAY,
-                CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
-            )
-            val result = mutableListOf<JsonObject>()
-            CalendarContract.Instances.query(context.contentResolver, projection, startMs, endMs)?.use { cursor ->
-                val eventIdIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
-                val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
-                val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
-                val endIdx = cursor.getColumnIndex(CalendarContract.Instances.END)
-                val locationIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
-                val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
-                val calendarIdx = cursor.getColumnIndex(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+            calendarProviderResult(emptyList()) {
+                val projection = arrayOf(
+                    CalendarContract.Instances.EVENT_ID,
+                    CalendarContract.Instances.TITLE,
+                    CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.END,
+                    CalendarContract.Instances.EVENT_LOCATION,
+                    CalendarContract.Instances.ALL_DAY,
+                    CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+                    CalendarContract.Instances.STATUS,
+                )
+                val result = mutableListOf<JsonObject>()
+                CalendarContract.Instances.query(context.contentResolver, projection, startMs, endMs)?.use { cursor ->
+                    val eventIdIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
+                    val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                    val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                    val endIdx = cursor.getColumnIndex(CalendarContract.Instances.END)
+                    val locationIdx = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
+                    val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                    val calendarIdx = cursor.getColumnIndex(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+                    val statusIdx = cursor.getColumnIndex(CalendarContract.Instances.STATUS)
 
-                while (cursor.moveToNext() && result.size < limit) {
-                    val calendarName = if (calendarIdx >= 0) cursor.getString(calendarIdx) else null
-                    if (calendarFilter != null && !calendarName.equals(calendarFilter, ignoreCase = true)) {
-                        continue
+                    while (cursor.moveToNext() && result.size < limit) {
+                        val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) cursor.getInt(statusIdx) else null
+                        if (!isCalendarEventVisible(status)) continue
+                        val calendarName = if (calendarIdx >= 0) cursor.getString(calendarIdx) else null
+                        if (calendarFilter != null && !calendarName.equals(calendarFilter, ignoreCase = true)) {
+                            continue
+                        }
+                        val id = if (eventIdIdx >= 0) cursor.getLong(eventIdIdx).toString() else ""
+                        val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else ""
+                        val beginMs = if (beginIdx >= 0) cursor.getLong(beginIdx) else startMs
+                        val finishMs = if (endIdx >= 0) cursor.getLong(endIdx) else beginMs
+                        val location = if (locationIdx >= 0) cursor.getString(locationIdx)?.takeIf { it.isNotBlank() } else null
+                        val allDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) != 0 else false
+
+                        result.add(
+                            buildJsonObject {
+                                put("id", id)
+                                put("title", title)
+                                put("start", formatIso8601(beginMs, zone))
+                                put("end", formatIso8601(finishMs, zone))
+                                put("allDay", allDay)
+                                location?.let { put("location", it) }
+                                calendarName?.takeIf { it.isNotBlank() }?.let { put("calendar", it) }
+                            },
+                        )
                     }
-                    val id = if (eventIdIdx >= 0) cursor.getLong(eventIdIdx).toString() else ""
-                    val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else ""
-                    val beginMs = if (beginIdx >= 0) cursor.getLong(beginIdx) else startMs
-                    val finishMs = if (endIdx >= 0) cursor.getLong(endIdx) else beginMs
-                    val location = if (locationIdx >= 0) cursor.getString(locationIdx)?.takeIf { it.isNotBlank() } else null
-                    val allDay = if (allDayIdx >= 0) cursor.getInt(allDayIdx) != 0 else false
-
-                    result.add(
-                        buildJsonObject {
-                            put("id", id)
-                            put("title", title)
-                            put("start", formatIso8601(beginMs, zone))
-                            put("end", formatIso8601(finishMs, zone))
-                            put("allDay", allDay)
-                            location?.let { put("location", it) }
-                            calendarName?.takeIf { it.isNotBlank() }?.let { put("calendar", it) }
-                        },
-                    )
                 }
+                result
             }
-            result
         }
 
         return buildJsonObject {
@@ -163,9 +175,11 @@ class AndroidDeviceTools(
                 ContactsContract.CommonDataKinds.Phone.NUMBER,
                 ContactsContract.CommonDataKinds.Phone.TYPE,
             )
-            val selection =
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR ${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?"
-            val pattern = "%$query%"
+            val selection = likeSelection(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+            )
+            val pattern = likeContainsPattern(query)
             val selectionArgs = arrayOf(pattern, pattern)
             val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
 
@@ -217,9 +231,11 @@ class AndroidDeviceTools(
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                 ContactsContract.CommonDataKinds.Phone.NUMBER,
             )
-            val selection =
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR ${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?"
-            val pattern = "%$query%"
+            val selection = likeSelection(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+            )
+            val pattern = likeContainsPattern(query)
             val selectionArgs = arrayOf(pattern, pattern)
             val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
 
@@ -362,5 +378,34 @@ class AndroidDeviceTools(
 
         internal fun formatIso8601(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
             Instant.ofEpochMilli(epochMs).atZone(zone).toOffsetDateTime().toString()
+
+        internal fun escapeLike(value: String): String = value
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+
+        internal fun likeContainsPattern(query: String): String = "%${escapeLike(query)}%"
+
+        internal fun likeSelection(firstColumn: String, secondColumn: String): String =
+            "$firstColumn LIKE ? ESCAPE '\\' OR $secondColumn LIKE ? ESCAPE '\\'"
+
+        /** Canceled events are hidden; tentative, confirmed, and unknown statuses stay visible. */
+        internal fun isCalendarEventVisible(status: Int?): Boolean =
+            status != CalendarContract.Events.STATUS_CANCELED
+
+        /**
+         * A misbehaving calendar provider must not crash the connector, but a
+         * revoked permission or bad argument still needs its dispatcher mapping.
+         */
+        internal inline fun <T> calendarProviderResult(fallback: T, block: () -> T): T =
+            try {
+                block()
+            } catch (error: SecurityException) {
+                throw error
+            } catch (error: IllegalArgumentException) {
+                throw error
+            } catch (_: RuntimeException) {
+                fallback
+            }
     }
 }
