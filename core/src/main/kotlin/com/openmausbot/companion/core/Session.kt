@@ -884,6 +884,7 @@ class Session(
                                 _status.value = Status.Live
                                 promoteWorkingRoute()
                                 refreshConnectionMetadata(activeClient)
+                                refreshSidebarMetadata(activeClient)
                             }
                             is Frame.DeviceToolRequest -> {
                                 scope.launch {
@@ -1145,6 +1146,41 @@ class Session(
                 throw cancellation
             } catch (error: Exception) {
                 return@launch
+            }
+        }
+    }
+
+    /**
+     * The desktop's sidebar order and department meta, read on every hello.
+     *
+     * Both routes are newer than some paired computers, which answer 404; an
+     * absent answer is "keep what the fleet said", not an error, so failures
+     * are swallowed one by one and never touch the stream or its status. Both
+     * writes are dropped when the active connection moved while the request
+     * was in flight, so one computer's order cannot land on another's roster.
+     */
+    private fun refreshSidebarMetadata(source: CompanionClient) {
+        val connectionId = _connection.value?.id
+        scope.launch {
+            try {
+                val sections = source.sidebarSections()
+                if (_connection.value?.id == connectionId) {
+                    _state.update { it.copy(sections = sections) }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // An older computer has no order to offer.
+            }
+            try {
+                val meta = source.departmentMeta()
+                if (_connection.value?.id == connectionId) {
+                    _state.update { it.copy(departmentMeta = meta) }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Accents are decorative; the roster reads fine without them.
             }
         }
     }

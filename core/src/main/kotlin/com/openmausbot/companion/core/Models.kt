@@ -692,6 +692,19 @@ object AvatarCropSerializer : KSerializer<AvatarCrop> {
 @Serializable
 data class GroupResponder(val kind: String = "auto", val botId: String? = null)
 
+/**
+ * What the desktop's sidebar-sections meta route says about departments.
+ * Deliberately minimal: only the per-section accent names and the rule-floor
+ * label are kept. Anything else the computer sends (member emails and the
+ * like) is ignored by [CompanionJson], never stored.
+ */
+@Serializable
+data class DepartmentMeta(
+    /** Section name to one of the twelve `MAUS_COLOR_NAMES`. */
+    val colors: Map<String, String> = emptyMap(),
+    val ruleFloor: String? = null,
+)
+
 @Serializable
 data class Room(
     val id: String,
@@ -705,6 +718,12 @@ data class Room(
     val dm: Boolean? = null,
     /** Desktop sidebar section. Missing or blank means the built-in Channels area. */
     val section: String? = null,
+    /**
+     * How the desktop opens this room. `"department"` marks a department group
+     * chat outright; older computers omit it, so membership still falls back
+     * to the section rule.
+     */
+    val defaultKind: String? = null,
     val busyBotId: String? = null,
     /** Independent user conversations in this channel. DMs omit this field. */
     @Serializable(with = ResilientBotTaskListSerializer::class)
@@ -1509,6 +1528,10 @@ internal data class RoomResponse(val group: Room)
 /** The narrow sidebar organizer route returns just the affected bots. */
 @Serializable
 internal data class SidebarSectionResponse(val section: String, val bots: List<Bot>)
+
+/** `GET /api/sidebar-sections` — section names in the desktop's own order. */
+@Serializable
+internal data class SidebarSectionsResponse(val sections: List<String> = emptyList())
 
 @Serializable
 internal data class VoiceListResponse(val voices: List<Voice>, val error: String? = null)

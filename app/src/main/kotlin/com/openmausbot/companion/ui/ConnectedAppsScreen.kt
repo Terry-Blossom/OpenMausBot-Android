@@ -3,6 +3,7 @@ package com.openmausbot.companion.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.ConnectedAppsRules
 import com.openmausbot.companion.core.ConnectorAccount
 import com.openmausbot.companion.core.ConnectorCard
@@ -60,7 +62,15 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConnectedAppsScreen(onBack: () -> Unit) {
+fun ConnectedAppsScreen(
+    onBack: () -> Unit,
+    /**
+     * Where a using bot's name leads. The phone has no per-bot MCP/settings
+     * destination; [Destination.Overview] is the one bot-scoped screen that
+     * exists, so a caller with a navigator passes that and the rest pass null.
+     */
+    onOpenBot: ((String) -> Unit)? = null,
+) {
     val environment = LocalCompanion.current
     val session = environment.session
     val context = LocalContext.current
@@ -243,12 +253,13 @@ fun ConnectedAppsScreen(onBack: () -> Unit) {
                                 allowed.equals(card.slug, ignoreCase = true) ||
                                     allowed.contains(card.slug, ignoreCase = true)
                             } == true
-                        }.map { it.name }
+                        }
                     }
                     ConnectorCardView(
                         card = card,
                         status = inventory.statuses?.get(card.slug),
-                        usedByNames = usedBy,
+                        usedByBots = usedBy,
+                        onOpenBot = onOpenBot,
                         hasAuthoritativeInventory = inventory.statuses != null,
                         configured = catalog?.configured == true,
                         onConnect = { authorize(card.slug, ConnectedAppsRules.firstAccountAlias) },
@@ -355,7 +366,8 @@ private fun CredentialStoreWarning(hasLastKnownInventory: Boolean) {
 private fun ConnectorCardView(
     card: ConnectorCard,
     status: ConnectorStatus?,
-    usedByNames: List<String>,
+    usedByBots: List<Bot>,
+    onOpenBot: ((String) -> Unit)?,
     hasAuthoritativeInventory: Boolean,
     configured: Boolean,
     onConnect: () -> Unit,
@@ -375,15 +387,40 @@ private fun ConnectorCardView(
                 }
                 if (pending) Text(if (isJa) "接続中…" else "Connecting…", color = secondaryTint, style = MaterialTheme.typography.bodyMedium)
             }
-            Text(
-                text = if (usedByNames.isNotEmpty()) {
-                    if (isJa) "${usedByNames.joinToString("、")} が使用中" else "Used by ${usedByNames.joinToString(", ")}"
-                } else {
-                    if (isJa) "使用中のボットはまだありません" else "No bots using this yet"
-                },
-                color = secondaryTint,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (usedByBots.isEmpty()) {
+                Text(
+                    text = if (isJa) "使用中のボットはまだありません" else "No bots using this yet",
+                    color = secondaryTint,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                // The name is the shortest path to "which bot is this, and
+                // where do I change it" — one tap opens the bot's screen.
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (isJa) {
+                            "${usedByBots.size} 体のボットが使用中"
+                        } else {
+                            "Used by ${usedByBots.size} bot" + if (usedByBots.size == 1) "" else "s"
+                        },
+                        color = secondaryTint,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    usedByBots.forEach { bot ->
+                        val target = onOpenBot
+                        Text(
+                            text = bot.name,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = if (target != null) {
+                                Modifier.clickable { target(bot.id) }
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
+                }
+            }
 
             when {
                 !hasAuthoritativeInventory -> Text(if (LocalAppStrings.current.isJa) "接続状態不明" else "Connection unknown", color = secondaryTint)

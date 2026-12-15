@@ -139,6 +139,12 @@ sealed interface Frame {
     data class BotQueued(val queues: Map<String, List<QueuedSend>>) : Frame
     data class Room(val room: com.openmausbot.companion.core.Room) : Frame
     data class RoomDeleted(val groupId: String) : Frame
+    data class DepartmentMeta(
+        val departmentMeta: com.openmausbot.companion.core.DepartmentMeta = com.openmausbot.companion.core.DepartmentMeta(),
+    ) : Frame
+
+    /** The desktop's sidebar section order, whole. */
+    data class Sections(val sections: List<String> = emptyList()) : Frame
     data class Notify(val notification: NotificationFrame) : Frame
     data class Screen(val botId: String, val png: String, val mime: String) : Frame
     data class Computer(val botId: String, val state: String) : Frame
@@ -214,6 +220,13 @@ object FrameSerializer : KSerializer<Frame> {
                 objectValue.required("group"),
             ))
             "group.deleted" -> Frame.RoomDeleted(objectValue.requiredString("groupId"))
+            "departmentMeta" -> Frame.DepartmentMeta(
+                input.json.decodeFromJsonElement(
+                    com.openmausbot.companion.core.DepartmentMeta.serializer(),
+                    objectValue.required("departmentMeta"),
+                ),
+            )
+            "sections" -> Frame.Sections(sectionNames(objectValue.required("sections")))
             "notify" -> Frame.Notify(input.json.decodeFromJsonElement(
                 NotificationFrame.serializer(),
                 objectValue.required("notification"),
@@ -283,6 +296,19 @@ private fun JsonObject.requiredString(name: String): String =
         ?: throw SerializationException("Frame field '$name' must be a string")
 
 /**
+ * A `sections` frame is the desktop's whole order. Entries that are not
+ * strings, or that are blank, drop out one by one — one malformed name must
+ * not cost the rest of the order — and duplicates keep their first place.
+ */
+internal fun sectionNames(element: JsonElement): List<String> {
+    val array = element as? JsonArray ?: throw SerializationException("Frame field 'sections' must be an array")
+    return array.mapNotNull { (it as? JsonPrimitive)?.takeIf { primitive -> primitive.isString }?.content }
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+}
+
+/**
  * A bot.queued frame is a wholesale snapshot of the server's steer queues.
  * A queues object this build cannot read is a broken frame, not the server
  * saying every queue is empty - reading it as one would retire every held
@@ -345,6 +371,20 @@ private fun Frame.toJsonObject(output: JsonEncoder): JsonObject = buildJsonObjec
         is Frame.RoomDeleted -> {
             put("kind", "group.deleted")
             put("groupId", groupId)
+        }
+        is Frame.DepartmentMeta -> {
+            put("kind", "departmentMeta")
+            put(
+                "departmentMeta",
+                output.json.encodeToJsonElement(
+                    com.openmausbot.companion.core.DepartmentMeta.serializer(),
+                    departmentMeta,
+                ),
+            )
+        }
+        is Frame.Sections -> {
+            put("kind", "sections")
+            put("sections", JsonArray(sections.map(::JsonPrimitive)))
         }
         is Frame.Notify -> {
             put("kind", "notify")

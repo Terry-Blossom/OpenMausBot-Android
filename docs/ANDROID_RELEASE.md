@@ -71,3 +71,34 @@ APK を公開前に実機で確認する。JVM 単体テストでは keep ルー
 5. 音声通話を開始し、`RECORD_AUDIO` を許可した場合に通話画面がクラッシュせず表示・終話できること。許可しない場合はクラッシュせず権限エラーが表示されること。
 6. 設定 → Android Connector でカレンダー／連絡先を許可し、一覧取得が成功すること（キャンセル済み予定が表示されないこと、`%` / `_` を含む検索語でクラッシュしないこと）。
 7. 問題発生時は `adb logcat -s OpenMausSse` で SSE デコード失敗の `kind`・例外クラス名だけを確認する（メッセージ本文や秘密情報は出力されない）。設定画面の「ストリーム診断」にも失敗件数と直近の種別が表示される。
+
+## 6. ダウンロードした APK の検証（SHA-256）
+
+GitHub Release には APK と `OpenMausBot-Android-<version>.apk.sha256` が添付され、
+Release 本文にもチェックサムが記載される。インストール前に一致を確認する。
+
+```bash
+# Linux
+sha256sum -c OpenMausBot-Android-0.11.22.apk.sha256
+
+# macOS
+shasum -a 256 -c OpenMausBot-Android-0.11.22.apk.sha256
+```
+
+チェックサムは `sha256sum <apk>` の形式（ハッシュ + スペース + ファイル名）で、
+APK と同じディレクトリに置いて実行する。APK を改変・再署名した場合は一致しない。
+
+## 7. AAB（Play Store 用）ビルドのメモ
+
+`app/build.gradle.kts` には `bundle { language { enableSplit = false } }` を設定済み。
+アプリ内の言語切替（日本語／英語）を Play の言語 split に奪われないように、
+全言語を base モジュールに残す。
+
+```bash
+./gradlew :app:bundleRelease --console=plain
+# app/build/outputs/bundle/release/app-release.aab
+```
+
+- 署名は APK と同じ `signingConfig`（keystore.properties / 環境変数）を使う。未設定なら未署名 AAB ができる。
+- APK リリースワークフロー（`.github/workflows/android-release.yml`）は従来どおり `assembleRelease` のみを公開する。
+- AAB を Play にアップロードする前に、上記 §5 のスモークテストを APK で実施し、`bundletool` で生成した APK でも同様に確認する。

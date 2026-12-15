@@ -542,7 +542,10 @@ private fun PairedScreen(
             // iOS appends it to the same navigation path.
             onOpenChat = navigator::open,
         )
-        Destination.ConnectedApps -> ConnectedAppsScreen(onBack = navigator::pop)
+        Destination.ConnectedApps -> ConnectedAppsScreen(
+            onBack = navigator::pop,
+            onOpenBot = { botId -> navigator.push(Destination.Overview(botId)) },
+        )
         // One branch for both shapes of chat address, so a notification's thread
         // becoming an addressed chat re-reads the same screen instead of
         // rebuilding it.

@@ -4,6 +4,7 @@ import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,11 +73,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -257,6 +261,10 @@ fun RosterScreen(navigator: CompanionNavigator) {
         is Destination.Chat -> (destination.target as? ChatTarget.Room)?.roomId
         else -> null
     }
+    // The department accents have a dark and a light pair; read the theme the
+    // screen is actually drawn in rather than the system default, because the
+    // person can pin light mode over a dark system.
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     // Pinned tiles at the top of the sidebar (PC layout): Chief of Staff ALWAYS first + pinned bots.
     val pinnedTiles: List<Bot> = remember(state) {
@@ -275,11 +283,11 @@ fun RosterScreen(navigator: CompanionNavigator) {
         )
     }
 
-    val row: @Composable (ChatSummary) -> Unit = { summary ->
+    val row: @Composable (ChatSummary, Boolean) -> Unit = { summary, compact ->
         val botChat = summary.chat as? Chat.BotChat
         val bot = botChat?.bot
         val room = (summary.chat as? Chat.RoomChat)?.room
-        val isExpanded = bot != null && bot.id in expandedThreadBots
+        val isExpanded = !compact && bot != null && bot.id in expandedThreadBots
         Column(modifier = Modifier.fillMaxWidth()) {
             HomeRow(
                 chat = summary.chat,
@@ -299,15 +307,31 @@ fun RosterScreen(navigator: CompanionNavigator) {
                 },
                 showProviderIcon = showProviderIcons,
                 threadsExpanded = isExpanded,
-                onToggleThreads = bot?.let { b ->
+                compact = compact,
+                onNewThread = if (compact && bot != null) {
                     {
-                        haptics.play(HapticCue.SELECT)
-                        expandedThreadBots = if (b.id in expandedThreadBots) {
-                            expandedThreadBots - b.id
-                        } else {
-                            expandedThreadBots + b.id
+                        scope.launch {
+                            session.createTask(bot, null)?.let { updated ->
+                                navigator.open(Chat.BotChat(updated))
+                            }
                         }
                     }
+                } else {
+                    null
+                },
+                onToggleThreads = if (!compact) {
+                    bot?.let { b ->
+                        {
+                            haptics.play(HapticCue.SELECT)
+                            expandedThreadBots = if (b.id in expandedThreadBots) {
+                                expandedThreadBots - b.id
+                            } else {
+                                expandedThreadBots + b.id
+                            }
+                        }
+                    }
+                } else {
+                    null
                 },
             )
             if (bot != null && isExpanded) {
@@ -390,9 +414,12 @@ fun RosterScreen(navigator: CompanionNavigator) {
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = TOP_CLEARANCE, bottom = BAR_CLEARANCE),
+                contentPadding = PaddingValues(
+                    top = TOP_CLEARANCE + if (bar.searchOpen) SEARCH_CHIPS_CLEARANCE else 0.dp,
+                    bottom = BAR_CLEARANCE,
+                ),
             ) {
-                item(key = "status") { StatusBanner() }
+                item(key = "status") { ConnectionStatusBanner() }
 
                 if (!searchingNow) {
                     if (pinnedTiles.isNotEmpty()) {
@@ -468,40 +495,49 @@ fun RosterScreen(navigator: CompanionNavigator) {
                             )
                         }
                     }
-                    items(generalChannels, key = { "general-room-${it.id}" }) { row(it) }
+                    items(generalChannels, key = { "general-room-${it.id}" }) { row(it, false) }
 
-                    // Desktop sidebar sections (departments): header, then section chiefs, bots, and channels.
+                    // Desktop sidebar sections (departments): one tinted card each,
+                    // header plus compact rows, so a department reads as a group.
                     state.sidebarSections.forEach { section ->
-                        val inSection = section.chiefs.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] } +
-                            section.bots.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] } +
-                            section.channels
-                                .filter { room ->
-                                    room.isDepartmentGroupChat() && RosterLayout.departmentRoomShown(
-                                        room = room,
-                                        selectedRoomId = selectedRoomId,
-                                        hasMessages = room.messages?.isNotEmpty() == true ||
-                                            state.transcript(room.threadId).isNotEmpty(),
-                                    )
-                                }
-                                .mapNotNull { summariesById[it.id] }
+                        val sectionChannels = section.channels.filter { room ->
+                            room.isDepartmentGroupChat() && RosterLayout.departmentRoomShown(
+                                room = room,
+                                selectedRoomId = selectedRoomId,
+                                hasMessages = room.messages?.isNotEmpty() == true ||
+                                    state.transcript(room.threadId).isNotEmpty(),
+                            )
+                        }
+                        val sectionBots = section.chiefs.filter { it.id !in pinnedIds } +
+                            section.bots.filter { it.id !in pinnedIds }
+                        val inSection = sectionBots.mapNotNull { summariesById[it.id] } +
+                            sectionChannels.mapNotNull { summariesById[it.id] }
                         if (inSection.isNotEmpty()) {
                             val collapsed = section.id in collapsedSections
-                            item(key = "section-header-${section.id}") {
-                                DepartmentSectionHeader(
+                            val attention = RosterLayout.sectionAttentionState(sectionBots, sectionChannels, waiting)
+                            val accent = departmentAccentColor(
+                                state.departmentMeta.colors[section.name],
+                                isDark,
+                            )
+                            item(key = "section-card-${section.id}") {
+                                DepartmentSectionCard(
                                     name = section.name,
+                                    accent = accent,
                                     collapsed = collapsed,
+                                    showsAttentionDot = attention.showsDot,
                                     onToggle = {
+                                        haptics.play(HapticCue.SELECT)
                                         collapsedSections = if (collapsed) {
                                             collapsedSections - section.id
                                         } else {
                                             collapsedSections + section.id
                                         }
                                     },
-                                    modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
-                                )
-                            }
-                            if (!collapsed) {
-                                items(inSection, key = { "section-${section.id}-${it.id}" }) { row(it) }
+                                ) {
+                                    inSection.forEach { summary ->
+                                        key(summary.id) { row(summary, true) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -517,7 +553,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
                                 )
                             }
                         }
-                        items(loose, key = { "loose-bot-${it.id}" }) { row(it) }
+                        items(loose, key = { "loose-bot-${it.id}" }) { row(it, false) }
                     }
 
                     // PC-style Tools section for quick access to Automations and Connected apps.
@@ -623,7 +659,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
                             SectionLabel(strings.threadsLabel, Modifier.padding(top = 14.dp, bottom = 4.dp))
                         }
                     }
-                    items(shown, key = { "hit-row-${it.chat.threadId}" }) { row(it) }
+                    items(shown, key = { "hit-row-${it.chat.threadId}" }) { row(it, false) }
                 }
             }
         }
@@ -633,155 +669,145 @@ fun RosterScreen(navigator: CompanionNavigator) {
         EdgeFade(top = true, height = TOP_FADE, modifier = Modifier.align(Alignment.TopCenter))
         EdgeFade(top = false, height = BOTTOM_FADE, modifier = Modifier.align(Alignment.BottomCenter))
 
-        // Top: account and plus, or — while searching — the filter chips. They
-        // cross-fade in 120 ms; nothing slides.
-        Crossfade(
-            targetState = bar.searchOpen,
-            animationSpec = tween(Durations.SEARCH_CROSSFADE),
-            label = "home-top",
+        // Top: one row — the search pill, Inbox, and plus. The filter chips
+        // expand directly beneath the pill while search is open, so the top
+        // chrome never swaps itself out for a second, differently shaped bar.
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(top = 6.dp),
-        ) { open ->
-            if (open) {
-                SearchChips(selected = searchFilter, onSelect = { searchFilter = it })
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = PAGE_MARGIN),
-                    verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PAGE_MARGIN),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TopSearchPill(
+                    bar = bar,
+                    onBar = { bar = it },
+                    onOpen = { haptics.play(TactileAction.OPEN_SEARCH) },
+                    modifier = Modifier.weight(1f),
+                )
+                val forYouCount = remember(attention, updates) {
+                    val waitingCount = attention.count { it.task.activity == "waiting-on-you" }
+                    val needsYouUpdates = updates.count { it.kind == UpdateKind.NEEDS_YOU }
+                    maxOf(waitingCount, needsYouUpdates)
+                }
+                val hasActivityUnread = remember(attention, updates) {
+                    attention.any { it.task.unread == true } ||
+                        updates.any { it.kind == UpdateKind.TO_REVIEW }
+                }
+                val hasWorkingBot = remember(state.bots, state.rooms) {
+                    state.bots.any { it.hidden != true && it.busy == true } ||
+                        state.rooms.any { it.busyBotId != null }
+                }
+                TouchTarget(
+                    onClick = {
+                        haptics.play(TactileAction.OPEN_UPDATES)
+                        showingUpdates = true
+                    },
+                    size = CHROME_BUTTON,
+                    contentDescription = strings.inbox,
                 ) {
-                    Spacer(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val forYouCount = remember(attention, updates) {
-                            val waitingCount = attention.count { it.task.activity == "waiting-on-you" }
-                            val needsYouUpdates = updates.count { it.kind == UpdateKind.NEEDS_YOU }
-                            maxOf(waitingCount, needsYouUpdates)
-                        }
-                        val hasActivityUnread = remember(attention, updates) {
-                            attention.any { it.task.unread == true } ||
-                                updates.any { it.kind == UpdateKind.TO_REVIEW }
-                        }
-                        val hasWorkingBot = remember(state.bots, state.rooms) {
-                            state.bots.any { it.hidden != true && it.busy == true } ||
-                                state.rooms.any { it.busyBotId != null }
-                        }
-                        TouchTarget(
-                            onClick = {
-                                haptics.play(TactileAction.OPEN_UPDATES)
-                                showingUpdates = true
-                            },
-                            size = CHROME_BUTTON,
-                            contentDescription = strings.inbox,
-                        ) {
-                            Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-                                InboxTrayIcon(
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    size = 21.dp,
+                    Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                        InboxTrayIcon(
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            size = 21.dp,
+                        )
+                        if (forYouCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(AppColors.status.warning)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (forYouCount > 9) "9+" else forYouCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.sp,
+                                        lineHeight = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = Color.White,
                                 )
-                                if (forYouCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .clip(CircleShape)
-                                            .background(AppColors.status.warning)
-                                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = if (forYouCount > 9) "9+" else forYouCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
-                                                lineHeight = 10.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = Color.White,
-                                        )
-                                    }
-                                } else if (hasActivityUnread) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.tertiary),
-                                    )
-                                }
-                                if (hasWorkingBot) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(9.dp)
-                                            .clip(CircleShape)
-                                            .background(AppColors.status.success)
-                                            .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape),
-                                    )
-                                }
                             }
-                        }
-                        TouchTarget(
-                            onClick = {
-                                haptics.play(TactileAction.OPEN_SEARCH)
-                                bar = bar.openSearch()
-                            },
-                            size = CHROME_BUTTON,
-                            contentDescription = strings.search,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
+                        } else if (hasActivityUnread) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.tertiary),
                             )
                         }
-                        Box {
-                            TouchTarget(
-                                onClick = { plusMenuOpen = true },
-                                size = CHROME_BUTTON,
-                                contentDescription = strings.newBot,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                            AnchoredMenu(
-                                expanded = plusMenuOpen,
-                                onDismiss = { plusMenuOpen = false },
-                                alignEnd = true,
-                                items = listOf(
-                                    MenuItem(strings.newBot, Icons.Filled.Create, enabled = !creatingBot) {
-                                        if (!creatingBot) {
-                                            creatingBot = true
-                                            scope.launch {
-                                                try {
-                                                    session.createBot()?.let {
-                                                        haptics.play(TactileAction.CREATE_BOT_SUCCESS)
-                                                        navigator.open(Chat.BotChat(it))
-                                                    }
-                                                } finally {
-                                                    creatingBot = false
-                                                }
-                                            }
-                                        }
-                                    },
-                                    MenuItem(strings.newGroup, Icons.Filled.Person) {
-                                        haptics.play(TactileAction.START_NEW_GROUP)
-                                        showingNewGroup = true
-                                    },
-                                    MenuItem(strings.newSection, Icons.AutoMirrored.Filled.List, enabled = canCreateSection) {
-                                        haptics.play(TactileAction.START_NEW_SECTION)
-                                        showingNewSection = true
-                                    },
-                                ),
+                        if (hasWorkingBot) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(AppColors.status.success)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape),
                             )
                         }
                     }
                 }
+                Box {
+                    TouchTarget(
+                        onClick = { plusMenuOpen = true },
+                        size = CHROME_BUTTON,
+                        contentDescription = strings.newBot,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    AnchoredMenu(
+                        expanded = plusMenuOpen,
+                        onDismiss = { plusMenuOpen = false },
+                        alignEnd = true,
+                        items = listOf(
+                            MenuItem(strings.newBot, Icons.Filled.Create, enabled = !creatingBot) {
+                                if (!creatingBot) {
+                                    creatingBot = true
+                                    scope.launch {
+                                        try {
+                                            session.createBot()?.let {
+                                                haptics.play(TactileAction.CREATE_BOT_SUCCESS)
+                                                navigator.open(Chat.BotChat(it))
+                                            }
+                                        } finally {
+                                            creatingBot = false
+                                        }
+                                    }
+                                }
+                            },
+                            MenuItem(strings.newGroup, Icons.Filled.Person) {
+                                haptics.play(TactileAction.START_NEW_GROUP)
+                                showingNewGroup = true
+                            },
+                            MenuItem(strings.newSection, Icons.AutoMirrored.Filled.List, enabled = canCreateSection) {
+                                haptics.play(TactileAction.START_NEW_SECTION)
+                                showingNewSection = true
+                            },
+                        ),
+                    )
+                }
+            }
+            if (bar.searchOpen) {
+                SearchChips(
+                    selected = searchFilter,
+                    onSelect = { searchFilter = it },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
 
@@ -790,8 +816,6 @@ fun RosterScreen(navigator: CompanionNavigator) {
                 ?: state.bots.firstOrNull { it.hidden != true }
         }
         HomeBottomBar(
-            bar = bar,
-            onBar = { bar = it },
             chiefBot = quickTargetBot,
             accountName = connection?.name,
             onOpenSettings = { navigator.push(Destination.Settings) },
@@ -1154,10 +1178,48 @@ private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * One department as a card: a 16 dp container tinted by the department's own
+ * accent (a neutral wash when the computer named none), a folder header, and
+ * the compact rows inside. The dot on a collapsed header is the one glance
+ * that says something under it needs a person.
+ */
+@Composable
+private fun DepartmentSectionCard(
+    name: String,
+    accent: Color?,
+    collapsed: Boolean,
+    showsAttentionDot: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(accent?.copy(alpha = 0.10f) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)),
+    ) {
+        DepartmentSectionHeader(
+            name = name,
+            accent = accent,
+            collapsed = collapsed,
+            showsAttentionDot = showsAttentionDot,
+            onToggle = onToggle,
+        )
+        if (!collapsed) {
+            Column(modifier = Modifier.padding(bottom = 6.dp)) { content() }
+        }
+    }
+}
+
 @Composable
 private fun DepartmentSectionHeader(
     name: String,
+    accent: Color?,
     collapsed: Boolean,
+    showsAttentionDot: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1166,10 +1228,41 @@ private fun DepartmentSectionHeader(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable(onClick = onToggle)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        DepartmentFolderIcon(
+            open = !collapsed,
+            tint = accent ?: secondaryTint,
+            modifier = Modifier.size(18.dp),
+        )
+        if (accent != null) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+        }
+        Text(
+            text = name,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (collapsed && showsAttentionDot) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.tertiary),
+            )
+        }
         Icon(
             imageVector = if (collapsed) {
                 Icons.AutoMirrored.Filled.KeyboardArrowRight
@@ -1180,15 +1273,39 @@ private fun DepartmentSectionHeader(
             tint = secondaryTint,
             modifier = Modifier.size(18.dp),
         )
-        Text(
-            text = name,
-            fontSize = 15.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    }
+}
+
+/**
+ * A lightweight folder glyph — open or closed — so the department header does
+ * not pull the multi-thousand-vector extended icon pack into the APK for one
+ * shape.
+ */
+@Composable
+private fun DepartmentFolderIcon(open: Boolean, tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val body = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.06f, h * 0.30f)
+            lineTo(w * 0.40f, h * 0.30f)
+            lineTo(w * 0.50f, h * 0.42f)
+            lineTo(w * 0.94f, h * 0.42f)
+            lineTo(w * 0.94f, h * 0.82f)
+            lineTo(w * 0.06f, h * 0.82f)
+            close()
+        }
+        drawPath(body, tint)
+        if (open) {
+            val flap = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.06f, h * 0.46f)
+                lineTo(w * 0.98f, h * 0.46f)
+                lineTo(w * 0.86f, h * 0.88f)
+                lineTo(w * 0.06f, h * 0.88f)
+                close()
+            }
+            drawPath(flap, tint.copy(alpha = 0.55f))
+        }
     }
 }
 
@@ -1261,6 +1378,9 @@ private const val RELATIVE_TIME_TICK_MILLIS = 60_000L
 /** Clear of the floating buttons at the top: 6 dp + a 43 dp button + 14 dp. */
 private val TOP_CLEARANCE = 63.dp
 
+/** The chip row under the search pill: 8 dp gap + 43 dp chips. */
+private val SEARCH_CHIPS_CLEARANCE = 51.dp
+
 /** Room for the floating bar, so the last row can scroll clear of it. */
 private val BAR_CLEARANCE = 80.dp
 
@@ -1298,15 +1418,19 @@ private fun EdgeFade(top: Boolean, height: Dp, modifier: Modifier = Modifier) {
     )
 }
 
-/** The chip row that replaces account and plus while searching. */
+/** The chip row that expands beneath the search pill while search is open. */
 @Composable
-private fun SearchChips(selected: SearchFilter, onSelect: (SearchFilter) -> Unit) {
+private fun SearchChips(
+    selected: SearchFilter,
+    onSelect: (SearchFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
         com.openmausbot.companion.storage.AppLanguage.JA
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = PAGE_MARGIN),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(CHROME_BUTTON),
         verticalAlignment = Alignment.CenterVertically,
@@ -1336,15 +1460,105 @@ private fun SearchChips(selected: SearchFilter, onSelect: (SearchFilter) -> Unit
 }
 
 /**
- * The bar along the bottom: connect-apps beside a full-round Search pill or,
- * once search is open, the pill as a field beside a round ✕. The swap is
- * instant, as in the reference; the pill rides the keyboard because the screen's
- * safe-drawing padding includes the IME.
+ * The one search control: a chrome pill beside Inbox and plus. Tapping it
+ * opens search and focuses the field; typing keeps it open; the ✕ clears the
+ * query and closes search, which is what folds the chips away again.
+ */
+@Composable
+private fun TopSearchPill(
+    bar: RosterBar,
+    onBar: (RosterBar) -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(bar.searchOpen) {
+        if (bar.searchOpen) focus.requestFocus() else focusManager.clearFocus()
+    }
+
+    Row(
+        modifier = modifier
+            .height(PILL_HEIGHT)
+            .chromeCapsule()
+            .clickable {
+                if (!bar.searchOpen) {
+                    onOpen()
+                    onBar(bar.openSearch())
+                }
+            }
+            .padding(start = 12.dp, end = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            if (bar.query.isEmpty()) {
+                Text(
+                    text = strings.search,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = bar.query,
+                onValueChange = { next ->
+                    val opened = if (bar.searchOpen) bar else bar.openSearch()
+                    onBar(opened.typed(next))
+                },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .onFocusChanged { state ->
+                        if (state.isFocused && !bar.searchOpen) {
+                            onOpen()
+                            onBar(bar.openSearch())
+                        }
+                    },
+            )
+        }
+        if (bar.searchOpen || bar.query.isNotEmpty()) {
+            TouchTarget(
+                onClick = {
+                    onBar(bar.cancelSearch())
+                    focusManager.clearFocus()
+                },
+                size = 36.dp,
+                contentDescription = if (strings.isJa) "検索を閉じる" else "Close search",
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The bar along the bottom is now one job: the account button beside the
+ * quick-send pill to the Chief of Staff. Search lives at the top, so there is
+ * no mode switch down here and nothing to mis-tap on a 360 dp phone.
  */
 @Composable
 private fun HomeBottomBar(
-    bar: RosterBar,
-    onBar: (RosterBar) -> Unit,
     chiefBot: Bot?,
     accountName: String?,
     onOpenSettings: () -> Unit,
@@ -1352,12 +1566,8 @@ private fun HomeBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var quickDraft by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(bar.searchOpen) {
-        if (bar.searchOpen) focus.requestFocus() else focusManager.clearFocus()
-    }
 
     val sendQuick = {
         val trimmed = quickDraft.trim()
@@ -1375,9 +1585,7 @@ private fun HomeBottomBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!bar.searchOpen) {
-            AccountButton(name = accountName, onClick = onOpenSettings)
-        }
+        AccountButton(name = accountName, onClick = onOpenSettings)
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -1387,98 +1595,53 @@ private fun HomeBottomBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (bar.searchOpen) {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+            val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value == AppLanguage.JA
+            val placeholder = chiefBot?.let {
+                if (isJa) "${it.name}にメッセージ" else "Message ${it.name}"
+            } ?: if (isJa) "メッセージ" else "Message"
+            Box(modifier = Modifier.weight(1f)) {
+                if (quickDraft.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = quickDraft,
+                    onValueChange = { quickDraft = it },
+                    singleLine = true,
+                    enabled = chiefBot != null,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { sendQuick() }),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (bar.query.isEmpty()) {
-                        Text(strings.search, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    BasicTextField(
-                        value = bar.query,
-                        onValueChange = { onBar(bar.typed(it)) },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focus),
-                    )
-                }
-                if (bar.query.isNotEmpty()) {
-                    TouchTarget(onClick = { onBar(bar.clearQuery()) }, size = 24.dp) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            } else {
-                val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value == AppLanguage.JA
-                val placeholder = chiefBot?.let {
-                    if (isJa) "${it.name}にメッセージ" else "Message ${it.name}"
-                } ?: if (isJa) "メッセージ" else "Message"
-                Box(modifier = Modifier.weight(1f)) {
-                    if (quickDraft.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BasicTextField(
-                        value = quickDraft,
-                        onValueChange = { quickDraft = it },
-                        singleLine = true,
-                        enabled = chiefBot != null,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { sendQuick() }),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                val canSend = quickDraft.trim().isNotEmpty() && chiefBot != null
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (canSend) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        )
-                        .pressable(onClick = sendQuick, enabled = canSend, onClickLabel = "Send"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send",
-                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
             }
-        }
-        if (bar.searchOpen) {
-            ChromeButton(
-                icon = Icons.Filled.Close,
-                contentDescription = "Close search",
-                onClick = { onBar(bar.cancelSearch()) },
-                size = CHROME_BUTTON,
-            )
+            val canSend = quickDraft.trim().isNotEmpty() && chiefBot != null
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (canSend) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                    .pressable(onClick = sendQuick, enabled = canSend, onClickLabel = "Send"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send",
+                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
@@ -1542,27 +1705,4 @@ private fun SearchHitRow(hit: SearchHit, now: Long, onClick: () -> Unit) {
     }
 }
 
-/** Connection state, shown only when it is not "fine". */
-@Composable
-fun StatusBanner() {
-    val session = LocalCompanion.current.session
-    val status by session.status.collectAsState()
-    val isJa = LocalAppStrings.current.isJa
-    val banner: Pair<String, Color>? = when (val current = status) {
-        Session.Status.Live, Session.Status.Unpaired -> null
-        Session.Status.Connecting -> (if (isJa) "接続中…" else "Connecting…") to secondaryTint
-        is Session.Status.Offline -> current.message to AppColors.status.warning
-        Session.Status.Unauthorized ->
-            (if (isJa) "コンピューター側でこのスマートフォンのペアリングが解除されました。" else "This phone was unpaired on the computer.") to MaterialTheme.colorScheme.error
-    }
-    val (text, tint) = banner ?: return
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = tint,
-        modifier = Modifier
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .background(secondaryTint.copy(alpha = 0.12f), CircleShape)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    )
-}
+/** Connection state is drawn by [ConnectionStatusBanner] on both screens. */

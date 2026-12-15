@@ -392,6 +392,17 @@ class CompanionClient(
         ),
     ).bots
 
+    /** The desktop's sidebar section order — `GET /api/sidebar-sections`. */
+    suspend fun sidebarSections(): List<String> =
+        send<SidebarSectionsResponse>(makeRequest("GET", "/api/sidebar-sections")).sections
+
+    /**
+     * Department accents and the rule floor — `GET /api/sidebar-sections/meta`.
+     * Older computers answer 404; callers treat that as "nothing to add".
+     */
+    suspend fun departmentMeta(): DepartmentMeta =
+        send(makeRequest("GET", "/api/sidebar-sections/meta"))
+
     suspend fun updateProfile(botId: String, patch: BotProfilePatch): Bot {
         val body = CompanionJson.encodeToJsonElement(BotProfilePatch.serializer(), patch).jsonObject
         return send<BotResponse>(

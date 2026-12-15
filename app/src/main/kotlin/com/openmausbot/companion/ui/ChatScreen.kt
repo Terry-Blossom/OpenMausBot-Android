@@ -1108,8 +1108,8 @@ private fun LoadedChat(
                         .widthIn(max = CHAT_CONTENT_MAX_WIDTH)
                         .fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = 12.dp,
+                        end = 12.dp,
                         // Room for the floating face + browser tab strip when scrolled to the top.
                         top = if (bot != null) TAB_HEADER_CLEARANCE else HEADER_CLEARANCE,
                         bottom = 12.dp,
@@ -1273,6 +1273,15 @@ private fun LoadedChat(
                     },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
+                        .widthIn(max = CHAT_CONTENT_MAX_WIDTH),
+                )
+
+                // Quiet while the stream is healthy; one tap to reconnect when
+                // it is not. Sits under the floating header, over the transcript.
+                ConnectionStatusBanner(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = if (bot != null && botTabs.isNotEmpty()) 106.dp else 58.dp)
                         .widthIn(max = CHAT_CONTENT_MAX_WIDTH),
                 )
 
@@ -1603,7 +1612,7 @@ private fun OlderHistoryRow(
         }
     }
 }
-private val CHAT_CONTENT_MAX_WIDTH = 840.dp
+private val CHAT_CONTENT_MAX_WIDTH = 560.dp
 
 /** `itemsIndexed` with the message id as the key — one call site, one helper. */
 private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedKeyed(

@@ -320,6 +320,32 @@ object RosterLayout {
         room.memberIds.mapNotNull { state.bot(it) }
 
     /**
+     * What a collapsed department header should say about the work inside it.
+     * Unread and working travel with the visible rows themselves; waiting means
+     * one of them holds a pending card ([waitingChatIds] uses chat ids, the same
+     * set the rows use for "Waiting on you").
+     */
+    data class SectionAttentionState(
+        val unread: Boolean = false,
+        val waiting: Boolean = false,
+        val working: Boolean = false,
+    ) {
+        val showsDot: Boolean get() = unread || waiting || working
+    }
+
+    fun sectionAttentionState(
+        bots: List<Bot>,
+        rooms: List<Room>,
+        waitingChatIds: Set<String>,
+    ): SectionAttentionState = SectionAttentionState(
+        unread = bots.any { bot -> bot.unread || bot.tasks.orEmpty().any { it.unread == true } } ||
+            rooms.any { it.unread },
+        waiting = bots.any { it.id in waitingChatIds } || rooms.any { it.id in waitingChatIds },
+        working = bots.any { it.busy == true } ||
+            rooms.any { it.working || it.busyBotId != null },
+    )
+
+    /**
      * A department group chat stays in its sidebar section only when it has
      * something to say — the desktop's `departmentRoomShown` rule: messages,
      * unread, working, a busy bot, more than one thread, or the selected room.

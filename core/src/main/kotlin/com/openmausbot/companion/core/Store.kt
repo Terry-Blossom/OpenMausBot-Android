@@ -31,6 +31,28 @@ data class PendingEdit(
     val placeholderId: String get() = "pending-edit-$sourceId"
 }
 
+/**
+ * The desktop's section order, applied to the names this client derived.
+ *
+ * A name the order does not list keeps its place at the end, in the order the
+ * fleet produced it, so an older computer (no order at all) reads exactly as
+ * it did before.
+ */
+object SidebarOrder {
+    fun order(names: List<String>, preferred: List<String>): List<String> {
+        if (preferred.isEmpty()) return names
+        val rank = preferred
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .withIndex()
+            .associate { (index, name) -> name to index }
+        if (rank.isEmpty()) return names
+        // sortedBy is stable: unlisted names compare equal and keep fleet order.
+        return names.sortedBy { rank[it] ?: Int.MAX_VALUE }
+    }
+}
+
 data class CompanionState(
     val bots: List<Bot> = emptyList(),
     val rooms: List<Room> = emptyList(),
@@ -60,6 +82,13 @@ data class CompanionState(
     val drainedQueueIds: List<String> = emptyList(),
     /** Edits in flight, by thread. A hydrate keeps them: the request is still running. */
     val pendingEdits: Map<String, PendingEdit> = emptyMap(),
+    /**
+     * The desktop's sidebar section order, whole. Older computers never send
+     * it, and an empty list is "use the fleet's own order".
+     */
+    val sections: List<String> = emptyList(),
+    /** Per-section accents and the rule floor, when the computer sends them. */
+    val departmentMeta: DepartmentMeta = DepartmentMeta(),
 ) {
     /** Threads holding at least one queued send. The row label, the Updates
      * pill, and the closed-thread fold all read this, never task activity. */
@@ -161,7 +190,7 @@ data class CompanionState(
                     sectionName(raw)?.takeIf { it !in this }?.let(::add)
                 }
             }
-            return names.map { name ->
+            return SidebarOrder.order(names, sections).map { name ->
                 SidebarSection(
                     name = name,
                     chiefs = sectionChiefs.filter { sectionName(it.section) == name },
@@ -330,6 +359,8 @@ data class CompanionState(
         is Frame.BotQueued -> replaceBotQueues(frame.queues)
         is Frame.Room -> applyRoom(frame.room)
         is Frame.RoomDeleted -> deleteRoom(frame.groupId)
+        is Frame.DepartmentMeta -> copy(departmentMeta = frame.departmentMeta)
+        is Frame.Sections -> copy(sections = frame.sections)
 
         is Frame.Notify -> copy(notifications = (notifications + frame.notification).takeLast(100))
         is Frame.Runtime -> applyRuntime(frame.event)

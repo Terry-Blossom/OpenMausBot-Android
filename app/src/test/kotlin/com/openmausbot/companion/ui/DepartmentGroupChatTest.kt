@@ -31,6 +31,19 @@ class DepartmentGroupChatTest {
     @Test
     fun aDirectMessageIsNotADepartmentChat() {
         assertFalse(room(name = "Scout", section = "Research", dm = true).isDepartmentGroupChat())
+        assertFalse(room(name = "Scout", section = null, dm = true, defaultKind = "department").isDepartmentGroupChat())
+    }
+
+    @Test
+    fun defaultKindDepartmentWinsWithoutASectionAndOlderServersFallBack() {
+        // PC 0.1.206 states the room's kind outright.
+        assertTrue(room(name = "Launch", section = null, defaultKind = "department").isDepartmentGroupChat())
+        assertTrue(room(name = "Launch", section = "Research", defaultKind = "department").isDepartmentGroupChat())
+        // An older computer omits it, so the section rule still decides.
+        assertTrue(room(name = "Launch", section = "Research", defaultKind = null).isDepartmentGroupChat())
+        // A future, unknown kind still falls back to what this build knows.
+        assertTrue(room(name = "Launch", section = "Research", defaultKind = "team").isDepartmentGroupChat())
+        assertFalse(room(name = "Launch", section = null, defaultKind = "team").isDepartmentGroupChat())
     }
 
     private fun room(
@@ -38,6 +51,7 @@ class DepartmentGroupChatTest {
         name: String = "Room",
         section: String? = null,
         dm: Boolean? = null,
+        defaultKind: String? = null,
     ) = Room(
         id = id,
         threadId = "t",
@@ -49,5 +63,6 @@ class DepartmentGroupChatTest {
         createdAt = 0.0,
         dm = dm,
         section = section,
+        defaultKind = defaultKind,
     )
 }

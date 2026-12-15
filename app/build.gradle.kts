@@ -171,6 +171,15 @@ android {
         compose = true
     }
 
+    // An app bundle is the Play Store's shape, but splitting languages would
+    // hide Japanese on a phone whose store locale says otherwise — the app has
+    // its own in-app language switch, so every language ships in the base.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
@@ -251,7 +253,11 @@ internal fun Room.isEveryoneRoom(): Boolean =
 
 /** A group filed under a department. Everyone, unsectioned rooms, and DMs stay on Home. */
 internal fun Room.isDepartmentGroupChat(): Boolean =
-    dm != true && !isEveryoneRoom() && !section.isNullOrBlank()
+    dm != true && !isEveryoneRoom() &&
+        (
+            defaultKind?.trim()?.equals("department", ignoreCase = true) == true ||
+                !section.isNullOrBlank()
+            )
 
 internal fun Chat.isEveryoneRoom(): Boolean = when (this) {
     is Chat.RoomChat -> room.isEveryoneRoom()
@@ -273,6 +279,10 @@ internal fun HomeRow(
     showProviderIcon: Boolean = false,
     threadsExpanded: Boolean = false,
     onToggleThreads: (() -> Unit)? = null,
+    /** Department rows are tightened to 54 dp; everything else keeps 66 dp. */
+    compact: Boolean = false,
+    /** The row-end "+": one new thread on this bot, when the row offers it. */
+    onNewThread: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -286,16 +296,32 @@ internal fun HomeRow(
     } else {
         Modifier.pressable(onClick = onClick, press = Press.ROW)
     }
+    val departmentHighlight = chat is Chat.RoomChat && chat.room.isDepartmentGroupChat()
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(ROW_HEIGHT)
+            .then(
+                if (departmentHighlight) {
+                    Modifier
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(secondaryTint.copy(alpha = 0.06f))
+                } else {
+                    Modifier
+                },
+            )
+            .height(if (compact) ROW_HEIGHT_COMPACT else ROW_HEIGHT)
             .then(clickModifier)
-            .padding(start = 19.dp, end = 14.dp),
+            .padding(start = if (compact) 12.dp else 19.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatAvatar(chat = chat, size = ROW_AVATAR, state = face, animated = false)
-        Spacer(Modifier.width(14.dp))
+        ChatAvatar(
+            chat = chat,
+            size = if (compact) ROW_AVATAR_COMPACT else ROW_AVATAR,
+            state = face,
+            animated = false,
+        )
+        Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
@@ -333,6 +359,9 @@ internal fun HomeRow(
                     waiting -> strings.waitingOnYou
                     preview.isNotEmpty() -> preview
                     chat is Chat.RoomChat -> strings.noMessagesYet
+                    chat is Chat.BotChat -> chat.bot.title
+                        .ifBlank { chat.bot.description }
+                        .ifBlank { " " }
                     else -> " "
                 }
                 Text(
@@ -366,11 +395,27 @@ internal fun HomeRow(
                 )
             }
         }
+        if (onNewThread != null) {
+            TouchTarget(
+                onClick = onNewThread,
+                size = 40.dp,
+                contentDescription = if (strings.isJa) "新しいスレッド" else "New thread",
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
     }
 }
 
 private val ROW_HEIGHT = 66.dp
+private val ROW_HEIGHT_COMPACT = 54.dp
 private val ROW_AVATAR = 60.dp
+private val ROW_AVATAR_COMPACT = 44.dp
 
 /** One line of an anchored menu. */
 internal data class MenuItem(

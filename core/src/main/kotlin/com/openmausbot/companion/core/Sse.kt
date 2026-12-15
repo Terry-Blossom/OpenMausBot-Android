@@ -44,6 +44,8 @@ object SseDiagnostics {
         "bot.queued",
         "group",
         "group.deleted",
+        "departmentMeta",
+        "sections",
         "notify",
         "screen",
         "computer",
