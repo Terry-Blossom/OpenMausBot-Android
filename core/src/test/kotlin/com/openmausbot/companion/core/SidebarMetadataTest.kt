@@ -99,6 +99,41 @@ class SidebarMetadataTest {
     }
 
     @Test
+    fun `a missing, null, or non-object departmentMeta frame stays decodable`() {
+        assertEquals(
+            Frame.DepartmentMeta(DepartmentMeta()),
+            CompanionJson.decodeFromString<StreamFrame>("""{"kind":"departmentMeta"}""").frame,
+        )
+        assertEquals(
+            Frame.DepartmentMeta(DepartmentMeta()),
+            CompanionJson.decodeFromString<StreamFrame>(
+                """{"kind":"departmentMeta","departmentMeta":null}""",
+            ).frame,
+        )
+        assertEquals(
+            Frame.DepartmentMeta(DepartmentMeta()),
+            CompanionJson.decodeFromString<StreamFrame>(
+                """{"kind":"departmentMeta","departmentMeta":"oops"}""",
+            ).frame,
+        )
+    }
+
+    @Test
+    fun `a malformed colour entry drops alone and ruleFloor must be a string`() {
+        val frame = CompanionJson.decodeFromString<StreamFrame>(
+            """
+            {"kind":"departmentMeta","departmentMeta":{
+              "colors":{"Research":"green","Ops":null,"Bad":7,"Also":"blue"},
+              "ruleFloor":42
+            }}
+            """.trimIndent(),
+        )
+        val meta = assertIs<Frame.DepartmentMeta>(frame.frame).departmentMeta
+        assertEquals(mapOf("Research" to "green", "Also" to "blue"), meta.colors)
+        assertNull(meta.ruleFloor)
+    }
+
+    @Test
     fun `a room decodes defaultKind and stays readable without it`() {
         val withKind = CompanionJson.decodeFromString<Room>(
             """

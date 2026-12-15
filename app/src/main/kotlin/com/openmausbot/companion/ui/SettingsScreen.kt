@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.openmausbot.companion.R
 import com.openmausbot.companion.core.ActivityDetail
 import com.openmausbot.companion.core.Connection
@@ -133,12 +135,15 @@ fun SettingsScreen(
     var editingQuickReplies by remember { mutableStateOf(false) }
     var streamDiagnostics by remember { mutableStateOf(SseDiagnostics.snapshot()) }
     // The diagnostics object is process-wide and has no flow of its own; while
-    // this screen is open its count has to stay live, so it is re-read on a
-    // short, cheap interval and the effect is cancelled when the screen leaves.
-    LaunchedEffect(Unit) {
-        while (true) {
-            streamDiagnostics = SseDiagnostics.snapshot()
-            delay(STREAM_DIAGNOSTICS_REFRESH_MILLIS)
+    // this screen is started its count has to stay live, and the loop stops
+    // when the app goes to the background, exactly like the roster's ticks.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                streamDiagnostics = SseDiagnostics.snapshot()
+                delay(STREAM_DIAGNOSTICS_REFRESH_MILLIS)
+            }
         }
     }
 

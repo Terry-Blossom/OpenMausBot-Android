@@ -449,7 +449,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
 
                     // Everyone, unsectioned rooms, and DMs. Department group chats stay off Home.
                     val generalChannels = (
-                        state.rooms.filter { it.dm != true && !it.isDepartmentGroupChat() } + state.botChats
+                        state.rooms.filter { it.dm != true && !it.belongsToDepartmentSection() } + state.botChats
                         ).mapNotNull { summariesById[it.id] }
                     val hasEveryone = state.rooms.any { it.isEveryoneRoom() }
                     val visibleBotIds = state.bots.filter { it.hidden != true }.map { it.id }

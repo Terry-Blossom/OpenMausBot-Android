@@ -46,6 +46,24 @@ class DepartmentGroupChatTest {
         assertFalse(room(name = "Launch", section = null, defaultKind = "team").isDepartmentGroupChat())
     }
 
+    @Test
+    fun aSectionlessDepartmentChatIsNotFiledAwayFromHome() {
+        // It has no heading to appear under, so it must stay on Home rather
+        // than vanish from both places at once.
+        assertFalse(
+            room(name = "Launch", section = null, defaultKind = "department").belongsToDepartmentSection(),
+        )
+        assertFalse(room(name = "Launch", section = "  ", defaultKind = "department").belongsToDepartmentSection())
+        // A real section (or the legacy section rule) files it away.
+        assertTrue(
+            room(name = "Launch", section = "Research", defaultKind = "department").belongsToDepartmentSection(),
+        )
+        assertTrue(room(name = "Launch", section = "Research", defaultKind = null).belongsToDepartmentSection())
+        // Everyone and DMs are never department rows.
+        assertFalse(room(name = "Everyone", section = "Research").belongsToDepartmentSection())
+        assertFalse(room(name = "Scout", section = "Research", dm = true).belongsToDepartmentSection())
+    }
+
     private fun room(
         id: String = "room",
         name: String = "Room",

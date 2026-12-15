@@ -221,10 +221,7 @@ object FrameSerializer : KSerializer<Frame> {
             ))
             "group.deleted" -> Frame.RoomDeleted(objectValue.requiredString("groupId"))
             "departmentMeta" -> Frame.DepartmentMeta(
-                input.json.decodeFromJsonElement(
-                    com.openmausbot.companion.core.DepartmentMeta.serializer(),
-                    objectValue.required("departmentMeta"),
-                ),
+                departmentMetaOrEmpty(objectValue["departmentMeta"]),
             )
             "sections" -> Frame.Sections(sectionNames(objectValue.required("sections")))
             "notify" -> Frame.Notify(input.json.decodeFromJsonElement(
@@ -294,6 +291,27 @@ private fun JsonObject.required(name: String) = this[name]
 private fun JsonObject.requiredString(name: String): String =
     required(name).jsonPrimitive.contentOrNull
         ?: throw SerializationException("Frame field '$name' must be a string")
+
+/**
+ * A `departmentMeta` frame is decoration: a missing value, a null, or a
+ * malformed colour entry must cost that entry alone, never the frame. Missing
+ * or null becomes the empty meta; colours keep only real string values.
+ */
+internal fun departmentMetaOrEmpty(
+    element: JsonElement?,
+): com.openmausbot.companion.core.DepartmentMeta {
+    if (element == null || element is JsonNull) return com.openmausbot.companion.core.DepartmentMeta()
+    val objectValue = element as? JsonObject ?: return com.openmausbot.companion.core.DepartmentMeta()
+    val colors = (objectValue["colors"] as? JsonObject).orEmpty().mapNotNull { (key, value) ->
+        val primitive = value as? JsonPrimitive ?: return@mapNotNull null
+        if (!primitive.isString) return@mapNotNull null
+        key to primitive.content
+    }.toMap()
+    val ruleFloor = (objectValue["ruleFloor"] as? JsonPrimitive)
+        ?.takeIf { it.isString }
+        ?.content
+    return com.openmausbot.companion.core.DepartmentMeta(colors = colors, ruleFloor = ruleFloor)
+}
 
 /**
  * A `sections` frame is the desktop's whole order. Entries that are not

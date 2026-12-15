@@ -259,6 +259,15 @@ internal fun Room.isDepartmentGroupChat(): Boolean =
                 !section.isNullOrBlank()
             )
 
+/**
+ * A department chat that has a heading to actually live under. The kind alone
+ * is not enough to hide a room from Home: a sectionless department room has no
+ * section to appear in, so filing it away would make it an orphan — it stays
+ * on Home until the desktop gives it a section.
+ */
+internal fun Room.belongsToDepartmentSection(): Boolean =
+    isDepartmentGroupChat() && !section.isNullOrBlank()
+
 internal fun Chat.isEveryoneRoom(): Boolean = when (this) {
     is Chat.RoomChat -> room.isEveryoneRoom()
     is Chat.BotChat -> false

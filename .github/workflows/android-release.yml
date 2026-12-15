@@ -86,13 +86,16 @@ jobs:
       - name: Compute SHA-256 checksum
         id: checksum
         run: |
-          APK="release-assets/OpenMausBot-Android-${VERSION_NAME}.apk"
-          sha256sum "$APK" > "$APK.sha256"
-          echo "SHA256=$(cut -d' ' -f1 "$APK.sha256")" >> "$GITHUB_OUTPUT"
+          (
+            cd release-assets
+            sha256sum "OpenMausBot-Android-${VERSION_NAME}.apk" > "OpenMausBot-Android-${VERSION_NAME}.apk.sha256"
+          )
+          CHECKSUM_FILE="release-assets/OpenMausBot-Android-${VERSION_NAME}.apk.sha256"
+          echo "sha256=$(cut -d' ' -f1 "$CHECKSUM_FILE")" >> "$GITHUB_OUTPUT"
           {
             echo "### SHA-256"
             echo '```'
-            cat "$APK.sha256"
+            cat "$CHECKSUM_FILE"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
