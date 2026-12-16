@@ -28,6 +28,120 @@ data class SseDiagnosticsSnapshot(
 )
 
 /**
+ * A transient resync hint from one failed SSE frame.
+ *
+ * [threadId] is only populated for trusted thread-bearing kinds and is never
+ * stored in [SseDiagnostics], logged, or exposed to UI. It flows only through
+ * the internal resync hook into [SseResyncGate] and Session's silent reload.
+ */
+data class SseResyncHint(val threadId: String?, val kind: String?)
+
+/**
+ * Deterministic rate limiter for silent resyncs after SSE decode failures.
+ *
+ * - same-thread resyncs are cooled down for [THREAD_COOLDOWN_MS] (10 s)
+ * - any two resyncs are separated by [GLOBAL_INTERVAL_MS] (2 s)
+ * - failures with an unknown/untrusted thread id use the fallback path:
+ *   reload the currently open thread when there is one, otherwise hydrate,
+ *   gated by [UNKNOWN_COOLDOWN_MS] (30 s)
+ * - the per-thread timestamp map is capped at [MAX_TRACKED_THREADS] (64)
+ */
+class SseResyncGate(
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val maxTrackedThreads: Int = MAX_TRACKED_THREADS,
+) {
+    init {
+        require(maxTrackedThreads > 0) { "maxTrackedThreads must be positive" }
+    }
+
+    sealed interface Decision {
+        data class ReloadThread(val threadId: String) : Decision
+        data object Hydrate : Decision
+        data object Suppressed : Decision
+    }
+
+    private val lock = Any()
+    private var lastResyncAt: Long? = null
+    private var lastFallbackAt: Long? = null
+    private val threadResyncAt = LinkedHashMap<String, Long>()
+
+    internal val trackedThreadCount: Int
+        get() = synchronized(lock) { threadResyncAt.size }
+
+    fun decide(
+        threadId: String?,
+        openThreadId: String? = null,
+        nowMs: Long = clock(),
+    ): Decision = synchronized(lock) {
+        val safeThread = threadId?.takeIf(::isValidThreadId)
+        if (safeThread == null) {
+            // Unknown or untrusted thread id: fallback resync.
+            if (cooling(lastFallbackAt, nowMs, UNKNOWN_COOLDOWN_MS)) return@synchronized Decision.Suppressed
+            if (cooling(lastResyncAt, nowMs, GLOBAL_INTERVAL_MS)) return@synchronized Decision.Suppressed
+            val open = openThreadId?.takeIf(::isValidThreadId)
+            if (open != null) {
+                if (cooling(threadResyncAt[open], nowMs, THREAD_COOLDOWN_MS)) {
+                    return@synchronized Decision.Suppressed
+                }
+                lastFallbackAt = nowMs
+                lastResyncAt = nowMs
+                recordThread(open, nowMs)
+                Decision.ReloadThread(open)
+            } else {
+                lastFallbackAt = nowMs
+                lastResyncAt = nowMs
+                Decision.Hydrate
+            }
+        } else {
+            if (cooling(lastResyncAt, nowMs, GLOBAL_INTERVAL_MS)) return@synchronized Decision.Suppressed
+            if (cooling(threadResyncAt[safeThread], nowMs, THREAD_COOLDOWN_MS)) {
+                return@synchronized Decision.Suppressed
+            }
+            lastResyncAt = nowMs
+            recordThread(safeThread, nowMs)
+            Decision.ReloadThread(safeThread)
+        }
+    }
+
+    /** Forget all cooldowns, e.g. when the active computer changes. */
+    fun reset() {
+        synchronized(lock) {
+            lastResyncAt = null
+            lastFallbackAt = null
+            threadResyncAt.clear()
+        }
+    }
+
+    private fun cooling(since: Long?, nowMs: Long, windowMs: Long): Boolean =
+        since != null && nowMs - since < windowMs
+
+    private fun recordThread(threadId: String, nowMs: Long) {
+        threadResyncAt.remove(threadId)
+        threadResyncAt[threadId] = nowMs
+        while (threadResyncAt.size > maxTrackedThreads) {
+            val oldest = threadResyncAt.keys.firstOrNull() ?: break
+            threadResyncAt.remove(oldest)
+        }
+    }
+
+    companion object {
+        const val THREAD_COOLDOWN_MS = 10_000L
+        const val GLOBAL_INTERVAL_MS = 2_000L
+        const val UNKNOWN_COOLDOWN_MS = 30_000L
+        const val MAX_TRACKED_THREADS = 64
+        const val MAX_THREAD_ID_LENGTH = 128
+
+        private val THREAD_ID = Regex("^[A-Za-z0-9._:-]+$")
+
+        fun isValidThreadId(threadId: String?): Boolean =
+            threadId != null &&
+                threadId.isNotEmpty() &&
+                threadId.length <= MAX_THREAD_ID_LENGTH &&
+                THREAD_ID.matches(threadId)
+    }
+}
+
+/**
  * Process-wide, content-free diagnostics for frames the stream could not
  * decode. The raw JSON is only inspected for a safe `kind` token and is never
  * stored, logged, or exposed.
@@ -54,6 +168,7 @@ object SseDiagnostics {
         "device.tool_request",
     )
     private val SAFE_ERROR = Regex("^[A-Za-z0-9_.$]{1,80}$")
+    private val RESYNC_THREAD_KINDS = setOf("message", "message.patch", "thread")
 
     /**
      * Frames larger than this are not parsed a second time just to name their
@@ -69,13 +184,34 @@ object SseDiagnostics {
     @Volatile
     var observer: ((SseDecodeFailure) -> Unit)? = null
 
-    internal fun safeKindFrom(rawJson: String): String? = runCatching {
+    /** The safe fields one failed frame may contribute, parsed at most once. */
+    internal data class FrameMeta(val kind: String?, val threadId: String?)
+
+    /**
+     * Inspect a failed frame once, only while it is within
+     * [MAX_SAFE_KIND_JSON_CHARS], to recover the safe `kind` and a resync-only
+     * `threadId`. The thread id is kept only for the three thread-bearing
+     * protocol kinds and only when it passes [SseResyncGate.isValidThreadId].
+     */
+    internal fun safeFrameMetaFrom(rawJson: String): FrameMeta? {
         if (rawJson.length > MAX_SAFE_KIND_JSON_CHARS) return null
-        val objectValue = CompanionJson.parseToJsonElement(rawJson) as? JsonObject ?: return null
-        val primitive = objectValue["kind"] as? JsonPrimitive ?: return null
-        if (!primitive.isString) return null
-        primitive.content.takeIf(KNOWN_KINDS::contains)
-    }.getOrNull()
+        return runCatching {
+            val objectValue = CompanionJson.parseToJsonElement(rawJson) as? JsonObject
+                ?: return@runCatching null
+            val primitive = objectValue["kind"] as? JsonPrimitive ?: return@runCatching null
+            if (!primitive.isString) return@runCatching null
+            val kind = primitive.content.takeIf(KNOWN_KINDS::contains) ?: return@runCatching null
+            val threadPrimitive = objectValue["threadId"] as? JsonPrimitive
+            val threadId = if (kind in RESYNC_THREAD_KINDS && threadPrimitive?.isString == true) {
+                threadPrimitive.content.takeIf(SseResyncGate::isValidThreadId)
+            } else {
+                null
+            }
+            FrameMeta(kind = kind, threadId = threadId)
+        }.getOrNull()
+    }
+
+    internal fun safeKindFrom(rawJson: String): String? = safeFrameMetaFrom(rawJson)?.kind
 
     fun recordFailure(kind: String?, error: Throwable?) {
         val safeKind = kind?.takeIf(KNOWN_KINDS::contains)
@@ -148,6 +284,7 @@ class SSEParser {
 fun eventStream(
     request: Request,
     client: OkHttpClient,
+    onResyncHint: ((SseResyncHint) -> Unit)? = null,
 ): Flow<StreamFrame> = callbackFlow {
     val call = client.newCall(request)
     val responseRef = AtomicReference<Response?>(null)
@@ -168,10 +305,14 @@ fun eventStream(
                 }
                 val frame = decoded.getOrNull()
                 if (frame == null) {
+                    val meta = SseDiagnostics.safeFrameMetaFrom(event.data)
                     SseDiagnostics.recordFailure(
-                        kind = SseDiagnostics.safeKindFrom(event.data),
+                        kind = meta?.kind,
                         error = decoded.exceptionOrNull(),
                     )
+                    runCatching {
+                        onResyncHint?.invoke(SseResyncHint(threadId = meta?.threadId, kind = meta?.kind))
+                    }
                     continue
                 }
                 send(frame)

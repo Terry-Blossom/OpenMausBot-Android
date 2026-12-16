@@ -55,39 +55,63 @@ class CameraPermissionController(
 }
 
 /**
- * Microphone permission for composer dictation. Asked only from the mic button,
- * through [PermissionRequests] so the asked-flag has a single owner. Callers
- * pass a result callback; a stop that races the system sheet is discarded by
- * [SpeechDictation]'s generation guard, not by dropping this callback.
+ * Microphone permission for composer dictation and call mode. Asked only when
+ * a caller needs it, through [PermissionRequests] so the asked-flag has a
+ * single owner. Several screens can be waiting at once — the call screen and
+ * the composer's mic button both reach for [ensure] — so the controller keeps
+ * every callback and broadcasts the one system answer to all of them.
+ *
+ * The pending list is drained (snapshot, then clear) before any callback runs:
+ * a callback is allowed to call [ensure] itself, and that re-entrant waiter
+ * belongs to the next round, not the one being delivered.
  */
 class MicPermissionController(
     private val isGranted: () -> Boolean,
     private val request: () -> Unit,
 ) {
-    private var pending: ((Boolean) -> Unit)? = null
+    private val pending = mutableListOf<(Boolean) -> Unit>()
 
+    /**
+     * Deliver the result to [onResult] immediately when the permission is
+     * already held. Otherwise join the current waiting round and raise the
+     * system prompt only when this caller opened that round — a second caller
+     * must not put a second OS dialog on screen.
+     */
     fun ensure(onResult: (Boolean) -> Unit) {
         if (isGranted()) {
             onResult(true)
             return
         }
-        pending = onResult
-        request()
+        val opensRound = pending.isEmpty()
+        pending += onResult
+        if (opensRound) request()
     }
 
+    /** Answer the waiting round once; every callback in the snapshot hears it. */
     fun onResult(granted: Boolean) {
-        val callback = pending
-        pending = null
-        callback?.invoke(granted)
+        val waiting = drain()
+        waiting.forEach { it(granted) }
     }
 
     fun refresh() {
         // No published state — SpeechDictation re-checks grant on each start.
-        if (isGranted()) {
-            val callback = pending
-            pending = null
-            callback?.invoke(true)
-        }
+        if (isGranted()) onResult(granted = true)
+    }
+
+    /**
+     * Drop a single waiting callback — a screen that left before the system
+     * answered, so a late result neither touches disposed state nor keeps the
+     * screen's lambda alive. Removing the last waiter empties the round: the
+     * next [ensure] is a fresh round and raises its own prompt.
+     */
+    fun cancel(onResult: (Boolean) -> Unit) {
+        pending.remove(onResult)
+    }
+
+    private fun drain(): List<(Boolean) -> Unit> {
+        val snapshot = pending.toList()
+        pending.clear()
+        return snapshot
     }
 }
 

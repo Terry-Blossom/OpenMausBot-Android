@@ -1099,7 +1099,11 @@ class CompanionClient(
         sendUnit(makeRequest("POST", "/api/phones/self/jobs/${segment(jobId)}/result", body = body))
     }
 
-    fun events(since: String?, screens: Boolean = false): Flow<StreamFrame> {
+    fun events(
+        since: String?,
+        screens: Boolean = false,
+        onResyncHint: ((SseResyncHint) -> Unit)? = null,
+    ): Flow<StreamFrame> {
         val query = buildList {
             add("screens" to if (screens) "on" else "off")
             since?.let { add("since" to it) }
@@ -1107,7 +1111,7 @@ class CompanionClient(
         val request = makeRequest("GET", "/api/events", query).newBuilder()
             .header("Accept", "text/event-stream")
             .build()
-        return eventStream(request, streamingClient)
+        return eventStream(request, streamingClient, onResyncHint)
     }
 
     private fun makeRequest(

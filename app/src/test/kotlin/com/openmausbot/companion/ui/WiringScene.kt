@@ -17,6 +17,7 @@ import com.openmausbot.companion.discovery.CompanionDiscovery
 import com.openmausbot.companion.discovery.DiscoveryState
 import com.openmausbot.companion.permissions.CompanionPermissions
 import com.openmausbot.companion.sharing.ShareInbox
+import com.openmausbot.companion.storage.AppLanguage
 import com.openmausbot.companion.storage.ChatPreferences
 import com.openmausbot.companion.storage.OnboardingPreferences
 import java.util.concurrent.atomic.AtomicInteger
@@ -60,6 +61,11 @@ internal class WiringScene(
     fleet: Fleet = Fleet(emptyList(), emptyList()),
     /** The transcript voice-note player; null builds a real one, tests inject a fake. */
     voiceNotes: VoiceNotePlayer? = null,
+    /** Overrides for screens whose subject is a permission state, not a session call. */
+    permissions: CompanionPermissions? = null,
+    mic: MicPermissionController? = null,
+    openAppSettings: () -> Unit = {},
+    language: AppLanguage? = null,
     /** The body of the nth stream (1-based). Hangs by default, like a live SSE. */
     private val events: (Int) -> Flow<StreamFrame> = { flow { awaitCancellation() } },
 ) {
@@ -79,6 +85,10 @@ internal class WiringScene(
         io = EmptyCoroutineContext,
     )
 
+    val chatPreferences = ChatPreferences(context).also { prefs ->
+        language?.let(prefs::setLanguage)
+    }
+
     val session = Session(
         scope = scope,
         connectionStore = FakeConnectionStore(connection),
@@ -92,12 +102,12 @@ internal class WiringScene(
 
     val environment = CompanionEnvironment(
         session = session,
-        permissions = CompanionPermissions(sdkInt = 34, granted = { true }),
+        permissions = permissions ?: CompanionPermissions(sdkInt = 34, granted = { true }),
         discovery = SilentDiscovery,
         onboarding = onboarding,
-        chatPreferences = ChatPreferences(context),
+        chatPreferences = chatPreferences,
         camera = CameraPermissionController(isGranted = { true }, request = {}),
-        mic = MicPermissionController(isGranted = { true }, request = {}),
+        mic = mic ?: MicPermissionController(isGranted = { true }, request = {}),
         notifications = NotificationPermissionController(
             isGranted = { true },
             canRequest = { false },
@@ -117,7 +127,7 @@ internal class WiringScene(
         ),
         chatDrafts = ChatDraftHolder(),
         requestPermissions = {},
-        openAppSettings = {},
+        openAppSettings = openAppSettings,
         shareTranscript = { _, _ -> null },
         openCloudDesktop = { null },
         shareInbox = ShareInbox(),

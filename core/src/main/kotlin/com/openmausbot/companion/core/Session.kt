@@ -60,10 +60,12 @@ class Session(
                 client = httpClient,
             )
         },
-    /** Test seam: override the SSE Flow without subclassing [CompanionClient]. */
-    private val eventsFn: (CompanionClient, String?, Boolean) -> Flow<StreamFrame> = { client, since, screens ->
-        client.events(since, screens)
-    },
+    /**
+     * Test seam: override the SSE Flow without subclassing [CompanionClient].
+     * When null (and [eventsWithResyncFn] is null) the real [CompanionClient.events]
+     * is used with the decode-failure resync hook wired in.
+     */
+    private val eventsFn: ((CompanionClient, String?, Boolean) -> Flow<StreamFrame>)? = null,
     /** Test seam: override fleet hydrate. */
     private val hydrateFn: suspend (CompanionClient, Int?) -> Fleet = { client, messages ->
         client.fleet(messages)
@@ -82,6 +84,15 @@ class Session(
     private val networkAvailable: StateFlow<Boolean> = MutableStateFlow(true),
     /** Optional handler for server-initiated device tool requests; null returns not-configured. */
     private val deviceToolHandler: (suspend (Frame.DeviceToolRequest) -> DeviceToolResult)? = null,
+    /** Test seam: override the SSE Flow while wiring decode-failure resync hints. Takes precedence over [eventsFn]. */
+    private val eventsWithResyncFn: ((
+        CompanionClient,
+        String?,
+        Boolean,
+        (SseResyncHint) -> Unit,
+    ) -> Flow<StreamFrame>)? = null,
+    /** Rate limiter and cooldown tracker for silent decode-failure resyncs. */
+    private val resyncGate: SseResyncGate = SseResyncGate(),
 ) {
     sealed interface Status {
         data object Unpaired : Status
@@ -152,6 +163,9 @@ class Session(
     private var sleepingForReconnect: Boolean = false
     private val reconnectWakeup = Channel<Unit>(Channel.CONFLATED)
     private var screenWatchers = 0
+    /** The thread the UI last asked to load; used only when a failed frame cannot name one. */
+    @Volatile
+    private var openThreadId: String? = null
     private val gate = Mutex()
     private val notificationGate = Mutex()
     private val attachmentDownloads = AttachmentDownloadCache(scope)
@@ -571,6 +585,8 @@ class Session(
         endpointRefreshJob = null
         reconnectDelaySeconds = 0
         screenWatchers = 0
+        openThreadId = null
+        resyncGate.reset()
         client = null
         token = null
         rotation = CandidateRotation(emptyList())
@@ -867,8 +883,20 @@ class Session(
                         throw error
                     }
                 }
-                eventsFn(activeClient, _state.value.cursor, screenWatchers > 0)
-                    .collect { frame ->
+                val cursor = _state.value.cursor
+                val screens = screenWatchers > 0
+                val onResyncHint: (SseResyncHint) -> Unit = { hint ->
+                    onSseResyncHint(hint, activeClient)
+                }
+                val stream = when {
+                    eventsWithResyncFn != null ->
+                        eventsWithResyncFn.invoke(activeClient, cursor, screens, onResyncHint)
+                    eventsFn != null ->
+                        eventsFn.invoke(activeClient, cursor, screens)
+                    else ->
+                        activeClient.events(cursor, screens, onResyncHint)
+                }
+                stream.collect { frame ->
                         currentCoroutineContext().ensureActive()
                         reconnectDelaySeconds = 0
                         triedRoutes.clear()
@@ -981,9 +1009,24 @@ class Session(
         }
     }
 
-    private suspend fun hydrate() {
-        val activeClient = client ?: return
-        val fleet = hydrateFn(activeClient, 15)
+    private suspend fun hydrate(
+        silent: Boolean = false,
+        source: CompanionClient? = null,
+        expectedConnectionId: String? = null,
+    ) {
+        val activeClient = source ?: client ?: return
+        val connectionId = expectedConnectionId ?: _connection.value?.id
+        if (client !== activeClient || _connection.value?.id != connectionId) return
+        val fleet = try {
+            hydrateFn(activeClient, 15)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            if (!silent) throw error
+            return
+        }
+        currentCoroutineContext().ensureActive()
+        if (client !== activeClient || _connection.value?.id != connectionId) return
         _state.update { it.hydrate(fleet) }
         notificationSink.setBadge(_state.value.unreadCount)
         // Deliberately off hydrate's critical path: this only words the
@@ -992,7 +1035,7 @@ class Session(
         // An older harness omits the flag and every engine reads as
         // non-steering, which is the conservative wording.
         scope.launch {
-            _steeringInstanceIds.value = try {
+            val ids = try {
                 instancesFn(activeClient)
                     .filter { it.capabilities?.queueing == true }
                     .map { it.instanceId }
@@ -1002,6 +1045,58 @@ class Session(
             } catch (_: Exception) {
                 emptySet()
             }
+            if (client !== activeClient || _connection.value?.id != connectionId) return@launch
+            _steeringInstanceIds.value = ids
+        }
+    }
+
+    /**
+     * Decode failures never reach [_actionError] or the status banner. Each hint
+     * is rate-limited first; a permitted reload or hydrate runs off the stream
+     * reader's thread and its result is applied only while the same connection
+     * and client are still active.
+     */
+    private fun onSseResyncHint(hint: SseResyncHint, source: CompanionClient) {
+        val connectionId = _connection.value?.id ?: return
+        if (client !== source) return
+        val decision = resyncGate.decide(threadId = hint.threadId, openThreadId = openThreadId)
+        if (decision is SseResyncGate.Decision.Suppressed) return
+        scope.launch {
+            when (decision) {
+                is SseResyncGate.Decision.ReloadThread ->
+                    loadThreadPage(decision.threadId, source, connectionId)
+                SseResyncGate.Decision.Hydrate ->
+                    hydrate(silent = true, source = source, expectedConnectionId = connectionId)
+                SseResyncGate.Decision.Suppressed -> Unit
+            }
+        }
+    }
+
+    /**
+     * Load one thread page into state. Shared by [loadThread] and the silent
+     * decode-failure resync so the merge has one implementation; this helper
+     * never touches [_actionError] and always rethrows cancellation. Returns
+     * null when offline or discarded because the active client/connection moved.
+     */
+    private suspend fun loadThreadPage(
+        threadId: String,
+        source: CompanionClient? = null,
+        expectedConnectionId: String? = null,
+    ): Result<Unit>? {
+        val activeClient = source ?: client ?: return null
+        val connectionId = expectedConnectionId ?: _connection.value?.id
+        if (client !== activeClient || _connection.value?.id != connectionId) return null
+        return try {
+            val page = activeClient.messages(threadId, limit = 50)
+            currentCoroutineContext().ensureActive()
+            if (client !== activeClient || _connection.value?.id != connectionId) return null
+            _state.update { it.merge(page, threadId) }
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            if (client !== activeClient || _connection.value?.id != connectionId) return null
+            Result.failure(error)
         }
     }
 
@@ -1833,17 +1928,13 @@ class Session(
     }
 
     suspend fun loadThread(threadId: String) {
-        val activeClient = client ?: return
-        try {
-            val page = activeClient.messages(threadId, limit = 50)
-            _state.update { it.merge(page, threadId) }
-        } catch (error: Throwable) {
-            if (error is kotlinx.coroutines.CancellationException) throw error
-            _actionError.value = error.message
-        }
+        openThreadId = threadId
+        val outcome = loadThreadPage(threadId) ?: return
+        outcome.exceptionOrNull()?.let { _actionError.value = it.message }
     }
 
     suspend fun loadThreadIfNeeded(threadId: String) {
+        openThreadId = threadId
         if (!_state.value.hasLoadedPage(threadId)) loadThread(threadId)
     }
 

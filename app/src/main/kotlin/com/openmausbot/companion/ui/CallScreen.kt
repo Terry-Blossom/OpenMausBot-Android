@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.openmausbot.companion.OpenMausApp
 import com.openmausbot.companion.R
 import com.openmausbot.companion.audio.CallSpeaker
@@ -119,6 +121,7 @@ internal fun CallScreen(
     var speakerOn by remember { mutableStateOf(UiPreferences.callSpeakerOn.value) }
     val latestSpeakerOn by rememberUpdatedState(speakerOn)
     var micAllowed by remember { mutableStateOf(environment.permissions.recordAudioGranted()) }
+    var micDenied by remember { mutableStateOf(false) }
     var callEnded by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableStateOf(0) }
     var liveClient by remember { mutableStateOf<GeminiLiveClient?>(null) }
@@ -244,14 +247,33 @@ internal fun CallScreen(
         com.openmausbot.companion.storage.AppLanguage.JA
     val strings = LocalAppStrings.current
 
+    val latestIsJa by rememberUpdatedState(isJa)
+    val onMicPermissionResult: (Boolean) -> Unit = remember {
+        { granted: Boolean ->
+            micAllowed = granted
+            micDenied = !granted
+            note = if (granted) null else CallRules.microphoneDeniedNote(latestIsJa)
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (!environment.permissions.recordAudioGranted()) {
             note = CallRules.microphonePermissionNote(isJa)
-            environment.mic.ensure { granted ->
-                micAllowed = granted
-                note = if (granted) null else CallRules.microphoneDeniedNote(isJa)
-            }
+            environment.mic.ensure(onMicPermissionResult)
         }
+    }
+
+    // A denied microphone is fixed in Settings, not by asking again. Re-read
+    // the grant whenever this screen resumes — including the return from
+    // Settings — so a late grant starts the call without reopening it.
+    LifecycleResumeEffect(Unit) {
+        if (environment.permissions.recordAudioGranted()) {
+            val wasBlocked = !micAllowed || micDenied
+            micAllowed = true
+            micDenied = false
+            if (wasBlocked) note = null
+        }
+        onPauseOrDispose {}
     }
 
     LaunchedEffect(micAllowed, current.id) {
@@ -441,6 +463,9 @@ internal fun CallScreen(
     DisposableEffect(Unit) {
         onDispose {
             endCallResources()
+            // Leaving before the system sheet is answered must not keep this
+            // screen's callback (or its state) alive for a later result.
+            environment.mic.cancel(onMicPermissionResult)
         }
     }
 
@@ -633,13 +658,23 @@ internal fun CallScreen(
                     )
                 }
                 note?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AppColors.status.warning,
-                        textAlign = TextAlign.Center,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(horizontal = 28.dp),
-                    )
+                    ) {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppColors.status.warning,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (micDenied) {
+                            Button(onClick = environment.openAppSettings) {
+                                Text(if (strings.isJa) "設定を開く" else "Open Settings")
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Row(
