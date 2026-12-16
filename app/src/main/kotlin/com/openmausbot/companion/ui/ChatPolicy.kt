@@ -114,6 +114,11 @@ object TranscriptLayout {
         val next = messages.getOrNull(index + 1) ?: return true
         val current = messages.getOrNull(index) ?: return true
         if (current.role != next.role) return true
+        // A peer ask / incident report is another bot's voice inside a USER
+        // line (PC 0.1.206 sends group=null, so role and sender cannot tell
+        // it apart). It breaks the run on either side so an adjacent person
+        // bubble keeps its tail instead of merging into it.
+        if (current.peerAskContent != null || next.peerAskContent != null) return true
         if (current.from?.name != next.from?.name) return true
         return next.kind != Message.Kind.TEXT
     }
@@ -123,6 +128,8 @@ object TranscriptLayout {
         val next = rows.getOrNull(index + 1) ?: return true
         val current = rows.getOrNull(index) ?: return true
         if (current.role != next.role) return true
+        // Same rule as [endsRun], read through the row's head message.
+        if (current.head.peerAskContent != null || next.head.peerAskContent != null) return true
         if (current.senderName != next.senderName) return true
         return next.kind != Message.Kind.TEXT
     }

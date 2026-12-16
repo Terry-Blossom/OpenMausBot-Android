@@ -19,6 +19,7 @@ import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.PeerAsk
 import com.openmausbot.companion.core.PeerMessageContent
 import com.openmausbot.companion.core.StreamFrame
+import com.openmausbot.companion.core.TranscriptRow
 import com.openmausbot.companion.core.isUserAuthored
 import com.openmausbot.companion.core.peerAskContent
 import com.openmausbot.companion.storage.AppLanguage
@@ -114,6 +115,27 @@ class PeerMessagePolicyTest {
         assertFalse(peerMessage.isUserAuthored)
         assertTrue(userMessage.isUserAuthored)
         assertNull(userMessage.peerAskContent)
+    }
+
+    @Test
+    fun adjacentPeerAskLinesBreakTheRunOnEitherSide() {
+        // Both projections carry messages in the same order; user lines are the
+        // control, so a false below proves the break came from the peer rule.
+        fun rowsOf(vararg messages: Message) = messages.map { TranscriptRow.Single(it) }
+
+        val secondUser = userMessage.copy(id = "user-2", at = 1.5)
+        assertFalse(TranscriptLayout.endsRun(listOf(userMessage, secondUser), 0))
+        assertFalse(TranscriptLayout.endsRowRun(rowsOf(userMessage, secondUser), 0))
+
+        // person → peer
+        assertTrue(TranscriptLayout.endsRun(listOf(userMessage, peerMessage), 0))
+        assertTrue(TranscriptLayout.endsRowRun(rowsOf(userMessage, peerMessage), 0))
+        // peer → person
+        assertTrue(TranscriptLayout.endsRun(listOf(peerMessage, userMessage), 0))
+        assertTrue(TranscriptLayout.endsRowRun(rowsOf(peerMessage, userMessage), 0))
+        // peer → peer
+        assertTrue(TranscriptLayout.endsRun(listOf(peerMessage, incidentMessage), 0))
+        assertTrue(TranscriptLayout.endsRowRun(rowsOf(peerMessage, incidentMessage), 0))
     }
 }
 
