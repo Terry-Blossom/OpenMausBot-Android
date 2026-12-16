@@ -296,10 +296,12 @@ data class CompanionState(
     }
 
     fun versions(message: Message, threadId: String): List<Message> {
-        if (message.role != Message.Role.USER || message.kind != Message.Kind.TEXT) return emptyList()
+        // Peer-ask / incident-report lines arrive as role USER but are not the
+        // person's own edits; only user-authored text has edit branches.
+        if (!message.isUserAuthored || message.kind != Message.Kind.TEXT) return emptyList()
         return transcript(threadId)
             .filter {
-                it.role == Message.Role.USER && it.kind == Message.Kind.TEXT && it.parentId == message.parentId
+                it.isUserAuthored && it.kind == Message.Kind.TEXT && it.parentId == message.parentId
             }
             .sortedWith(compareBy<Message> { it.at }.thenBy { it.id })
     }

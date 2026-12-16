@@ -244,6 +244,20 @@ data class CommChip(
     val withColor: String = "",
 )
 
+/**
+ * The envelope another bot in the workspace put on a `role == "user"` line:
+ * `ask_bot`, `delegate_bot`, `start_thread`, or an incident report the desktop
+ * stores as `{ botId, name, unattended: true, incident: { threadId, notified? } }`.
+ * Such a line is never the person's own message — [peerAskContent] projects it
+ * for display. Extra keys (`incident`, …) are ignored by [CompanionJson].
+ */
+@Serializable
+data class PeerAsk(
+    val botId: String = "",
+    val name: String = "",
+    val unattended: Boolean = false,
+)
+
 @Serializable
 data class Message(
     val id: String,
@@ -258,6 +272,8 @@ data class Message(
     val compaction: Compaction? = null,
     val parentId: String? = null,
     val from: Sender? = null,
+    /** Present when another bot in the workspace authored this `role == "user"` line. */
+    val peerAsk: PeerAsk? = null,
     val reactions: List<Reaction>? = null,
     val comm: CommChip? = null,
     val hasImage: Boolean? = null,
@@ -420,6 +436,11 @@ object ResilientMessageListSerializer : KSerializer<List<Message>> {
         val from = obj["from"]?.let { fromEl ->
             runCatching { json.decodeFromJsonElement(Sender.serializer(), fromEl) }.getOrNull()
         }
+        // A broken peerAsk must never drop the message or claim it is the person's own:
+        // only a decodable envelope is restored.
+        val peerAsk = obj["peerAsk"]?.let { peerEl ->
+            runCatching { json.decodeFromJsonElement(PeerAsk.serializer(), peerEl) }.getOrNull()
+        }
         return Message(
             id = id,
             role = role,
@@ -428,6 +449,7 @@ object ResilientMessageListSerializer : KSerializer<List<Message>> {
             text = text,
             parentId = parentId,
             from = from,
+            peerAsk = peerAsk,
         )
     }
 }
