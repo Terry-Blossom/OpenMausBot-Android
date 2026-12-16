@@ -14,6 +14,14 @@ Key modifications in this fork compared to upstream:
 - Added Japanese localization alongside English and language-aware pairing/settings screens
 - Enabled R8 release minification with ProGuard/R8 keep rules and automated signed APK release workflows
 
+## Screenshots
+
+| Home (Light) | Home (Dark) | Chat (Light) | Chat (Dark) |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/roster-light.png" width="200" alt="Home screen in light mode"> | <img src="docs/screenshots/roster-dark.png" width="200" alt="Home screen in dark mode"> | <img src="docs/screenshots/chat-light.png" width="200" alt="Chat screen in light mode"> | <img src="docs/screenshots/chat-dark.png" width="200" alt="Chat screen in dark mode"> |
+
+_Rendered from `ScreenshotTest` using synthetic sample data._
+
 ## Features
 
 - **Chat & Threads**: Real-time SSE streaming, thread management, file attachments, and markdown/code rendering
