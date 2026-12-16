@@ -116,17 +116,21 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.openmausbot.companion.R
 import com.openmausbot.companion.core.AttachedMessageContent
+import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.DisplayedMessageAttachment
 import com.openmausbot.companion.core.DownloadedFile
 import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.OptionCard
+import com.openmausbot.companion.core.PeerMessageContent
 import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.ToolActivity
 import com.openmausbot.companion.core.TranscriptCard
 import com.openmausbot.companion.core.TranscriptCards
 import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.generatedImages
+import com.openmausbot.companion.core.isUserAuthored
+import com.openmausbot.companion.core.peerAskContent
 import com.openmausbot.companion.core.voiceNotes
 import com.openmausbot.companion.core.webhookContent
 import kotlinx.coroutines.CancellationException
@@ -242,7 +246,12 @@ fun MessageRow(
     // server identity, so nothing may react to it or edit it again.
     val editPending = state.pendingEdits[chat.threadId]
     val isPendingEdit = editPending?.placeholderId == message.id
-    val mine = message.role == Message.Role.USER
+    // A peer-ask / incident-report line arrives as role USER but is another bot's message:
+    // it is never "mine" (right-aligned, user bubble, editable).
+    val mine = message.isUserAuthored
+    val peer = remember(message.id, message.role, message.kind, message.text, message.peerAsk) {
+        message.peerAskContent
+    }
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -268,7 +277,10 @@ fun MessageRow(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (showSenderHeader && !mine) {
+            if (peer != null) {
+                // The peer header is always drawn (PC `Ya`), never gated by showSenderHeader.
+                PeerSenderHeader(peer = peer, bots = state.bots)
+            } else if (showSenderHeader && !mine) {
                 val sender = message.from ?: bot?.let {
                     com.openmausbot.companion.core.Sender(it.id, it.name, it.color)
                 }
@@ -445,7 +457,7 @@ fun MessageRow(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (!isPendingEdit) {
+                        if (!isPendingEdit && peer == null) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -641,6 +653,78 @@ fun MessageRow(
     }
 }
 
+/**
+ * The sender header of a peer-ask / incident-report line, always shown: a 20 dp
+ * face, the bot's name, and `· <action label>` (PC `Ya`). The bot is looked up
+ * by `botId` (then by name) in the fleet; an unknown sender keeps the desktop's
+ * `"blue"` mascot and the secondary name tint.
+ */
+@Composable
+private fun PeerSenderHeader(peer: PeerMessageContent, bots: List<Bot>) {
+    val isJa = LocalAppStrings.current.isJa
+    val senderBot = remember(bots, peer.botId, peer.name) {
+        bots.firstOrNull { it.id.isNotEmpty() && it.id == peer.botId }
+            ?: bots.firstOrNull { it.name == peer.name }
+    }
+    val nameTint = senderBot?.let { Color(MausPalette.argb(it.color)) } ?: secondaryTint
+    Row(
+        modifier = Modifier.padding(start = 2.dp, top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (senderBot != null) {
+            BotAvatar(bot = senderBot, size = 20.dp, animated = false)
+        } else {
+            // PC falls back to the blue mascot when the sender is not in the fleet.
+            MausAvatar(color = "blue", size = 20.dp, animated = false)
+        }
+        Text(
+            text = "${peer.name} · ${PeerMessageContent.actionLabel(peer.delivery, isJa)}",
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = nameTint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * A compact-by-default peer message: the desktop's rounded chip (`Ka`) with a
+ * chevron and a one-line preview of the body. Tapping opens the full message.
+ */
+@Composable
+private fun PeerCompactChip(peer: PeerMessageContent, isJa: Boolean, onExpand: () -> Unit) {
+    val showFullLabel = if (isJa) "メッセージ全体を表示" else "Show full message"
+    val preview = remember(peer.body, isJa) { PeerMessageContent.compactPreview(peer.body, isJa) }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(role = Role.Button, onClick = onExpand)
+            .semantics { contentDescription = showFullLabel }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.KeyboardArrowDown,
+            contentDescription = null,
+            tint = secondaryTint,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = preview,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 /** Body text is selectable only while this message is the selection target. */
 @Composable
 private fun SelectableBody(enabled: Boolean, content: @Composable () -> Unit) {
@@ -787,23 +871,34 @@ private fun TextBubble(
     openAttachment: ((DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit)?,
     textSelectable: Boolean,
 ) {
-    val mine = message.role == Message.Role.USER
+    // Peer-ask / incident-report lines arrive as role USER but render as another
+    // bot's message: leading side, non-user surface, collapsible body.
+    val mine = message.isUserAuthored
     val isJa = LocalAppStrings.current.isJa
     val isCancelled = message.aborted == true || message.cancelled == true
     val cancelledDecoration = if (isCancelled) TextDecoration.LineThrough else null
     val cancelledAlpha = if (isCancelled) 0.65f else 1f
     val tail = TranscriptLayout.tail(message, endsRun)
+    val peer = remember(message.id, message.role, message.kind, message.text, message.peerAsk) {
+        message.peerAskContent
+    }
+    var peerExpanded by remember(message.id, peer) { mutableStateOf(false) }
+    val peerCompact = peer != null && PeerMessageContent.isCompactDefault(peer.body)
+    // The compact chip supplies its own rounded surface; the bubble frame is for the full body.
+    val peerChip = peer != null && peerCompact && !peerExpanded
     // A reply that is *entirely* a patch or a table is drawn as one. The gate is
     // in `:core` and it is strict: anything with a sentence in it stays a
     // paragraph, because a card around a paragraph hides the paragraph.
-    val card = remember(message.id, message.role, message.text) { TranscriptCards.of(message) }
+    val card = remember(message.id, message.role, message.text, peer) {
+        if (peer != null) null else TranscriptCards.of(message)
+    }
     // Shared attachments are protocol tags in stored user text. They are not
     // prose, and a server-controlled path must never be presented as a link.
     val attached = remember(message.id, message.text) { AttachedMessageContent.parse(message.text.orEmpty()) }
     val webhook = remember(message) { message.webhookContent }
     // A card brings its own surface, so it drops the bubble — and with it the
     // tail, which is a bubble's chin and not a card's.
-    val bubble = card == null
+    val bubble = card == null && !peerChip
     // No face beside the bubble: the bot's face is in the header, and in a room
     // the name line says who spoke. The bubble sits at the edge.
     Row(
@@ -876,7 +971,25 @@ private fun TextBubble(
             when (card) {
                 is TranscriptCard.Diff -> DiffCard(card, isJa = isJa)
                 is TranscriptCard.Table -> DataTableCard(card, isJa = isJa)
-                null -> if (webhook != null) {
+                null -> if (peer != null) {
+                    if (peerChip) {
+                        PeerCompactChip(
+                            peer = peer,
+                            isJa = isJa,
+                            onExpand = { peerExpanded = true },
+                        )
+                    } else {
+                        // Full body on the non-user bubble surface, markdown like any bot reply.
+                        SelectableBody(textSelectable) {
+                            MarkdownText(
+                                source = peer.body,
+                                openLink = openLink?.let { open -> { url -> open(url, message) } },
+                                textDecoration = cancelledDecoration,
+                                modifier = Modifier.alpha(cancelledAlpha),
+                            )
+                        }
+                    }
+                } else if (webhook != null) {
                     WebhookMessageBody(webhook, selectable = textSelectable)
                 } else if (mine) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -912,6 +1025,16 @@ private fun TextBubble(
                             modifier = Modifier.alpha(cancelledAlpha),
                         )
                     }
+                }
+            }
+            if (peer != null && peerCompact && !peerChip) {
+                // Collapsible peer bodies offer the desktop's "Show less" way back to the chip.
+                TextButton(onClick = { peerExpanded = false }) {
+                    Text(
+                        text = if (isJa) "表示を減らす" else "Show less",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = secondaryTint,
+                    )
                 }
             }
             if (isCancelled) {
@@ -977,7 +1100,7 @@ private fun SharedImageAttachment(
     attachment: DisplayedMessageAttachment,
     onOpen: ((DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit)?,
 ) {
-    val foreground = if (message.role == Message.Role.USER) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
+    val foreground = if (message.isUserAuthored) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
     val session = LocalCompanion.current.session
     var attempt by remember(message.id, attachment.path) { mutableStateOf(0) }
     var state by remember(message.id, attachment.path) {
@@ -1094,7 +1217,7 @@ private fun VoiceNoteAttachmentView(
     message: Message,
     note: DisplayedMessageAttachment,
 ) {
-    val foreground = if (message.role == Message.Role.USER) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
+    val foreground = if (message.isUserAuthored) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
     val session = LocalCompanion.current.session
     val player = LocalCompanion.current.voiceNotes
     val scope = rememberCoroutineScope()

@@ -14,6 +14,8 @@ import com.openmausbot.companion.core.Room
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.chat
 import com.openmausbot.companion.core.TranscriptRow
+import com.openmausbot.companion.core.isUserAuthored
+import com.openmausbot.companion.core.peerAskContent
 import com.openmausbot.companion.core.webhookContent
 import com.openmausbot.companion.storage.AppLanguage
 
@@ -112,6 +114,11 @@ object TranscriptLayout {
         val next = messages.getOrNull(index + 1) ?: return true
         val current = messages.getOrNull(index) ?: return true
         if (current.role != next.role) return true
+        // A peer ask / incident report is another bot's voice inside a USER
+        // line (PC 0.1.206 sends group=null, so role and sender cannot tell
+        // it apart). It breaks the run on either side so an adjacent person
+        // bubble keeps its tail instead of merging into it.
+        if (current.peerAskContent != null || next.peerAskContent != null) return true
         if (current.from?.name != next.from?.name) return true
         return next.kind != Message.Kind.TEXT
     }
@@ -121,6 +128,8 @@ object TranscriptLayout {
         val next = rows.getOrNull(index + 1) ?: return true
         val current = rows.getOrNull(index) ?: return true
         if (current.role != next.role) return true
+        // Same rule as [endsRun], read through the row's head message.
+        if (current.head.peerAskContent != null || next.head.peerAskContent != null) return true
         if (current.senderName != next.senderName) return true
         return next.kind != Message.Kind.TEXT
     }
@@ -128,7 +137,8 @@ object TranscriptLayout {
     /** Which side the tail hangs from, or none while the run continues. */
     fun tail(message: Message, endsRun: Boolean): BubbleTail = when {
         !endsRun -> BubbleTail.NONE
-        message.role == Message.Role.USER -> BubbleTail.TRAILING
+        // Peer-ask / incident-report lines arrive as role USER but render as someone else's message.
+        message.isUserAuthored -> BubbleTail.TRAILING
         else -> BubbleTail.LEADING
     }
 }
@@ -520,9 +530,11 @@ object SearchHitRole {
 object MessageActions {
     /** The text worth putting on the clipboard, or null when there is none. */
     fun copyableText(message: Message): String? = when (message.kind) {
-        Message.Kind.TEXT, Message.Kind.UNKNOWN -> message.text
-            ?.let { message.webhookContent?.task ?: AttachedMessageContent.parse(it).text }
+        Message.Kind.TEXT, Message.Kind.UNKNOWN -> message.peerAskContent?.body
             ?.takeIf { it.isNotBlank() }
+            ?: message.text
+                ?.let { message.webhookContent?.task ?: AttachedMessageContent.parse(it).text }
+                ?.takeIf { it.isNotBlank() }
         // An approval card is worth copying for what it is asking to do.
         Message.Kind.OPTIONS -> message.card
             ?.let { card -> listOf(card.title, card.subtitle).filter { it.isNotBlank() } }
@@ -542,10 +554,11 @@ object MessageActions {
     /**
      * Original user text can be retried only when it has no uploaded payload.
      * Retrying an attachment message would either leak its computer-local path
-     * or silently resend a message without the file.
+     * or silently resend a message without the file. Peer-ask / incident-report
+     * lines are other bots' messages, never the person's own edit to retry.
      */
     fun editableText(message: Message): String? {
-        if (message.role != Message.Role.USER || message.kind != Message.Kind.TEXT) return null
+        if (!message.isUserAuthored || message.kind != Message.Kind.TEXT) return null
         if (message.webhookContent != null) return null
         val raw = message.text ?: return null
         if (AttachedMessageContent.parse(raw).attachments.isNotEmpty()) return null
