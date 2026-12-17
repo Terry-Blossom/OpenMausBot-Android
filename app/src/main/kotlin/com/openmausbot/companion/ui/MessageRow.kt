@@ -127,6 +127,7 @@ import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.ToolActivity
 import com.openmausbot.companion.core.TranscriptCard
 import com.openmausbot.companion.core.TranscriptCards
+import com.openmausbot.companion.core.attachedFiles
 import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.generatedImages
 import com.openmausbot.companion.core.isUserAuthored
@@ -946,6 +947,14 @@ private fun TextBubble(
             message.generatedImages.forEach { attachment ->
                 SharedAttachmentView(threadId, message, attachment, openAttachment)
             }
+            // Bot-attached files (`attach_file`) render as file cards. User
+            // lines carry their attachments in legacy `<attached-file>` tags
+            // inside `attached` below, so only bots get the structured kind.
+            if (!mine) {
+                message.attachedFiles.forEach { attachment ->
+                    SharedAttachmentView(threadId, message, attachment, openAttachment)
+                }
+            }
             // Bots get markdown, you do not — the same split the desktop makes.
             // Markdown you did not intend is worse than markdown you did: a
             // message about `**` should show the asterisks.
@@ -1017,13 +1026,22 @@ private fun TextBubble(
                         }
                     }
                 } else {
-                    SelectableBody(textSelectable) {
-                        MarkdownText(
-                            source = message.text.orEmpty(),
-                            openLink = openLink?.let { open -> { url -> open(url, message) } },
-                            textDecoration = cancelledDecoration,
-                            modifier = Modifier.alpha(cancelledAlpha),
+                    // An attachment-only reply has no body to draw; skipping
+                    // the empty markdown column also drops its extra spacing.
+                    val attachmentOnly = message.text.orEmpty().isEmpty() && (
+                        message.voiceNotes.isNotEmpty() ||
+                            message.generatedImages.isNotEmpty() ||
+                            message.attachedFiles.isNotEmpty()
                         )
+                    if (!attachmentOnly) {
+                        SelectableBody(textSelectable) {
+                            MarkdownText(
+                                source = message.text.orEmpty(),
+                                openLink = openLink?.let { open -> { url -> open(url, message) } },
+                                textDecoration = cancelledDecoration,
+                                modifier = Modifier.alpha(cancelledAlpha),
+                            )
+                        }
                     }
                 }
             }
@@ -1060,11 +1078,12 @@ private fun SharedAttachmentView(
         SharedImageAttachment(threadId, message, attachment, onOpen)
         return
     }
+    val foreground = if (message.isUserAuthored) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .widthIn(max = 360.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(BubbleColor.mineText.copy(alpha = 0.10f))
+            .background(foreground.copy(alpha = 0.10f))
             .clickable(enabled = onOpen != null, role = Role.Button) {
                 onOpen?.invoke(attachment, message, null)
             }
@@ -1073,16 +1092,16 @@ private fun SharedAttachmentView(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(if (LocalAppStrings.current.isJa) "ファイル" else "FILE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = BubbleColor.mineText.copy(alpha = 0.68f))
+        Text(if (LocalAppStrings.current.isJa) "ファイル" else "FILE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = foreground.copy(alpha = 0.68f))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 attachment.name,
                 style = MaterialTheme.typography.titleSmall,
-                color = BubbleColor.mineText,
+                color = foreground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(if (LocalAppStrings.current.isJa) "タップしてプレビュー" else "Tap to preview", style = MaterialTheme.typography.bodySmall, color = BubbleColor.mineText.copy(alpha = 0.68f))
+            Text(if (LocalAppStrings.current.isJa) "タップしてプレビュー" else "Tap to preview", style = MaterialTheme.typography.bodySmall, color = foreground.copy(alpha = 0.68f))
         }
     }
 }
