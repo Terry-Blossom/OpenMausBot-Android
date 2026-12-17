@@ -1710,10 +1710,10 @@ private fun ChatHeader(
 }
 
 @Composable
-private fun ModelPickerPill(bot: Bot, onClick: () -> Unit) {
+internal fun ModelPickerPill(bot: Bot, onClick: () -> Unit) {
     val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
         com.openmausbot.companion.storage.AppLanguage.JA
-    val modelName = bot.modelSelection.model.ifBlank {
+    val modelName = ModelRules.shortModelLabel(bot.modelSelection.model).ifBlank {
         if (isJa) "モデル" else "Model"
     }
     Row(
