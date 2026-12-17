@@ -306,6 +306,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
                     else -> null
                 },
                 showProviderIcon = showProviderIcons,
+                roomMembers = room?.let { tiles[it.id] }.orEmpty(),
                 threadsExpanded = isExpanded,
                 compact = compact,
                 onNewThread = if (compact && bot != null) {

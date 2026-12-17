@@ -283,12 +283,19 @@ private fun LoadedChat(
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     val roomChat = chat as? Chat.RoomChat
-    var roomFeedOpen by rememberSaveable(roomChat?.room?.id ?: "") { mutableStateOf(roomChat != null) }
+    val roomMembers = remember(roomChat?.room?.memberIds, state.bots) {
+        roomChat?.room?.let { RosterLayout.memberBots(state, it) }.orEmpty()
+    }
+    val isDmRoom = roomChat?.room?.dm == true
+    // DMs are one conversation, not a channel: no thread feed, no summary call.
+    // `supportsTasks` is the same gate the slash commands and task sheet use.
+    val supportsRoomTasks = roomChat?.let(RoomFeedPolicy::usesThreadFeed) == true
+    var roomFeedOpen by rememberSaveable(roomChat?.room?.id ?: "") { mutableStateOf(supportsRoomTasks) }
     var roomSummaries by remember(roomChat?.room?.id) { mutableStateOf<List<com.openmausbot.companion.core.RoomThreadSummary>?>(null) }
-    var roomSummariesLoading by remember(roomChat?.room?.id) { mutableStateOf(roomChat != null) }
-    LaunchedEffect(roomChat?.room?.id, roomChat?.room?.tasks?.size, roomFeedOpen) {
+    var roomSummariesLoading by remember(roomChat?.room?.id) { mutableStateOf(supportsRoomTasks) }
+    LaunchedEffect(roomChat?.room?.id, roomChat?.room?.tasks?.size, roomFeedOpen, supportsRoomTasks) {
         val currentRoom = roomChat?.room ?: return@LaunchedEffect
-        if (!roomFeedOpen) return@LaunchedEffect
+        if (!supportsRoomTasks || !roomFeedOpen) return@LaunchedEffect
         roomSummariesLoading = true
         val fetched = session.fetchRoomThreadsSummary(currentRoom.id)
         if (fetched != null) {
@@ -296,7 +303,8 @@ private fun LoadedChat(
         }
         roomSummariesLoading = false
     }
-    val showRoomFeed = roomChat != null && roomFeedOpen && (roomSummaries != null || roomSummariesLoading)
+    val showRoomFeed = supportsRoomTasks && roomFeedOpen &&
+        (roomSummaries != null || roomSummariesLoading)
     // Words this computer is holding until the running turn settles.
     val queuedSends = state.pendingQueued[threadId].orEmpty()
     val steeringInstanceIds by session.steeringInstanceIds.collectAsState()
@@ -696,7 +704,8 @@ private fun LoadedChat(
     // them the same `.id(Self.liveBubbleId)` for the same reason: they replace
     // one another, they do not stack.
     val liveCount = if (tail == TranscriptTail.NONE) 0 else 1
-    val itemCount = headerCount + transcript.size + liveCount
+    val showDmEmptyHint = isDmRoom && !hasMore && transcript.isEmpty() && liveCount == 0
+    val itemCount = headerCount + transcript.size + liveCount + if (showDmEmptyHint) 1 else 0
 
     // A conversation grows from the bottom: opening a chat starts on the newest
     // message rather than the oldest.
@@ -998,7 +1007,7 @@ private fun LoadedChat(
             selectingMessageId = null
             return
         }
-        if (roomChat != null && !roomFeedOpen && roomSummaries != null) {
+        if (supportsRoomTasks && !roomFeedOpen && roomSummaries != null) {
             roomFeedOpen = true
         } else {
             onBack()
@@ -1140,6 +1149,16 @@ private fun LoadedChat(
                                 loading = loadingOlder,
                                 error = olderError,
                                 onRetry = { triggerLoadOlder() },
+                            )
+                        }
+                    }
+
+                    if (showDmEmptyHint) {
+                        item(key = DM_EMPTY_KEY) {
+                            DmRoomEmptyHint(
+                                name = chat.displayName(isJa),
+                                members = roomMembers,
+                                isJa = isJa,
                             )
                         }
                     }
@@ -1294,6 +1313,7 @@ private fun LoadedChat(
                         .widthIn(max = contentMaxWidth)
                         .testTag("chat-header"),
                     showBackButton = showBackButton,
+                    roomMembers = roomMembers,
                 )
 
                 // Quiet while the stream is healthy; one tap to reconnect when
@@ -1348,6 +1368,8 @@ private fun LoadedChat(
                     .widthIn(max = contentMaxWidth)
                     .testTag("chat-composer"),
                 name = chat.name,
+                isDmRoom = isDmRoom,
+                isJa = isJa,
                 draftValue = composer.value,
                 accessory = ComposerAccessories.accessory(
                     hudOpen = hudOpen,
@@ -1588,6 +1610,7 @@ private fun share(
 
 private const val LOAD_EARLIER_KEY = "companion.loadEarlier"
 private const val LIVE_BUBBLE_KEY = "companion.live"
+private const val DM_EMPTY_KEY = "companion.dmEmpty"
 
 /**
  * Inline affordance for automatic older-history loading: a subtle spinner
@@ -1635,6 +1658,45 @@ private fun OlderHistoryRow(
         }
     }
 }
+
+/** The PC's empty DM room: member faces, the room's name, and how to reply. */
+@Composable
+private fun DmRoomEmptyHint(
+    name: String,
+    members: List<Bot>,
+    isJa: Boolean,
+) {
+    val preview = RoomHeaderPolicy.memberFacePreview(members)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (preview.shown.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                preview.shown.forEach { member ->
+                    BotAvatar(bot = member, size = 44.dp, animated = false)
+                }
+            }
+        }
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = RoomCopy.emptyHint(isJa),
+            style = MaterialTheme.typography.bodyMedium,
+            color = secondaryTint,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 380.dp),
+        )
+    }
+}
+
 /**
  * The widest a chat column may grow for the current pane. 560dp in portrait,
  * the whole pane in landscape — the same value the chat header, transcript,
@@ -1678,6 +1740,7 @@ private fun ChatHeader(
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
+    roomMembers: List<Bot> = emptyList(),
 ) {
     val page = MaterialTheme.colorScheme.background
     val bot = (chat as? Chat.BotChat)?.bot
@@ -1699,11 +1762,49 @@ private fun ChatHeader(
                 Spacer(Modifier.width(4.dp))
             }
             Box(modifier = Modifier.weight(1f)) {
-                NamePill(chat = chat, face = face, onOpen = onOpenProfile)
+                NamePill(chat = chat, face = face, onOpen = onOpenProfile, members = roomMembers)
+            }
+            if (chat is Chat.RoomChat && roomMembers.isNotEmpty()) {
+                Spacer(Modifier.width(4.dp))
+                RoomMemberFaces(members = roomMembers)
             }
             if (bot != null) {
                 Spacer(Modifier.width(4.dp))
                 ModelPickerPill(bot = bot, onClick = onOpenModelPicker)
+            }
+        }
+    }
+}
+
+/** Who is in this room: the PC's stacked faces, with `+N` past the first three. */
+@Composable
+private fun RoomMemberFaces(members: List<Bot>) {
+    val preview = RoomHeaderPolicy.memberFacePreview(members)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.testTag("room-member-faces"),
+    ) {
+        preview.shown.forEach { member ->
+            BotAvatar(bot = member, size = 20.dp, animated = false)
+        }
+        if (preview.overflow > 0) {
+            Box(
+                modifier = Modifier
+                    .height(20.dp)
+                    .defaultMinSize(minWidth = 20.dp)
+                    .background(secondaryTint.copy(alpha = 0.12f), CircleShape)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+${preview.overflow}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = secondaryTint,
+                )
             }
         }
     }
@@ -1823,7 +1924,12 @@ private fun BackPill(unreadElsewhere: Int, onBack: () -> Unit) {
  * switches thread (or, in a room, opens its options).
  */
 @Composable
-private fun NamePill(chat: Chat, face: MausState, onOpen: () -> Unit) {
+private fun NamePill(
+    chat: Chat,
+    face: MausState,
+    onOpen: () -> Unit,
+    members: List<Bot> = emptyList(),
+) {
     val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
         com.openmausbot.companion.storage.AppLanguage.JA
     val displayName = chat.displayName(isJa)
@@ -1839,7 +1945,13 @@ private fun NamePill(chat: Chat, face: MausState, onOpen: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatAvatar(chat = chat, size = 22.dp, state = face, animated = false)
+        ChatAvatar(
+            chat = chat,
+            size = 22.dp,
+            state = face,
+            animated = false,
+            members = members,
+        )
         val scaledFontSize = when {
             displayName.length >= 9 -> 11.sp
             displayName.length >= 7 -> 12.sp
@@ -2335,6 +2447,8 @@ private fun ChatActionIcon(id: ChatActionId, tint: Color) {
 private fun Composer(
     modifier: Modifier = Modifier,
     name: String,
+    isDmRoom: Boolean = false,
+    isJa: Boolean = false,
     draftValue: TextFieldValue,
     accessory: ComposerAccessory,
     commands: List<SlashCommand>,
@@ -2553,6 +2667,8 @@ private fun Composer(
                             engineCanSteer = engineCanSteer,
                             sending = sending,
                             listening = dictationListening,
+                            isDmRoom = isDmRoom,
+                            isJa = isJa,
                         ),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.outline,

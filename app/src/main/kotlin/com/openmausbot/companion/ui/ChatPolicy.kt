@@ -869,6 +869,41 @@ object ChatLayoutPolicy {
         else minOf(availableWidth, PORTRAIT_CONTENT_MAX_WIDTH)
 }
 
+/**
+ * Whether a room gets the PC's thread feed. DMs are one conversation and never
+ * get one, even if an older payload carries a task list; the same `supportsTasks`
+ * gate the slash commands use answers it.
+ */
+object RoomFeedPolicy {
+    fun usesThreadFeed(chat: Chat): Boolean = chat.supportsTasks
+}
+
+/** The PC header's member faces: up to three, with the remainder counted. */
+data class MemberFacePreview(val shown: List<Bot>, val overflow: Int)
+
+object RoomHeaderPolicy {
+    const val MAX_MEMBER_FACES = 3
+
+    fun memberFacePreview(
+        members: List<Bot>,
+        max: Int = MAX_MEMBER_FACES,
+    ): MemberFacePreview {
+        val shown = members.take(max.coerceAtLeast(0))
+        return MemberFacePreview(shown, members.size - shown.size)
+    }
+}
+
+/** Copy the PC's DM room uses where Android has the matching surface. */
+object RoomCopy {
+    fun emptyHint(isJa: Boolean): String =
+        if (isJa) "ボット同士の会話を続けるには、ここで返信してください。"
+        else "Reply here to continue the bot-to-bot conversation."
+
+    fun dmPlaceholder(name: String, isJa: Boolean): String =
+        if (isJa) "$name へのメッセージ — 会話を続けます"
+        else "Message $name (continue the conversation)"
+}
+
 /** Rules for rendering and submitting `kind == "secret"` credential cards. */
 object SecretCardPolicy {
     fun drawsSecretCard(message: Message): Boolean =
