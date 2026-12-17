@@ -479,72 +479,85 @@ private fun PairedScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideTwoPane = maxWidth >= 840.dp
             val topDestination = navigator.stack.last()
-            val showTwoPane = isWideTwoPane &&
-                (topDestination is Destination.Roster || topDestination is Destination.Conversation)
-            if (showTwoPane) {
-                val activeConversation = topDestination as? Destination.Conversation
+            if (isWideTwoPane) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.width(340.dp).fillMaxHeight()) {
                         RosterScreen(navigator)
                     }
                     VerticalDivider()
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        if (activeConversation != null) {
-                            ChatScreen(
-                                destination = activeConversation,
-                                onResolved = { target ->
-                                    navigator.selectTask(activeConversation, target)
-                                },
-                                onBack = navigator::pop,
-                                onOpenComputer = { navigator.push(Destination.Computer(it)) },
-                                onOpenOverview = { navigator.push(Destination.Overview(it)) },
-                                onOpenConnectedApps = { navigator.push(Destination.ConnectedApps) },
-                                onOpenRoutines = { navigator.push(Destination.Routines) },
-                                retainsDraft = navigator::retainsChatDraft,
-                                onOpenChat = navigator::open,
-                            )
-                        } else {
+                        if (topDestination is Destination.Roster) {
                             val isJa = LocalAppStrings.current.isJa
                             EmptyState(
                                 title = if (isJa) "会話を選択" else "Select a conversation",
                                 description = if (isJa) "左の一覧からボットまたはグループを選ぶとここにチャットが表示されます。" else "Choose a bot or group from the list on the left to start chatting.",
                             )
+                        } else {
+                            // Every other destination shares the right pane while the
+                            // roster stays visible; none of them needs a back button.
+                            PairedDestination(topDestination, navigator, twoPane = true)
                         }
                     }
                 }
             } else {
-            AnimatedContent(
-        targetState = navigator.stack,
-        contentKey = { stack -> stack.size to stack.last().transitionKey },
-        transitionSpec = {
-            val pushing = targetState.size > initialState.size
-            val popping = targetState.size < initialState.size
-            when {
-                pushing -> fadeIn(tween(Durations.PUSH)) togetherWith
-                    (fadeOut(tween(60)) + slideOutHorizontally(tween(Durations.PUSH)) { -it / 25 })
-                popping -> fadeIn(tween(Durations.POP)) togetherWith
-                    (fadeOut(tween(60)) + slideOutHorizontally(tween(Durations.POP)) { it / 14 })
-                else -> EnterTransition.None togetherWith ExitTransition.None
+                AnimatedContent(
+                    targetState = navigator.stack,
+                    contentKey = { stack -> stack.size to stack.last().transitionKey },
+                    transitionSpec = {
+                        val pushing = targetState.size > initialState.size
+                        val popping = targetState.size < initialState.size
+                        when {
+                            pushing -> fadeIn(tween(Durations.PUSH)) togetherWith
+                                (fadeOut(tween(60)) + slideOutHorizontally(tween(Durations.PUSH)) { -it / 25 })
+                            popping -> fadeIn(tween(Durations.POP)) togetherWith
+                                (fadeOut(tween(60)) + slideOutHorizontally(tween(Durations.POP)) { it / 14 })
+                            else -> EnterTransition.None togetherWith ExitTransition.None
+                        }
+                    },
+                    label = "screens",
+                ) { stack ->
+                    PairedDestination(stack.last(), navigator, twoPane = false)
+                }
             }
-        },
-        label = "screens",
-    ) { stack ->
-    when (val destination = stack.last()) {
+            callController.activeBot?.let { callBot ->
+                CallScreen(
+                    bot = callBot,
+                    minimized = callController.minimized,
+                    onMinimize = callController::minimize,
+                    onExpand = callController::expand,
+                    onDismiss = callController::end,
+                )
+            }
+        }
+    }
+}
+
+/** One destination of the paired app, rendered full-screen or in the right pane. */
+@Composable
+private fun PairedDestination(
+    destination: Destination,
+    navigator: CompanionNavigator,
+    twoPane: Boolean,
+) {
+    when (destination) {
         Destination.Roster -> RosterScreen(navigator)
         Destination.Settings -> SettingsScreen(
             onBack = navigator::pop,
             onOpenRoutines = { navigator.push(Destination.Routines) },
             onOpenConnectedApps = { navigator.push(Destination.ConnectedApps) },
+            showBackButton = !twoPane,
         )
         Destination.Routines -> TasksRoutinesScreen(
             onBack = navigator::pop,
             // A receipt's "Open task" pushes the chat above this screen, the way
             // iOS appends it to the same navigation path.
             onOpenChat = navigator::open,
+            showBackButton = !twoPane,
         )
         Destination.ConnectedApps -> ConnectedAppsScreen(
             onBack = navigator::pop,
             onOpenBot = { botId -> navigator.push(Destination.Overview(botId)) },
+            showBackButton = !twoPane,
         )
         // One branch for both shapes of chat address, so a notification's thread
         // becoming an addressed chat re-reads the same screen instead of
@@ -562,28 +575,18 @@ private fun PairedScreen(
             // Push Computer keeps the chat under the top; pop to roster does not.
             retainsDraft = navigator::retainsChatDraft,
             onOpenChat = navigator::open,
+            twoPane = twoPane,
         )
         is Destination.Computer -> ComputerScreen(
             botId = destination.botId,
             onBack = navigator::pop,
+            showBackButton = !twoPane,
         )
         is Destination.Overview -> BotOverviewScreen(
             botId = destination.botId,
             onBack = navigator::pop,
+            showBackButton = !twoPane,
         )
-    }
-    }
-            }
-            callController.activeBot?.let { callBot ->
-                CallScreen(
-                    bot = callBot,
-                    minimized = callController.minimized,
-                    onMinimize = callController::minimize,
-                    onExpand = callController::expand,
-                    onDismiss = callController::end,
-                )
-            }
-        }
     }
 }
 

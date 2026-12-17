@@ -190,9 +190,15 @@ fun ChatScreen(
     retainsDraft: (chatId: String) -> Boolean = { false },
     /** An "Opened thread" chip pointing at another bot pushes that chat. */
     onOpenChat: (Chat) -> Unit = {},
+    /**
+     * True when the roster sits beside this chat pane. The header then drops
+     * its back button: the roster is already the way to every other chat.
+     */
+    twoPane: Boolean = false,
 ) {
     val session = LocalCompanion.current.session
     val state by session.state.collectAsState()
+    val showBackButton = ChatHeaderPolicy.shouldShowBackButton(twoPane = twoPane)
 
     // A notification tap at a cold start arrives before the fleet is hydrated,
     // and so does a navigation stack restored after the process was killed: wait
@@ -202,7 +208,7 @@ fun ChatScreen(
         ThreadResolution.resolve(state, destination)
     }
     when (resolution) {
-        ThreadResolution.Result.Waiting -> OpeningThread(onBack)
+        ThreadResolution.Result.Waiting -> OpeningThread(onBack, showBackButton)
         ThreadResolution.Result.Gone -> LaunchedEffect(destination) { onBack() }
         // The live chat record, so busy/unread stay current as frames land.
         is ThreadResolution.Result.Open -> {
@@ -220,6 +226,7 @@ fun ChatScreen(
                 retainsDraft = retainsDraft,
                 onSelectTask = onResolved,
                 onOpenChat = onOpenChat,
+                showBackButton = showBackButton,
             )
         }
     }
@@ -227,15 +234,17 @@ fun ChatScreen(
 
 /** The transcript is on its way. Leaving is still possible while it is. */
 @Composable
-private fun OpeningThread(onBack: () -> Unit) {
+private fun OpeningThread(onBack: () -> Unit, showBackButton: Boolean) {
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BackPill(unreadElsewhere = 0, onBack = onBack)
+        if (showBackButton) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BackPill(unreadElsewhere = 0, onBack = onBack)
+            }
         }
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -256,6 +265,7 @@ private fun LoadedChat(
     retainsDraft: (chatId: String) -> Boolean,
     onSelectTask: (ChatTarget) -> Unit,
     onOpenChat: (Chat) -> Unit,
+    showBackButton: Boolean,
 ) {
     // This screen's selected task, independent of the desktop's selection.
     val threadId = chat.threadId
@@ -1283,6 +1293,7 @@ private fun LoadedChat(
                         .align(Alignment.TopCenter)
                         .widthIn(max = contentMaxWidth)
                         .testTag("chat-header"),
+                    showBackButton = showBackButton,
                 )
 
                 // Quiet while the stream is healthy; one tap to reconnect when
@@ -1666,6 +1677,7 @@ private fun ChatHeader(
     onOpenModelPicker: () -> Unit,
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier,
+    showBackButton: Boolean = true,
 ) {
     val page = MaterialTheme.colorScheme.background
     val bot = (chat as? Chat.BotChat)?.bot
@@ -1682,7 +1694,7 @@ private fun ChatHeader(
                 .padding(start = 10.dp, end = 10.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (ChatHeaderPolicy.shouldShowBackButton()) {
+            if (showBackButton) {
                 BackPill(unreadElsewhere = unreadElsewhere, onBack = onBack)
                 Spacer(Modifier.width(4.dp))
             }

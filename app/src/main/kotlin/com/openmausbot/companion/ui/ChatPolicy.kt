@@ -846,7 +846,12 @@ object ScrollFollowPolicy {
 
 /** Visibility rules for the floating chat header controls. */
 object ChatHeaderPolicy {
-    fun shouldShowBackButton(): Boolean = true
+    /**
+     * A chat pane that sits beside the roster does not need its own way back:
+     * the roster is already on screen. Single-pane keeps the back button, which
+     * is the only way out of a chat on a phone in portrait or a narrow landscape.
+     */
+    fun shouldShowBackButton(twoPane: Boolean = false): Boolean = !twoPane
 }
 
 /**
