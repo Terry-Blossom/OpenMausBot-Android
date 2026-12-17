@@ -1611,7 +1611,7 @@ data class ServerSession(val id: String, val label: String, val scopes: List<Str
 @Serializable
 data class ServerEnvironment(val environmentId: String, val label: String)
 
-/** Unknown attachment kinds remain decodable and are not rendered. */
+/** A file, image or voice attachment on a message. Unknown attachment kinds remain decodable and are not rendered. */
 @Serializable
 data class MessageImageAttachment(
     val kind: String = "",
@@ -1619,6 +1619,8 @@ data class MessageImageAttachment(
     val mime: String? = null,
     /** `kind == "audio"`: the server's duration estimate, used until the player loads metadata. */
     val durationMs: Double? = null,
+    /** `kind == "file"`: the original file name shown on the desktop file card; falls back to the path's basename. */
+    val name: String? = null,
 )
 
 @Serializable

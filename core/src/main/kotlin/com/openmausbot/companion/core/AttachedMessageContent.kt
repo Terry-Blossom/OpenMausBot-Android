@@ -227,6 +227,28 @@ val Message.generatedImages: List<DisplayedMessageAttachment>
         }
 
 /**
+ * Files a bot attached with `attach_file` (`kind: "file"`). The desktop shows
+ * these as file cards, using the wire's `name` (falling back to the path's
+ * basename) rather than the stored path's generated attachment id.
+ */
+val Message.attachedFiles: List<DisplayedMessageAttachment>
+    get() = attachments.orEmpty()
+        .filter { it.kind == "file" && !it.path.isNullOrBlank() }
+        .distinctBy { it.path }
+        .map {
+            val path = requireNotNull(it.path)
+            DisplayedMessageAttachment(
+                kind = DisplayedMessageAttachment.Kind.FILE,
+                path = path,
+                name = AttachedMessageContent.displayName(
+                    it.name,
+                    path,
+                    DisplayedMessageAttachment.Kind.FILE,
+                ),
+            )
+        }
+
+/**
  * Voice notes the server parked as generated mp3s (`kind: "audio"` plus the
  * wire's duration estimate). The gate is the desktop bubble's
  * `attachmentAudioUrl`: only a bare generated `.mp3` basename renders, so any
