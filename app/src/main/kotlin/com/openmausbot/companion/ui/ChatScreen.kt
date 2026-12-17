@@ -24,6 +24,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -74,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -85,6 +87,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -108,6 +111,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -1045,7 +1049,10 @@ private fun LoadedChat(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val contentMaxWidth = ChatLayoutPolicy.contentMaxWidth(maxWidth, maxHeight)
+        CompositionLocalProvider(LocalChatContentMaxWidth provides contentMaxWidth) {
+        Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1097,7 +1104,7 @@ private fun LoadedChat(
                         },
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .widthIn(max = CHAT_CONTENT_MAX_WIDTH)
+                            .widthIn(max = contentMaxWidth)
                             .fillMaxSize(),
                     )
                 } else {
@@ -1105,8 +1112,9 @@ private fun LoadedChat(
                     state = listState,
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .widthIn(max = CHAT_CONTENT_MAX_WIDTH)
-                        .fillMaxSize(),
+                        .widthIn(max = contentMaxWidth)
+                        .fillMaxSize()
+                        .testTag("chat-transcript"),
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
@@ -1273,7 +1281,8 @@ private fun LoadedChat(
                     },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .widthIn(max = CHAT_CONTENT_MAX_WIDTH),
+                        .widthIn(max = contentMaxWidth)
+                        .testTag("chat-header"),
                 )
 
                 // Quiet while the stream is healthy; one tap to reconnect when
@@ -1282,7 +1291,7 @@ private fun LoadedChat(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = if (bot != null && botTabs.isNotEmpty()) 106.dp else 58.dp)
-                        .widthIn(max = CHAT_CONTENT_MAX_WIDTH),
+                        .widthIn(max = contentMaxWidth),
                 )
 
                 if (bot != null && botTabs.isNotEmpty()) {
@@ -1307,7 +1316,7 @@ private fun LoadedChat(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .zIndex(2f)
-                            .widthIn(max = CHAT_CONTENT_MAX_WIDTH)
+                            .widthIn(max = contentMaxWidth)
                             .padding(top = 61.dp),
                     )
                 }
@@ -1325,7 +1334,8 @@ private fun LoadedChat(
             Composer(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .widthIn(max = CHAT_CONTENT_MAX_WIDTH),
+                    .widthIn(max = contentMaxWidth)
+                    .testTag("chat-composer"),
                 name = chat.name,
                 draftValue = composer.value,
                 accessory = ComposerAccessories.accessory(
@@ -1498,6 +1508,8 @@ private fun LoadedChat(
                 onDismiss = { tabOverviewOpen = false },
             )
         }
+        }
+        }
     }
 
     if (showingTasks) {
@@ -1612,7 +1624,14 @@ private fun OlderHistoryRow(
         }
     }
 }
-private val CHAT_CONTENT_MAX_WIDTH = 560.dp
+/**
+ * The widest a chat column may grow for the current pane. 560dp in portrait,
+ * the whole pane in landscape — the same value the chat header, transcript,
+ * composer and bubbles read, so they all widen together.
+ */
+internal val LocalChatContentMaxWidth = staticCompositionLocalOf {
+    ChatLayoutPolicy.PORTRAIT_CONTENT_MAX_WIDTH
+}
 
 /** `itemsIndexed` with the message id as the key — one call site, one helper. */
 private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedKeyed(

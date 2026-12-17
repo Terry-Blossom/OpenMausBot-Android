@@ -18,6 +18,8 @@ import com.openmausbot.companion.core.isUserAuthored
 import com.openmausbot.companion.core.peerAskContent
 import com.openmausbot.companion.core.webhookContent
 import com.openmausbot.companion.storage.AppLanguage
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
  * The decisions the chat and roster screens make that are worth testing without
@@ -845,6 +847,21 @@ object ScrollFollowPolicy {
 /** Visibility rules for the floating chat header controls. */
 object ChatHeaderPolicy {
     fun shouldShowBackButton(): Boolean = true
+}
+
+/**
+ * How wide the chat column is allowed to grow.
+ *
+ * Portrait keeps the phone-width column (560dp, centred) the transcript has
+ * always used. A landscape or otherwise wide window gives the column the whole
+ * pane instead, because the width is the point of turning the phone sideways.
+ */
+object ChatLayoutPolicy {
+    val PORTRAIT_CONTENT_MAX_WIDTH: Dp = 560.dp
+
+    fun contentMaxWidth(availableWidth: Dp, availableHeight: Dp): Dp =
+        if (availableWidth > availableHeight) availableWidth
+        else minOf(availableWidth, PORTRAIT_CONTENT_MAX_WIDTH)
 }
 
 /** Rules for rendering and submitting `kind == "secret"` credential cards. */
