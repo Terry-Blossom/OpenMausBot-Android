@@ -402,16 +402,6 @@ fun RosterScreen(navigator: CompanionNavigator) {
                                         bot = bot,
                                         face = faces[bot.id] ?: MausState.IDLE,
                                         chief = bot.chiefOfStaff == true,
-                                        threadLabels = HomeThreadLabels.extract(
-                                            bot = bot,
-                                            expanded = false,
-                                            queuedThreadIds = state.queuedThreadIds,
-                                            isJa = isJa,
-                                        ).running,
-                                        onOpenThread = { task ->
-                                            val liveBot = state.bot(bot.id) ?: bot
-                                            openChat(Chat.BotChat(liveBot.forTask(task.threadId) ?: liveBot))
-                                        },
                                         onClick = { openChat(Chat.BotChat(bot)) },
                                         onLongClick = { contextMenuBot = bot },
                                         modifier = Modifier.weight(1f),
@@ -1306,8 +1296,6 @@ private fun PinnedBotTile(
     chief: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
-    threadLabels: List<HomeThreadLabel> = emptyList(),
-    onOpenThread: (BotTask) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1356,63 +1344,15 @@ private fun PinnedBotTile(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (threadLabels.isNotEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                threadLabels.take(HomeThreadLabels.RUNNING_LIMIT).forEach { label ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onOpenThread(label.task) }
-                            .padding(horizontal = 3.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        if (label.status == HomeThreadStatus.WORKING) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(8.dp),
-                                strokeWidth = 1.dp,
-                                color = AppColors.status.success,
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (label.status == HomeThreadStatus.WAITING) {
-                                            AppColors.status.warning
-                                        } else {
-                                            secondaryTint
-                                        },
-                                    ),
-                            )
-                        }
-                        Text(
-                            text = label.title,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
 /**
  * The desktop `SidebarThreadLabels` rows: compact rounded lines under a bot
- * row (normal rows, department cards and pinned tiles) that open the thread
- * directly. Shows pinned/working/waiting lines while collapsed and recent
- * threads when unfolded, with `+N running` / `N more` overflow lines.
+ * row (normal rows and department cards) that open the thread directly.
+ * Pinned tiles deliberately show no thread labels beneath them. Shows
+ * pinned/working/waiting lines while collapsed and recent threads when
+ * unfolded, with `+N running` / `N more` overflow lines.
  */
 @Composable
 private fun HomeThreadLabelRows(
