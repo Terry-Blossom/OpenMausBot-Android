@@ -169,6 +169,17 @@ class Session(
     private val gate = Mutex()
     private val notificationGate = Mutex()
     private val attachmentDownloads = AttachmentDownloadCache(scope)
+    /**
+     * Screenshot bytes for the transcript. A paged frame is fetched once when
+     * its row appears; without this cache every scroll back asked the computer
+     * for the same PNG again. Smaller than the attachment LRU because these are
+     * full-size frames, not thumbnails.
+     */
+    private val messageImages = AttachmentDownloadCache(
+        scope,
+        maximumEntries = 8,
+        maximumBytes = 24L * 1_024L * 1_024L,
+    )
     private val restored = CompletableDeferred<Unit>()
     /** QR credentials authoritatively rejected or redeemed — never start a new request (§6). */
     private val spentQrCredentials = mutableSetOf<String>()
@@ -578,6 +589,7 @@ class Session(
 
     private fun stopActiveRuntimeLocked() {
         attachmentDownloads.clear()
+        messageImages.clear()
         streamGeneration += 1
         streamJob?.cancel()
         streamJob = null
@@ -861,6 +873,15 @@ class Session(
         endpointRefreshJob = null
     }
 
+    /** Frames whose application can move the unread badge. */
+    private fun Frame.changesUnread(): Boolean = when (this) {
+        is Frame.Message, is Frame.MessagePatch, is Frame.Thread,
+        is Frame.Bot, is Frame.BotDeleted, is Frame.BotQueued,
+        is Frame.Room, is Frame.RoomDeleted, is Frame.Notify,
+        -> true
+        else -> false
+    }
+
     private suspend fun runStream() {
         val triedRoutes = mutableSetOf<String>()
         var initialPass = true
@@ -939,7 +960,13 @@ class Session(
                                 if (payload is Frame.Notify) {
                                     notificationSink.deliver(payload.notification, frame.seq)
                                 }
-                                notificationSink.setBadge(_state.value.unreadCount)
+                                // Unread can only move on a frame that carries
+                                // a message, bot, room or thread. Recomputing it
+                                // for every streamed token walked the whole fleet
+                                // on the main thread several times a second.
+                                if (payload.changesUnread()) {
+                                    notificationSink.setBadge(_state.value.unreadCount)
+                                }
                                 _state.update { it.advance(frame.seq) }
                             }
                         }
@@ -1986,12 +2013,28 @@ class Session(
         }
     }
 
-    suspend fun image(threadId: String, messageId: String): ByteArray? =
-        try {
-            client?.image(threadId, messageId)
+    suspend fun image(threadId: String, messageId: String): ByteArray? {
+        val activeClient = client ?: return null
+        val connectionId = _connection.value?.id ?: return null
+        return try {
+            val image = messageImages.getOrLoad(
+                AttachmentDownloadKey(connectionId, threadId, messageId, IMAGE_ATTACHMENT_PATH),
+            ) {
+                val bytes = activeClient.image(threadId, messageId)
+                DownloadedFile(bytes, IMAGE_ATTACHMENT_NAME, "image/png")
+            }
+            currentCoroutineContext().ensureActive()
+            // A computer switch invalidates what these bytes mean; the cache is
+            // cleared then, but a transfer that won the completion race must
+            // still never surface the old computer's frame.
+            if (_connection.value?.id != connectionId) return null
+            image.data
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (_: Throwable) {
             null
         }
+    }
 
     suspend fun search(query: String): List<SearchHit> {
         val trimmed = query.trim()
@@ -2078,7 +2121,11 @@ class Session(
     /** Refresh only navigation metadata; keep already loaded scrollback and live tails. */
     private suspend fun refreshNavigationState(activeClient: CompanionClient): Boolean {
         val before = _state.value
-        val fleet = hydrateFn(activeClient, 50)
+        // This snapshot is applied as bots + rooms only, so its transcripts are
+        // thrown away. Asking for 50 messages per bot made a notification tap
+        // download the whole fleet's history for nothing; one is enough to keep
+        // the fleet shape intact without carrying a history per bot.
+        val fleet = hydrateFn(activeClient, 1)
         currentCoroutineContext().ensureActive()
         return gate.withLock {
             if (client !== activeClient) return@withLock false
@@ -2854,6 +2901,10 @@ class Session(
         const val SPENT_QR_MESSAGE =
             "That pairing code was already used. Start pairing again on your computer and rescan the new QR code."
         const val THREAD_GONE_MESSAGE = "That thread is no longer on your computer."
+
+        /** Cache identity for a message's rendered frame; not a desktop path. */
+        private const val IMAGE_ATTACHMENT_PATH = "\u0000screenshot"
+        private const val IMAGE_ATTACHMENT_NAME = "image.png"
 
         /** High-entropy QR token — distinct from a retryable six-digit code. */
         fun isQrCredential(credential: String): Boolean =

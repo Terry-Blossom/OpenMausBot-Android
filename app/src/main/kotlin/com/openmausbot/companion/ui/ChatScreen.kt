@@ -84,6 +84,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -205,7 +206,10 @@ fun ChatScreen(
     // and so does a navigation stack restored after the process was killed: wait
     // for it rather than concluding the chat is gone and bouncing back to the
     // roster, which would make the tap open nothing.
-    val resolution = remember(state, destination) {
+    // Resolving a chat only reads the fleet, the branch leaves and the cursor.
+    // Keying on the whole state rebuilt a fresh Chat (and so re-composed every
+    // visible bubble) for each streamed token that changed nothing about them.
+    val resolution = remember(destination, state.bots, state.rooms, state.activeLeafIds, state.cursor) {
         ThreadResolution.resolve(state, destination)
     }
     when (resolution) {
@@ -536,7 +540,16 @@ private fun LoadedChat(
     val dictationError by dictation.error.collectAsState()
     val dictationLocked = dictationListening || dictationStarting
 
-    val rawTranscript = remember(state, threadId) { state.visibleTranscript(threadId) }
+    // The transcript is built from four slices of the state, not from the
+    // state itself: live text and runtime status change many times a second
+    // and never alter the message list, the branch or a pending edit.
+    val rawTranscript = remember(
+        threadId,
+        state.messages,
+        state.activeLeafIds,
+        state.pendingEdits,
+        state.bots,
+    ) { state.visibleTranscript(threadId) }
     val activityDetail by environment.chatPreferences.activityDetail.collectAsState()
     val quickReplies by environment.chatPreferences.quickReplies.collectAsState()
     val sendOnlyWithShiftEnter by environment.chatPreferences.sendOnlyWithShiftEnter.collectAsState()
@@ -545,6 +558,17 @@ private fun LoadedChat(
     // preference, so changing the choice never mutates server state.
     val transcript = remember(rawTranscript, activityDetail) {
         transcriptRows(rawTranscript, activityDetail)
+    }
+    // One pass for every bubble's edit branch and one for every row's tail.
+    // Read from inside the lazy items, both used to be recomputed for each
+    // visible row on each state change. Branches come from the whole stored
+    // transcript, not the visible path: the versions not on that path are
+    // exactly the ones the arrows exist to reach.
+    val versionsByMessageId = remember(threadId, state.messages) {
+        state.versionGroups(state.transcript(threadId))
+    }
+    val endsRuns = remember(transcript) {
+        List(transcript.size) { index -> TranscriptLayout.endsRowRun(transcript, index) }
     }
     val distinctBotSenders = remember(transcript, chat) {
         transcript.mapNotNull { row ->
@@ -902,6 +926,36 @@ private fun LoadedChat(
     fun beginReply(message: Message) {
         val text = MessageActions.copyableText(message) ?: return
         replyTarget = ReplyTarget(message.id, ReplyQuote.snippet(text))
+    }
+
+    // Stable callbacks for every transcript row. A bound `::reference` is a new
+    // object on each recomposition, and an unstable parameter makes a row
+    // recompose even when its message did not change. Each wrapper is created
+    // once and reads the current function through rememberUpdatedState.
+    val openLinkHandler = rememberUpdatedState<(String, Message) -> Unit>(::openLink)
+    val openAttachmentHandler = rememberUpdatedState<
+        (DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit
+        >(::openAttachment)
+    val openThreadHandler = rememberUpdatedState<(ThreadRef) -> Unit>(::openThread)
+    val replyHandler = rememberUpdatedState<(Message) -> Unit>(::beginReply)
+    val selectingHandler = rememberUpdatedState<(String?) -> Unit> { selectingMessageId = it }
+    val onOpenLink: (String, Message) -> Unit = remember {
+        { url, msg -> openLinkHandler.value(url, msg) }
+    }
+    val onOpenAttachment: (DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit = remember {
+        { attachment, msg, downloaded -> openAttachmentHandler.value(attachment, msg, downloaded) }
+    }
+    val onOpenThread: (ThreadRef) -> Unit = remember {
+        { ref -> openThreadHandler.value(ref) }
+    }
+    val onReplyTo: (Message) -> Unit = remember {
+        { msg -> replyHandler.value(msg) }
+    }
+    val onStartSelecting: (String) -> Unit = remember {
+        { id -> selectingHandler.value(id) }
+    }
+    val onEndSelecting: () -> Unit = remember {
+        { selectingHandler.value(null) }
     }
 
     fun submit(explicitText: String? = null) {
@@ -1364,18 +1418,21 @@ private fun LoadedChat(
                                         message = msg,
                                         // One tail per run of bubbles from the same author,
                                         // not one per bubble.
-                                        endsRun = TranscriptLayout.endsRowRun(transcript, index),
+                                        endsRun = endsRuns.getOrNull(index) ?: true,
                                         showSenderHeader = showSenderHeader,
-                                        openLink = ::openLink,
-                                        openAttachment = ::openAttachment,
-                                        openThread = ::openThread,
+                                        openLink = onOpenLink,
+                                        openAttachment = onOpenAttachment,
+                                        openThread = onOpenThread,
                                         selectingMessageId = selectingMessageId,
-                                        onStartSelecting = { selectingMessageId = it },
-                                        onEndSelecting = { selectingMessageId = null },
-                                        onReply = ::beginReply,
+                                        onStartSelecting = onStartSelecting,
+                                        onEndSelecting = onEndSelecting,
+                                        onReply = onReplyTo,
+                                        versions = versionsByMessageId[msg.id].orEmpty(),
+                                        bots = state.bots,
+                                        pendingEdit = state.pendingEdits[threadId],
                                     )
                                 }
-                                is TranscriptRow.ActivityRun -> ActivityRunChip(message.items, ::openThread)
+                                is TranscriptRow.ActivityRun -> ActivityRunChip(message.items, onOpenThread)
                                 is TranscriptRow.AssistantTurn -> AssistantTurnChip(
                                     turn = message,
                                     chat = chat,
@@ -1389,13 +1446,16 @@ private fun LoadedChat(
                                         expandedTurns = if (message.turnId in expandedTurns) expandedTurns - message.turnId
                                             else expandedTurns + message.turnId
                                     },
-                                    openLink = ::openLink,
-                                    openAttachment = ::openAttachment,
-                                    openThread = ::openThread,
+                                    openLink = onOpenLink,
+                                    openAttachment = onOpenAttachment,
+                                    openThread = onOpenThread,
                                     selectingMessageId = selectingMessageId,
-                                    onStartSelecting = { selectingMessageId = it },
-                                    onEndSelecting = { selectingMessageId = null },
-                                    onReply = ::beginReply,
+                                    onStartSelecting = onStartSelecting,
+                                    onEndSelecting = onEndSelecting,
+                                    onReply = onReplyTo,
+                                    versionsByMessageId = versionsByMessageId,
+                                    bots = state.bots,
+                                    pendingEdit = state.pendingEdits[threadId],
                                 )
                             }
                         }
@@ -1435,7 +1495,7 @@ private fun LoadedChat(
                     face = remember(chat, rawTranscript) {
                         MausState.forChat(chat, rawTranscript.lastOrNull())
                     },
-                    unreadElsewhere = remember(state, chat) {
+                    unreadElsewhere = remember(state.unreadCount, chat) {
                         (state.unreadCount - if (chat.unread) 1 else 0).coerceAtLeast(0)
                     },
                     onBack = { goBack() },

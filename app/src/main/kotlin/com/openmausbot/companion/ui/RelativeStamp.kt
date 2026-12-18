@@ -6,6 +6,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Timestamps the way a messaging app writes them — the port of
@@ -62,18 +63,14 @@ object RelativeStamp {
         locale: Locale = Locale.getDefault(),
     ): String {
         if (atMillis <= 0.0 || !atMillis.isFinite()) return ""
-        return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.SHORT)
-            .withLocale(locale)
-            .format(zoned(atMillis, zone))
+        return shortDateTimeFormatter(locale).format(zoned(atMillis, zone))
     }
 
     fun time(
         atMillis: Double,
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
-    ): String = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-        .withLocale(locale)
-        .format(zoned(atMillis, zone))
+    ): String = shortTimeFormatter(locale).format(zoned(atMillis, zone))
 
     /**
      * A schedule's instant, spelled out — Swift's
@@ -84,14 +81,38 @@ object RelativeStamp {
         atMillis: Double,
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
-    ): String = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-        .withLocale(locale)
-        .format(zoned(atMillis, zone))
+    ): String = mediumDateTimeFormatter(locale).format(zoned(atMillis, zone))
 
     private fun zoned(millis: Double, zone: ZoneId): ZonedDateTime =
         ZonedDateTime.ofInstant(Instant.ofEpochMilli(millis.toLong()), zone)
 
-    private fun weekdayFormatter(locale: Locale) = DateTimeFormatter.ofPattern("EEEE", locale)
+    // A roster or transcript row formats its stamp while it composes, and a
+    // scroll composes many of them. Building a formatter per call is pure
+    // allocation per row; the locale is what it actually depends on.
+    private val weekdayFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val dateFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val timeFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val shortDateTimes = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val mediumDateTimes = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
-    private fun dateFormatter(locale: Locale) = DateTimeFormatter.ofPattern("MMM d", locale)
+    private fun weekdayFormatter(locale: Locale): DateTimeFormatter =
+        weekdayFormatters.getOrPut(locale) { DateTimeFormatter.ofPattern("EEEE", locale) }
+
+    private fun dateFormatter(locale: Locale): DateTimeFormatter =
+        dateFormatters.getOrPut(locale) { DateTimeFormatter.ofPattern("MMM d", locale) }
+
+    private fun shortTimeFormatter(locale: Locale): DateTimeFormatter =
+        timeFormatters.getOrPut(locale) {
+            DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
+        }
+
+    private fun shortDateTimeFormatter(locale: Locale): DateTimeFormatter =
+        shortDateTimes.getOrPut(locale) {
+            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.SHORT).withLocale(locale)
+        }
+
+    private fun mediumDateTimeFormatter(locale: Locale): DateTimeFormatter =
+        mediumDateTimes.getOrPut(locale) {
+            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
+        }
 }

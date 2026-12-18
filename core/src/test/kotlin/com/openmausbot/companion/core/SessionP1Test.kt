@@ -3,6 +3,7 @@ package com.openmausbot.companion.core
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -66,6 +67,22 @@ class SessionP1Test {
         assertEquals(List(8) { "task-a" }, requests.map { body(it)["threadId"] })
         assertEquals("task-b", session.state.value.bot("b1")?.threadId)
         assertNull(session.actionError)
+    }
+
+    @Test
+    fun aMessageScreenshotIsFetchedOnceAndServedFromMemoryAfterwards() = runTest {
+        val session = session()
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(bytes)))
+
+        assertContentEquals(bytes, session.image("thread-1", "message-1"))
+        assertContentEquals(bytes, session.image("thread-1", "message-1"))
+
+        assertEquals(1, server.requestCount)
+        assertEquals(
+            "GET /api/threads/thread-1/messages/message-1/image",
+            server.takeRequest().let { "${it.method} ${it.path}" },
+        )
     }
 
     @Test

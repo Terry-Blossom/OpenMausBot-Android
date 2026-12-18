@@ -299,11 +299,30 @@ data class CompanionState(
         // Peer-ask / incident-report lines arrive as role USER but are not the
         // person's own edits; only user-authored text has edit branches.
         if (!message.isUserAuthored || message.kind != Message.Kind.TEXT) return emptyList()
-        return transcript(threadId)
-            .filter {
-                it.isUserAuthored && it.kind == Message.Kind.TEXT && it.parentId == message.parentId
-            }
-            .sortedWith(compareBy<Message> { it.at }.thenBy { it.id })
+        return versionGroups(transcript(threadId))[message.id].orEmpty()
+    }
+
+    /**
+     * Edit branches over a whole transcript, keyed by each message's id.
+     *
+     * The transcript screen draws version arrows on every visible user bubble,
+     * and asking [versions] per row rescanned and re-sorted the transcript once
+     * per row on every state change. This builds the same answer in one pass so
+     * a row only has to look itself up.
+     */
+    fun versionGroups(messages: List<Message>): Map<String, List<Message>> {
+        val byParent = LinkedHashMap<String?, MutableList<Message>>()
+        for (message in messages) {
+            if (!message.isUserAuthored || message.kind != Message.Kind.TEXT) continue
+            byParent.getOrPut(message.parentId) { mutableListOf() }.add(message)
+        }
+        val groups = HashMap<String, List<Message>>()
+        for (branch in byParent.values) {
+            if (branch.size < 2) continue
+            val sorted = branch.sortedWith(compareBy<Message> { it.at }.thenBy { it.id })
+            for (message in sorted) groups[message.id] = sorted
+        }
+        return groups
     }
 
     fun apply(streamFrame: StreamFrame): CompanionState = apply(streamFrame.frame)

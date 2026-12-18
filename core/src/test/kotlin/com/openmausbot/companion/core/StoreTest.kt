@@ -300,6 +300,23 @@ class StoreTest {
     }
 
     @Test
+    fun versionGroupsIndexesEveryBranchInOnePass() {
+        val root = message("root")
+        val first = message("first", 2.0).copy(parentId = root.id)
+        val second = message("second", 3.0).copy(parentId = root.id)
+        val reply = message("reply", 4.0).copy(role = Message.Role.BOT, parentId = root.id)
+        val lone = message("lone", 1.5).copy(parentId = "somewhere-else")
+
+        val groups = CompanionState().versionGroups(listOf(root, second, reply, first, lone))
+
+        assertEquals(listOf("first", "second"), groups["first"]?.map(Message::id))
+        assertEquals(listOf("first", "second"), groups["second"]?.map(Message::id))
+        assertNull(groups["reply"], "A bot reply is not an edit version")
+        assertNull(groups["lone"], "One branch is not a version picker")
+        assertNull(groups["root"])
+    }
+
+    @Test
     fun messageAppendMovesLeafAndBranchSwitchClearsLiveText() {
         var state = hydrated()
         val bot = state.bots.first()

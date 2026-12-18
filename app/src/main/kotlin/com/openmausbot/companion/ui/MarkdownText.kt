@@ -32,6 +32,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +96,10 @@ fun MarkdownText(
     openLink: ((String) -> Unit)? = null,
     textDecoration: TextDecoration? = null,
 ) {
-    val blocks = Markdown.blocks(source)
+    // Parsing is a function of the source alone. Remembering it keeps a
+    // settled reply from re-splitting its whole body every time the transcript
+    // around it recomposes (a streaming turn, a scroll, a new message).
+    val blocks = remember(source) { Markdown.blocks(source) }
     CompositionLocalProvider(
         LocalLinkOpener provides openLink,
         LocalMarkdownTextDecoration provides textDecoration,
@@ -261,9 +265,11 @@ private fun MarkdownCodeBlock(
         }
         HorizontalDivider(color = AppColors.hairline)
         Text(
-            text = buildAnnotatedString {
-                append(text)
-                appendCaret(tail, muted)
+            text = remember(text, tail, muted) {
+                buildAnnotatedString {
+                    append(text)
+                    appendCaret(tail, muted)
+                }
             },
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 13.sp,
@@ -458,47 +464,54 @@ private fun rememberLinkInlineContent(linkColor: Color): Map<String, InlineTextC
 @Composable
 private fun inline(text: String, tail: Boolean, muted: Color): AnnotatedString {
     val linkColor = markdownLinkColor()
-    val opener = LocalLinkOpener.current
-    return buildAnnotatedString {
-        for (span in InlineMarkdown.parse(text)) {
-            val style = SpanStyle(
-                fontWeight = if (InlineStyle.BOLD in span.styles) FontWeight.Bold else null,
-                fontStyle = if (InlineStyle.ITALIC in span.styles) FontStyle.Italic else null,
-                fontFamily = if (InlineStyle.CODE in span.styles) FontFamily.Monospace else null,
-                textDecoration = if (InlineStyle.STRIKE in span.styles) TextDecoration.LineThrough else null,
-            )
-            // An empty destination is a legal link (`[x]()`), but there is
-            // nothing to open — render the label and leave it inert rather than
-            // handing the UriHandler a blank URI.
-            val url = span.link?.takeIf { it.isNotBlank() }
-            if (url == null) {
-                withStyle(style) { append(span.text) }
-            } else {
-                val resolved = LocalMessageLink.resolve(url)
-                withLink(
-                    LinkAnnotation.Url(
-                        url,
-                        TextLinkStyles(
-                            style = style.copy(
-                                color = linkColor,
-                                textDecoration = TextDecoration.Underline,
+    // The opener can be a fresh lambda on each recomposition; keep the built
+    // string and let its listener read the current one, so only a changed
+    // source, colour or caret rebuilds the span tree.
+    val opener = rememberUpdatedState(LocalLinkOpener.current)
+    return remember(text, tail, muted, linkColor) {
+        buildAnnotatedString {
+            for (span in InlineMarkdown.parse(text)) {
+                val style = SpanStyle(
+                    fontWeight = if (InlineStyle.BOLD in span.styles) FontWeight.Bold else null,
+                    fontStyle = if (InlineStyle.ITALIC in span.styles) FontStyle.Italic else null,
+                    fontFamily = if (InlineStyle.CODE in span.styles) FontFamily.Monospace else null,
+                    textDecoration = if (InlineStyle.STRIKE in span.styles) TextDecoration.LineThrough else null,
+                )
+                // An empty destination is a legal link (`[x]()`), but there is
+                // nothing to open — render the label and leave it inert rather than
+                // handing the UriHandler a blank URI.
+                val url = span.link?.takeIf { it.isNotBlank() }
+                if (url == null) {
+                    withStyle(style) { append(span.text) }
+                } else {
+                    val resolved = LocalMessageLink.resolve(url)
+                    withLink(
+                        LinkAnnotation.Url(
+                            url,
+                            TextLinkStyles(
+                                style = style.copy(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline,
+                                ),
                             ),
+                            // With an opener the UriHandler is never consulted.
+                            linkInteractionListener = LinkInteractionListener {
+                                opener.value?.invoke(url)
+                            },
                         ),
-                        // With an opener the UriHandler is never consulted.
-                        linkInteractionListener = opener?.let { open -> LinkInteractionListener { open(url) } },
-                    ),
-                ) {
-                    append(span.text)
-                    if (resolved is LocalMessageLink.DesktopFile) {
-                        appendInlineContent(
-                            id = if (isPreviewableDesktopFile(resolved.path)) INLINE_EYE_ID else INLINE_DOWNLOAD_ID,
-                            alternateText = " ",
-                        )
+                    ) {
+                        append(span.text)
+                        if (resolved is LocalMessageLink.DesktopFile) {
+                            appendInlineContent(
+                                id = if (isPreviewableDesktopFile(resolved.path)) INLINE_EYE_ID else INLINE_DOWNLOAD_ID,
+                                alternateText = " ",
+                            )
+                        }
                     }
                 }
             }
+            appendCaret(tail, muted)
         }
-        appendCaret(tail, muted)
     }
 }
 

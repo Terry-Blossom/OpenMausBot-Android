@@ -1,8 +1,10 @@
 package com.openmausbot.companion.ui
 
 import android.content.ClipData
-import kotlinx.coroutines.delay
 import android.util.Base64
+import android.util.LruCache
+import androidx.compose.ui.graphics.asAndroidBitmap
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -124,6 +126,7 @@ import com.openmausbot.companion.core.DownloadedFile
 import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.OptionCard
 import com.openmausbot.companion.core.PeerMessageContent
+import com.openmausbot.companion.core.PendingEdit
 import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.ToolActivity
 import com.openmausbot.companion.core.TranscriptCard
@@ -142,6 +145,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Decoded attachment thumbnails and screenshots, shared by every transcript
+ * row and kept across a row leaving and re-entering the lazy list. Without it
+ * each scroll back re-fetched or re-decoded the same pixels on the frame that
+ * made the row visible.
+ *
+ * Byte-bounded rather than entry-bounded: one screenshot is several megabytes
+ * and one thumbnail is a few hundred kilobytes, so a fixed count would either
+ * waste memory or evict images that are still on screen. Cleared on sign-out.
+ */
+internal object MessageBitmapCache {
+    private const val MAX_BYTES = 24 * 1_024 * 1_024
+
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            value.asAndroidBitmap().allocationByteCount
+    }
+
+    fun get(key: String): ImageBitmap? = cache.get(key)
+
+    fun put(key: String, value: ImageBitmap) {
+        cache.put(key, value)
+    }
+
+    fun clear() {
+        cache.evictAll()
+    }
+}
 
 /** What the clipboard shows this came from. */
 private const val MESSAGE_CLIP_LABEL = "OpenMausMobile message"
@@ -224,11 +256,20 @@ fun MessageRow(
     onEndSelecting: () -> Unit = {},
     /** Long-press Reply and a horizontal swipe both call this. */
     onReply: (Message) -> Unit = {},
+    /**
+     * This message's edit branch, empty when it has none. Supplied by the
+     * transcript, which builds it once per state change; a row that asked the
+     * store itself rescanned and re-sorted the transcript on every token.
+     */
+    versions: List<Message> = emptyList(),
+    /** The fleet, for a peer sender's name and face. */
+    bots: List<Bot> = emptyList(),
+    /** An edit this thread is waiting on, if any. */
+    pendingEdit: PendingEdit? = null,
 ) {
     val session = LocalCompanion.current.session
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
-    val state by session.state.collectAsState()
     val clipboard = LocalClipboard.current
     var menuOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -237,16 +278,17 @@ fun MessageRow(
     val dimmed = selectingMessageId != null && !selectingThis
     val menuInteraction = remember { MutableInteractionSource() }
     val dimInteraction = remember { MutableInteractionSource() }
+    val copyable = remember(message.id, message.role, message.kind, message.text, message.peerAsk) {
+        MessageActions.copyableText(message)
+    }
     // No swipe while a selection owns the gestures, or while a dialog is up.
-    val canSwipe = selectingMessageId == null && !menuOpen && !editing &&
-        MessageActions.copyableText(message) != null
+    val canSwipe = selectingMessageId == null && !menuOpen && !editing && copyable != null
 
     val bot = (chat as? Chat.BotChat)?.bot
-    val versions = remember(state, message.id) { state.versions(message, chat.threadId) }
     val versionIndex = versions.indexOfFirst { it.id == message.id }
     // The stand-in for an edit the computer has not answered yet. It has no
     // server identity, so nothing may react to it or edit it again.
-    val editPending = state.pendingEdits[chat.threadId]
+    val editPending = pendingEdit
     val isPendingEdit = editPending?.placeholderId == message.id
     // A peer-ask / incident-report line arrives as role USER but is another bot's message:
     // it is never "mine" (right-aligned, user bubble, editable).
@@ -281,14 +323,14 @@ fun MessageRow(
         ) {
             if (peer != null) {
                 // The peer header is always drawn (PC `Ya`), never gated by showSenderHeader.
-                PeerSenderHeader(peer = peer, bots = state.bots)
+                PeerSenderHeader(peer = peer, bots = bots)
             } else if (showSenderHeader && !mine) {
                 val sender = message.from ?: bot?.let {
                     com.openmausbot.companion.core.Sender(it.id, it.name, it.color)
                 }
                 if (sender != null) {
-                    val senderBot = remember(state.bots, sender.botId) {
-                        state.bots.firstOrNull { it.id == sender.botId }
+                    val senderBot = remember(bots, sender.botId) {
+                        bots.firstOrNull { it.id == sender.botId }
                     }
                     Row(
                         modifier = Modifier.padding(start = 2.dp, top = 2.dp),
@@ -635,7 +677,7 @@ fun MessageRow(
             },
             confirmButton = {
                 TextButton(
-                    // `bot` is re-read from the collected state on every frame,
+                    // `bot` comes from the live chat the transcript resolves,
                     // so a bot that starts running while this dialog is open
                     // disables Send rather than sending an edit the harness will
                     // refuse with 409.
@@ -1110,7 +1152,8 @@ private fun SharedAttachmentView(
 
 private sealed interface AttachmentThumbnailState {
     data object Loading : AttachmentThumbnailState
-    data class Ready(val file: DownloadedFile, val image: ImageBitmap) : AttachmentThumbnailState
+    /** [file] is null when the bitmap came from the decoded cache. */
+    data class Ready(val file: DownloadedFile?, val image: ImageBitmap) : AttachmentThumbnailState
     data object Failed : AttachmentThumbnailState
 }
 
@@ -1123,11 +1166,22 @@ private fun SharedImageAttachment(
 ) {
     val foreground = if (message.isUserAuthored) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
     val session = LocalCompanion.current.session
-    var attempt by remember(message.id, attachment.path) { mutableStateOf(0) }
-    var state by remember(message.id, attachment.path) {
-        mutableStateOf<AttachmentThumbnailState>(AttachmentThumbnailState.Loading)
+    val connectionId = session.connection.value?.id.orEmpty()
+    val cacheKey = remember(connectionId, threadId, message.id, attachment.path) {
+        "thumb:$connectionId:$threadId:${message.id}:${attachment.path}"
     }
-    LaunchedEffect(threadId, message.id, attachment.path, attempt) {
+    var attempt by remember(message.id, attachment.path) { mutableStateOf(0) }
+    var state by remember(cacheKey) {
+        val cached = MessageBitmapCache.get(cacheKey)
+        mutableStateOf<AttachmentThumbnailState>(
+            if (cached != null) AttachmentThumbnailState.Ready(file = null, image = cached)
+            else AttachmentThumbnailState.Loading,
+        )
+    }
+    LaunchedEffect(cacheKey, attempt) {
+        // A row that scrolled back into view already has its pixels; only a
+        // retry button asks for them again.
+        if (attempt == 0 && state is AttachmentThumbnailState.Ready) return@LaunchedEffect
         state = AttachmentThumbnailState.Loading
         // A failed inline preview owns its own retry UI; it must not replace an
         // unrelated composer or account alert while this row scrolls on screen.
@@ -1145,6 +1199,7 @@ private fun SharedImageAttachment(
         val bitmap = withContext(Dispatchers.Default) {
             decodeAttachmentImage(downloaded.data, AttachmentImageRules.THUMBNAIL_EDGE)
         }
+        if (bitmap != null) MessageBitmapCache.put(cacheKey, bitmap)
         state = bitmap?.let { AttachmentThumbnailState.Ready(downloaded, it) }
             ?: AttachmentThumbnailState.Failed
     }
@@ -1829,12 +1884,27 @@ private fun CardView(chat: Chat, message: Message, haptics: Haptics, textSelecta
 @Composable
 private fun ScreenShot(threadId: String, message: Message) {
     val session = LocalCompanion.current.session
+    val connectionId = session.connection.value?.id.orEmpty()
     var attempt by remember(message.id) { mutableStateOf(0) }
-    var state by remember(message.id) { mutableStateOf<ScreenShotState>(ScreenShotState.Loading) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val renderedWidthPixels = with(LocalDensity.current) { maxWidth.toPx().toInt().coerceAtLeast(1) }
-        LaunchedEffect(threadId, message.id, attempt, renderedWidthPixels) {
+        val cacheKey = remember(
+            connectionId, threadId, message.id, renderedWidthPixels,
+            message.hasImage, message.png?.length,
+        ) {
+            "shot:$connectionId:$threadId:${message.id}:$renderedWidthPixels:${message.hasImage}:${message.png?.length ?: -1}"
+        }
+        var state by remember(cacheKey) {
+            val cached = MessageBitmapCache.get(cacheKey)
+            mutableStateOf<ScreenShotState>(
+                if (cached != null) ScreenShotState.Ready(cached) else ScreenShotState.Loading,
+            )
+        }
+        LaunchedEffect(cacheKey, attempt) {
+            // The same frame is already decoded; a revisit is a draw, not a
+            // fetch and a decode. Only the retry button bypasses the cache.
+            if (attempt == 0 && state is ScreenShotState.Ready) return@LaunchedEffect
             state = ScreenShotState.Loading
             val bytes = try {
                 message.png?.let { encoded ->
@@ -1852,6 +1922,7 @@ private fun ScreenShot(threadId: String, message: Message) {
                     decodeScreenShotImage(it, renderedWidthPixels)
                 }
             }
+            if (bitmap != null) MessageBitmapCache.put(cacheKey, bitmap)
             state = bitmap?.let(ScreenShotState::Ready) ?: ScreenShotState.Failed
         }
 
