@@ -95,6 +95,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -209,7 +210,16 @@ fun ChatScreen(
     }
     when (resolution) {
         ThreadResolution.Result.Waiting -> OpeningThread(onBack, showBackButton)
-        ThreadResolution.Result.Gone -> LaunchedEffect(destination) { onBack() }
+        ThreadResolution.Result.Gone -> {
+            val redirect = remember(state, destination) {
+                ThreadResolution.goneRedirect(state, destination)
+            }
+            if (redirect != null) {
+                LaunchedEffect(destination, redirect) { onResolved(redirect) }
+            } else {
+                LaunchedEffect(destination) { onBack() }
+            }
+        }
         // The live chat record, so busy/unread stay current as frames land.
         is ThreadResolution.Result.Open -> {
             // Resolve the owner without changing the task named by the destination.
@@ -356,6 +366,7 @@ private fun LoadedChat(
         com.openmausbot.companion.storage.AppLanguage.JA
     val strings = LocalAppStrings.current
     val focusManager = LocalFocusManager.current
+    val composerFocus = remember { FocusRequester() }
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
@@ -558,6 +569,17 @@ private fun LoadedChat(
     val tail = LiveTail.of(streaming = streaming, reasoning = reasoning, busy = chat.busy, detail = activityDetail)
     val liveText = streaming?.takeIf { tail == TranscriptTail.STREAM }
     val liveReasoning = reasoning?.takeIf { tail == TranscriptTail.REASONING }
+    var busySince by remember(threadId) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(chat.busy, threadId) {
+        if (chat.busy) {
+            if (busySince == null) busySince = System.currentTimeMillis()
+        } else {
+            busySince = null
+        }
+    }
+    val workingDetails = remember(rawTranscript, state.threadStatuses[threadId], isJa) {
+        WorkingSteps.build(rawTranscript, state.threadStatuses[threadId], maxSteps = 12, isJa = isJa)
+    }
     val hasMore = state.hasMore[threadId] == true
     var loadingOlder by remember(threadId) { mutableStateOf(false) }
     var olderError by remember(threadId) { mutableStateOf<String?>(null) }
@@ -1068,6 +1090,103 @@ private fun LoadedChat(
         }
     }
 
+    /**
+     * Closes one thread tab the desktop way: navigate to the neighbour first,
+     * or create a fresh thread when this is the last one, and only then remove
+     * the old thread. Deleting a current thread before moving left the
+     * destination pointing at a gone thread and bounced the reader to Home.
+     */
+    fun closeTab(tab: BotTask) {
+        val activeBot = bot ?: return
+        if (creatingThread) return
+        creatingThread = true
+        scope.launch {
+            try {
+                if (tab.threadId == threadId) {
+                    val neighbourId = ThreadTabPolicy.neighbourThreadId(botTabs, tab.threadId)
+                    if (neighbourId != null) {
+                        switchToTab(neighbourId)
+                    } else {
+                        val updated = session.createTask(activeBot, title = null)
+                        val newest = updated
+                            ?.sidebarTabs(queuedThreadIds = state.queuedThreadIds)
+                            ?.maxByOrNull { it.createdAt }
+                        if (updated == null || newest == null || newest.threadId == tab.threadId) {
+                            attachmentError = session.actionError ?: "Couldn't create a new thread."
+                            session.actionError = null
+                            return@launch
+                        }
+                        val targetBot = updated.forTask(newest.threadId) ?: updated
+                        onSelectTask(Chat.BotChat(targetBot).target)
+                    }
+                    kotlinx.coroutines.yield()
+                }
+                val deleted = session.deleteTask(tab, activeBot)
+                if (deleted == null) {
+                    // Some threads (the main one on older servers) cannot be
+                    // deleted; archive instead so the tab still closes safely.
+                    session.archiveTask(tab, activeBot, System.currentTimeMillis().toDouble())
+                }
+            } finally {
+                creatingThread = false
+            }
+        }
+    }
+
+    /**
+     * TaskSheet deletes the current thread itself before calling back. Pick the
+     * surviving neighbour (or a freshly created thread) instead of popping to
+     * the roster; only a missing bot or failed creation falls back to back.
+     */
+    fun redirectAfterDeletedCurrent() {
+        val activeBot = bot
+        if (activeBot == null) {
+            onBack()
+            return
+        }
+        val live = state.bot(activeBot.id) ?: activeBot
+        val remaining = live.sidebarTabs(queuedThreadIds = state.queuedThreadIds)
+            .filter { it.threadId != threadId }
+        val preferred = ThreadTabPolicy.neighbourThreadId(botTabs, threadId)
+            ?.let { id -> remaining.firstOrNull { it.threadId == id } }
+            ?: remaining.firstOrNull()
+        if (preferred != null) {
+            val targetBot = live.forTask(preferred.threadId) ?: live
+            onSelectTask(Chat.BotChat(targetBot).target)
+            return
+        }
+        scope.launch {
+            val updated = session.createTask(live, title = null)
+            val newest = updated
+                ?.sidebarTabs(queuedThreadIds = state.queuedThreadIds)
+                ?.maxByOrNull { it.createdAt }
+            val targetBot = if (updated != null && newest != null) {
+                updated.forTask(newest.threadId) ?: updated
+            } else {
+                null
+            }
+            if (targetBot != null) onSelectTask(Chat.BotChat(targetBot).target) else onBack()
+        }
+    }
+
+    fun insertStarter(prefix: String) {
+        val next = ChatWelcomePolicy.starterDraft(
+            current = composer.text,
+            prefix = prefix,
+            prefixes = ChatWelcomeCopy.starterPrefixes(isJa),
+        )
+        composer.onValueChange(next)
+        publishFrom(composer)
+        hudOpen = SlashCommands.openOnEntry(next.text)
+        scope.launch { runCatching { composerFocus.requestFocus() } }
+    }
+
+    val welcomeBot = (chat as? Chat.BotChat)?.bot
+    val showWelcome = welcomeBot != null && !showRoomFeed &&
+        ChatWelcomePolicy.shouldShowWelcome(chat, rawTranscript, hasMore, queuedSends.size)
+    val showEmptyRoom = roomChat != null && !showRoomFeed &&
+        ChatWelcomePolicy.shouldShowEmptyRoom(chat, rawTranscript, hasMore, queuedSends.size)
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val contentMaxWidth = ChatLayoutPolicy.contentMaxWidth(maxWidth, maxHeight)
         CompositionLocalProvider(LocalChatContentMaxWidth provides contentMaxWidth) {
@@ -1121,6 +1240,26 @@ private fun LoadedChat(
                                 }
                             }
                         },
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .widthIn(max = contentMaxWidth)
+                            .fillMaxSize(),
+                    )
+                } else if (showWelcome && welcomeBot != null) {
+                    ChatWelcomeView(
+                        chat = chat,
+                        bot = welcomeBot,
+                        isJa = isJa,
+                        onStarter = ::insertStarter,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .widthIn(max = contentMaxWidth)
+                            .fillMaxSize(),
+                    )
+                } else if (showEmptyRoom) {
+                    EmptyChatView(
+                        chat = chat,
+                        isJa = isJa,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .widthIn(max = contentMaxWidth)
@@ -1259,21 +1398,27 @@ private fun LoadedChat(
 
                     if (liveCount == 1) {
                         item(key = LIVE_BUBBLE_KEY) {
-                            if (tail == TranscriptTail.WORKING) {
-                                val activeBot = (chat as? Chat.BotChat)?.bot
-                                val activeTaskTitle = activeBot?.tasks?.firstOrNull { it.threadId == chat.threadId }?.localizedTitle(isJa)
-                                WorkingBubble(
-                                    name = chat.name,
-                                    color = chat.color,
-                                    chat = chat,
-                                    activity = activeBot?.activity,
-                                    waitingOnTeammate = activeBot?.waitingOnTeammate == true,
-                                    runtimeStatus = state.threadStatuses[chat.threadId],
-                                    threadTitle = activeTaskTitle,
-                                    rawTranscript = rawTranscript,
-                                )
-                            } else {
-                                StreamingBubble(text = liveText, reasoning = liveReasoning)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (liveText != null || liveReasoning != null) {
+                                    StreamingBubble(text = liveText, reasoning = liveReasoning)
+                                }
+                                // The bottom bot presence stays while busy, even
+                                // when tokens or reasoning are already arriving.
+                                if (tail == TranscriptTail.WORKING || chat.busy) {
+                                    val activeBot = (chat as? Chat.BotChat)?.bot
+                                    val activeTaskTitle = activeBot?.tasks?.firstOrNull { it.threadId == chat.threadId }?.localizedTitle(isJa)
+                                    WorkingBubble(
+                                        name = chat.name,
+                                        color = chat.color,
+                                        chat = chat,
+                                        activity = activeBot?.activity,
+                                        waitingOnTeammate = activeBot?.waitingOnTeammate == true,
+                                        runtimeStatus = state.threadStatuses[chat.threadId],
+                                        threadTitle = activeTaskTitle,
+                                        rawTranscript = rawTranscript,
+                                        busySince = busySince,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1334,15 +1479,7 @@ private fun LoadedChat(
                         creating = creatingThread,
                         onSelectTab = { switchToTab(it) },
                         onLongPressTab = { tabOverviewOpen = true },
-                        onCloseTab = { tab ->
-                            if (tab.threadId == mainThreadId) return@BrowserTabStrip
-                            scope.launch {
-                                session.deleteTask(tab, bot)
-                                if (tab.threadId == threadId) {
-                                    switchToTab(mainThreadId)
-                                }
-                            }
-                        },
+                        onCloseTab = { tab -> closeTab(tab) },
                         onNewTab = ::createNewTab,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -1362,11 +1499,22 @@ private fun LoadedChat(
             val onInterruptAction: (() -> Unit)? = interruptTarget?.let { target ->
                 { scope.launch { session.interrupt(target) } }
             }
+            if (WorkingPopupPolicy.shouldShow(chat.busy, workingDetails)) {
+                WorkingPopupPill(
+                    details = workingDetails,
+                    busy = chat.busy,
+                    isJa = isJa,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(end = 4.dp),
+                )
+            }
             Composer(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .widthIn(max = contentMaxWidth)
                     .testTag("chat-composer"),
+                focusRequester = composerFocus,
                 name = chat.name,
                 isDmRoom = isDmRoom,
                 isJa = isJa,
@@ -1525,15 +1673,7 @@ private fun LoadedChat(
                     tabOverviewOpen = false
                     switchToTab(targetId)
                 },
-                onCloseTab = { tab ->
-                    if (tab.threadId == mainThreadId) return@TabOverviewOverlay
-                    scope.launch {
-                        session.deleteTask(tab, bot)
-                        if (tab.threadId == threadId) {
-                            switchToTab(mainThreadId)
-                        }
-                    }
-                },
+                onCloseTab = { tab -> closeTab(tab) },
                 onNewTab = {
                     tabOverviewOpen = false
                     createNewTab()
@@ -1546,7 +1686,7 @@ private fun LoadedChat(
     }
 
     if (showingTasks) {
-        if (chat.supportsTasks) TaskSheet(chat = chat, onDismiss = { showingTasks = false }, onSelectTask = onSelectTask, onDeletedCurrent = onBack)
+        if (chat.supportsTasks) TaskSheet(chat = chat, onDismiss = { showingTasks = false }, onSelectTask = onSelectTask, onDeletedCurrent = { redirectAfterDeletedCurrent() })
     }
 
     if (showingProfile && bot != null) {
@@ -2065,7 +2205,7 @@ private fun BrowserTabStrip(
                         )
                         .padding(
                             start = 10.dp,
-                            end = if (tab.threadId != mainThreadId) 4.dp else 10.dp,
+                            end = 4.dp,
                             top = 6.dp,
                             bottom = 6.dp,
                         ),
@@ -2090,22 +2230,20 @@ private fun BrowserTabStrip(
                         modifier = Modifier.widthIn(max = 140.dp),
                     )
                 }
-                if (tab.threadId != mainThreadId) {
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .height(22.dp)
-                            .width(22.dp)
-                            .clickable { onCloseTab(tab) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = if (LocalAppStrings.current.isJa) "タブを閉じる" else "Close tab",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
+                Box(
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .height(22.dp)
+                        .width(22.dp)
+                        .clickable { onCloseTab(tab) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = if (LocalAppStrings.current.isJa) "タブを閉じる" else "Close tab",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
         }
@@ -2231,16 +2369,14 @@ private fun TabOverviewOverlay(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (tab.threadId != mainThreadId) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = if (isJa) "タブを閉じる" else "Close tab",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { onCloseTab(tab) },
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = if (isJa) "タブを閉じる" else "Close tab",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { onCloseTab(tab) },
+                            )
                         }
                         Text(
                             text = preview.ifBlank { if (isJa) "メッセージなし" else "No messages" },
@@ -2446,6 +2582,7 @@ private fun ChatActionIcon(id: ChatActionId, tint: Color) {
 @Composable
 private fun Composer(
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
     name: String,
     isDmRoom: Boolean = false,
     isJa: Boolean = false,
@@ -2694,6 +2831,9 @@ private fun Composer(
                     // the rule also asks where it came from.
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+                        )
                         // Arrow keys move the cursor, never the focus: the +,
                         // mic and round action beside the field stay touchable
                         // (and TalkBack-reachable), but a DPAD Left/Right/Up/

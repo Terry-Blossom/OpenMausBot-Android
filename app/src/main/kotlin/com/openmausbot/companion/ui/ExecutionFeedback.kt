@@ -66,6 +66,39 @@ object LiveTail {
      */
     fun workingLabel(name: String, isJa: Boolean = false): String =
         if (isJa) "$name が作業中" else "$name is working"
+
+    /**
+     * Whether the bottom bot presence row stays on screen. Streaming tokens or
+     * thinking notes do not replace the working presence — the desktop keeps
+     * the bot and its live status visible throughout the turn.
+     */
+    fun keepsWorkingPresence(
+        streaming: String?,
+        reasoning: String?,
+        busy: Boolean,
+        detail: ActivityDetail = ActivityDetail.FULL,
+    ): Boolean = busy
+}
+
+/** Formatting rules for the working presence row and the popup pill. */
+object WorkingPresence {
+    fun formatElapsed(elapsedMs: Long, isJa: Boolean = false): String {
+        val totalSeconds = (elapsedMs.coerceAtLeast(0L) / 1_000L)
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        return if (minutes > 0) {
+            if (isJa) "${minutes}分${seconds}秒" else "${minutes}m ${seconds}s"
+        } else {
+            if (isJa) "${seconds}秒" else "${seconds}s"
+        }
+    }
+
+    fun stepCountLabel(count: Int, isJa: Boolean = false): String = when {
+        count <= 0 -> ""
+        isJa -> "${count} ステップ"
+        count == 1 -> "1 step"
+        else -> "$count steps"
+    }
 }
 
 /**
