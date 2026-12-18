@@ -18,6 +18,8 @@ import com.openmausbot.companion.core.isUserAuthored
 import com.openmausbot.companion.core.peerAskContent
 import com.openmausbot.companion.core.webhookContent
 import com.openmausbot.companion.storage.AppLanguage
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
  * The decisions the chat and roster screens make that are worth testing without
@@ -371,6 +373,23 @@ object RosterLayout {
             room.busyBotId != null ||
             (room.tasks?.size ?: 1) > 1 ||
             room.id == selectedRoomId
+
+    /** Home's room groups, split the way the desktop sidebar's `gh()` splits them. */
+    data class HomeRooms(val channels: List<Room>, val botChats: List<Room>)
+
+    /**
+     * Channels (Everyone and unsectioned rooms) stay apart from bot-to-bot
+     * threads (DM rooms). The desktop gives bot chats their own heading
+     * (`sidebar.section.botChats`) instead of mixing them into channels.
+     */
+    fun homeRooms(rooms: List<Room>): HomeRooms = HomeRooms(
+        channels = rooms.filter { it.dm != true && !it.belongsToDepartmentSection() },
+        botChats = rooms.filter { it.dm == true },
+    )
+
+    /** The desktop's own heading for DM rows. */
+    fun botChatsSectionLabel(isJa: Boolean): String =
+        if (isJa) "ボット間のスレッド" else "Bot threads"
 
     /** The header's second line: who this phone is paired with, and how it is doing. */
     fun headerSubtitle(connectionName: String?, status: Session.Status): String {
@@ -844,7 +863,62 @@ object ScrollFollowPolicy {
 
 /** Visibility rules for the floating chat header controls. */
 object ChatHeaderPolicy {
-    fun shouldShowBackButton(): Boolean = true
+    /**
+     * A chat pane that sits beside the roster does not need its own way back:
+     * the roster is already on screen. Single-pane keeps the back button, which
+     * is the only way out of a chat on a phone in portrait or a narrow landscape.
+     */
+    fun shouldShowBackButton(twoPane: Boolean = false): Boolean = !twoPane
+}
+
+/**
+ * How wide the chat column is allowed to grow.
+ *
+ * Portrait keeps the phone-width column (560dp, centred) the transcript has
+ * always used. A landscape or otherwise wide window gives the column the whole
+ * pane instead, because the width is the point of turning the phone sideways.
+ */
+object ChatLayoutPolicy {
+    val PORTRAIT_CONTENT_MAX_WIDTH: Dp = 560.dp
+
+    fun contentMaxWidth(availableWidth: Dp, availableHeight: Dp): Dp =
+        if (availableWidth > availableHeight) availableWidth
+        else minOf(availableWidth, PORTRAIT_CONTENT_MAX_WIDTH)
+}
+
+/**
+ * Whether a room gets the PC's thread feed. DMs are one conversation and never
+ * get one, even if an older payload carries a task list; the same `supportsTasks`
+ * gate the slash commands use answers it.
+ */
+object RoomFeedPolicy {
+    fun usesThreadFeed(chat: Chat): Boolean = chat.supportsTasks
+}
+
+/** The PC header's member faces: up to three, with the remainder counted. */
+data class MemberFacePreview(val shown: List<Bot>, val overflow: Int)
+
+object RoomHeaderPolicy {
+    const val MAX_MEMBER_FACES = 3
+
+    fun memberFacePreview(
+        members: List<Bot>,
+        max: Int = MAX_MEMBER_FACES,
+    ): MemberFacePreview {
+        val shown = members.take(max.coerceAtLeast(0))
+        return MemberFacePreview(shown, members.size - shown.size)
+    }
+}
+
+/** Copy the PC's DM room uses where Android has the matching surface. */
+object RoomCopy {
+    fun emptyHint(isJa: Boolean): String =
+        if (isJa) "ボット同士の会話を続けるには、ここで返信してください。"
+        else "Reply here to continue the bot-to-bot conversation."
+
+    fun dmPlaceholder(name: String, isJa: Boolean): String =
+        if (isJa) "$name へのメッセージ — 会話を続けます"
+        else "Message $name (continue the conversation)"
 }
 
 /** Rules for rendering and submitting `kind == "secret"` credential cards. */

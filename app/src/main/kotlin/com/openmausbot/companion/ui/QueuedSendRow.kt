@@ -142,9 +142,12 @@ object ComposerPromise {
         engineCanSteer: Boolean,
         sending: Boolean,
         listening: Boolean,
+        isDmRoom: Boolean = false,
+        isJa: Boolean = false,
     ): String = when {
         sending -> "Sending…"
         listening -> "Listening…"
+        isDmRoom -> RoomCopy.dmPlaceholder(name, isJa)
         !busy -> "Ask $name"
         engineCanSteer -> "Sends into this turn"
         else -> "Sends after this turn"
