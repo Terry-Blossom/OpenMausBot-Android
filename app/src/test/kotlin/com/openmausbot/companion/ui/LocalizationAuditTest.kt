@@ -2,6 +2,7 @@ package com.openmausbot.companion.ui
 
 import com.openmausbot.companion.storage.AppLanguage
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -28,6 +29,22 @@ class LocalizationAuditTest {
         }
         assertNotEquals(ja.settings, en.settings)
         assertNotEquals(ja.mainLabel, en.mainLabel)
+    }
+
+    @Test
+    fun `values and values-ja declare the same string keys`() {
+        val resDir = listOf(
+            File("src/main/res"),
+            File("app/src/main/res"),
+        ).firstOrNull { it.isDirectory } ?: return
+        fun keys(file: File): Set<String> =
+            Regex("<string\\s+name=\"([^\"]+)\"").findAll(file.readText())
+                .map { it.groupValues[1] }
+                .toSet()
+        val en = keys(File(resDir, "values/strings.xml"))
+        val ja = keys(File(resDir, "values-ja/strings.xml"))
+        assertTrue("values/strings.xml should declare strings", en.isNotEmpty())
+        assertEquals("values-ja must declare same keys as values; missing=${en - ja} extra=${ja - en}", en, ja)
     }
 
     @Test
