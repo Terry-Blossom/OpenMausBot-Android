@@ -27,6 +27,7 @@ import com.openmausbot.companion.storage.DeviceConnectorPreferences
 import com.openmausbot.companion.storage.OnboardingPreferences
 import com.openmausbot.companion.storage.KeystoreTokenStore
 import com.openmausbot.companion.ui.FilePreviews
+import com.openmausbot.companion.ui.MessageBitmapCache
 import com.openmausbot.companion.ui.UiPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +159,10 @@ class OpenMausApp : Application() {
                 .map { it is Session.Status.Unpaired }
                 .distinctUntilChanged()
                 .collect { unpaired ->
-                    if (unpaired) avatars.clearBlocking()
+                    if (unpaired) {
+                        avatars.clearBlocking()
+                        MessageBitmapCache.clear()
+                    }
                 }
         }
 

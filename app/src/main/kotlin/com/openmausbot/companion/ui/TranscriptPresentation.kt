@@ -40,10 +40,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.DisplayedMessageAttachment
 import com.openmausbot.companion.core.DownloadedFile
 import com.openmausbot.companion.core.Message
+import com.openmausbot.companion.core.PendingEdit
 import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.TranscriptRow
 import com.openmausbot.companion.core.WebhookMessageContent
@@ -64,6 +66,9 @@ fun AssistantTurnChip(
     onStartSelecting: (String) -> Unit = {},
     onEndSelecting: () -> Unit = {},
     onReply: (Message) -> Unit = {},
+    versionsByMessageId: Map<String, List<Message>> = emptyMap(),
+    bots: List<Bot> = emptyList(),
+    pendingEdit: PendingEdit? = null,
 ) {
     val haptics = rememberHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -112,6 +117,9 @@ fun AssistantTurnChip(
                         onStartSelecting = onStartSelecting,
                         onEndSelecting = onEndSelecting,
                         onReply = onReply,
+                        versions = versionsByMessageId[message.id].orEmpty(),
+                        bots = bots,
+                        pendingEdit = pendingEdit,
                     )
                 }
             }
