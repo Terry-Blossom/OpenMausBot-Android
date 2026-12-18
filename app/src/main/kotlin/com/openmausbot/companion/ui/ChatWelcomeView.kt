@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
@@ -174,6 +175,12 @@ fun ChatWelcomeView(
     isJa: Boolean,
     onStarter: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Space kept clear at the top for the floating chat header and thread tab
+     * strip. The transcript list gets this through contentPadding; this view
+     * replaces the list, so it must reserve the same clearance itself.
+     */
+    topPadding: Dp = 24.dp,
 ) {
     val computerAvailable = !bot.computer.isNullOrBlank() || !bot.cloudBackend.isNullOrBlank()
     val starters = remember(isJa, computerAvailable) {
@@ -185,11 +192,18 @@ fun ChatWelcomeView(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .padding(start = 20.dp, end = 20.dp, top = topPadding, bottom = 24.dp)
+                .testTag("chat-welcome"),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ChatAvatar(chat = chat, size = 64.dp, state = MausState.IDLE, animated = false)
+            ChatAvatar(
+                chat = chat,
+                size = 64.dp,
+                state = MausState.IDLE,
+                animated = false,
+                modifier = Modifier.testTag("chat-welcome-avatar"),
+            )
             Text(
                 text = ChatWelcomeCopy.heading(isJa),
                 fontSize = 28.sp,
@@ -197,6 +211,7 @@ fun ChatWelcomeView(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("chat-welcome-heading"),
             )
             Text(
                 text = ChatWelcomeCopy.subtitle(bot.name, isJa),
@@ -291,12 +306,13 @@ fun EmptyChatView(
     chat: Chat,
     isJa: Boolean,
     modifier: Modifier = Modifier,
+    topPadding: Dp = 32.dp,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(32.dp),
+            .padding(start = 32.dp, end = 32.dp, top = topPadding, bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

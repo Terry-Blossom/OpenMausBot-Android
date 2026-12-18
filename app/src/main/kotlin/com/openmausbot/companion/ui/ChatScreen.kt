@@ -1251,6 +1251,10 @@ private fun LoadedChat(
                         bot = welcomeBot,
                         isJa = isJa,
                         onStarter = ::insertStarter,
+                        // Same clearance the transcript list keeps for the floating
+                        // header + thread tab strip, plus a small breathing gap so
+                        // the avatar and heading never sit under the tabs.
+                        topPadding = TAB_HEADER_CLEARANCE + 16.dp,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .widthIn(max = contentMaxWidth)
@@ -1260,6 +1264,7 @@ private fun LoadedChat(
                     EmptyChatView(
                         chat = chat,
                         isJa = isJa,
+                        topPadding = HEADER_CLEARANCE + 16.dp,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .widthIn(max = contentMaxWidth)
@@ -2162,7 +2167,8 @@ private fun BrowserTabStrip(
         modifier = modifier
             .fillMaxWidth()
             .height(34.dp)
-            .padding(horizontal = PAGE_MARGIN),
+            .padding(horizontal = PAGE_MARGIN)
+            .testTag("chat-tab-strip"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
