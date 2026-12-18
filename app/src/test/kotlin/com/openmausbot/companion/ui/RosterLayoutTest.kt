@@ -169,6 +169,21 @@ class RosterLayoutTest {
         val searchHits = rosterThreadRows(summaries, "Launch")
         assertEquals(listOf("room-dept"), searchHits.map { it.id })
     }
+
+    @Test
+    fun `bot-to-bot threads get their own home section apart from channels`() {
+        val dm = room(id = "dm-1").copy(name = "Scout & Builder", dm = true)
+        val channel = room(id = "channel-1").copy(name = "General")
+        val department = room(id = "dept-1").copy(name = "Launch", section = "Research")
+
+        val split = RosterLayout.homeRooms(listOf(dm, channel, department))
+
+        assertEquals(listOf("channel-1"), split.channels.map { it.id })
+        assertEquals(listOf("dm-1"), split.botChats.map { it.id })
+        // The heading matches the desktop's `sidebar.section.botChats`.
+        assertEquals("ボット間のスレッド", RosterLayout.botChatsSectionLabel(isJa = true))
+        assertEquals("Bot threads", RosterLayout.botChatsSectionLabel(isJa = false))
+    }
 }
 
 /**

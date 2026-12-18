@@ -374,6 +374,23 @@ object RosterLayout {
             (room.tasks?.size ?: 1) > 1 ||
             room.id == selectedRoomId
 
+    /** Home's room groups, split the way the desktop sidebar's `gh()` splits them. */
+    data class HomeRooms(val channels: List<Room>, val botChats: List<Room>)
+
+    /**
+     * Channels (Everyone and unsectioned rooms) stay apart from bot-to-bot
+     * threads (DM rooms). The desktop gives bot chats their own heading
+     * (`sidebar.section.botChats`) instead of mixing them into channels.
+     */
+    fun homeRooms(rooms: List<Room>): HomeRooms = HomeRooms(
+        channels = rooms.filter { it.dm != true && !it.belongsToDepartmentSection() },
+        botChats = rooms.filter { it.dm == true },
+    )
+
+    /** The desktop's own heading for DM rows. */
+    fun botChatsSectionLabel(isJa: Boolean): String =
+        if (isJa) "ボット間のスレッド" else "Bot threads"
+
     /** The header's second line: who this phone is paired with, and how it is doing. */
     fun headerSubtitle(connectionName: String?, status: Session.Status): String {
         val name = connectionName ?: NOT_PAIRED
