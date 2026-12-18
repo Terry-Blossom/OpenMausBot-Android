@@ -1964,6 +1964,7 @@ fun WorkingBubble(
     runtimeStatus: com.openmausbot.companion.core.ThreadRuntimeStatus? = null,
     threadTitle: String? = null,
     rawTranscript: List<Message> = emptyList(),
+    busySince: Long? = null,
 ) {
     val clock = remember { MausFrameClock() }
     val haptics = rememberHaptics()
@@ -1974,6 +1975,13 @@ fun WorkingBubble(
         while (true) {
             delay(5_000L)
             phraseIndex = (phraseIndex + 1) % 4
+        }
+    }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(busySince) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
         }
     }
     // Android says "reduce motion" through the animator duration scale; read it
@@ -2009,6 +2017,13 @@ fun WorkingBubble(
     }
     val details = remember(rawTranscript, runtimeStatus, isJa) {
         WorkingSteps.build(rawTranscript, runtimeStatus, isJa = isJa)
+    }
+    val allSteps = remember(rawTranscript, runtimeStatus, isJa) {
+        WorkingSteps.build(rawTranscript, runtimeStatus, maxSteps = 50, isJa = isJa).steps
+    }
+    val stepCount = allSteps.size
+    val elapsedText = busySince?.let {
+        WorkingPresence.formatElapsed(nowMs - it, isJa)
     }
     val hasDetails = details.steps.isNotEmpty() || details.tailLines.isNotEmpty()
     var expanded by remember(chat?.threadId ?: name) { mutableStateOf(false) }
@@ -2091,6 +2106,22 @@ fun WorkingBubble(
                         modifier = Modifier
                             .size(16.dp)
                             .rotate(chevronRotation),
+                    )
+                }
+                elapsedText?.let { elapsed ->
+                    Text(
+                        text = elapsed,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondaryTint,
+                        maxLines = 1,
+                    )
+                }
+                if (stepCount > 0) {
+                    Text(
+                        text = WorkingPresence.stepCountLabel(stepCount, isJa),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondaryTint,
+                        maxLines = 1,
                     )
                 }
             }

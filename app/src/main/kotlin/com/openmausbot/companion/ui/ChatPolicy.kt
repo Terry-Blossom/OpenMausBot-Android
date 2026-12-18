@@ -2,6 +2,7 @@ package com.openmausbot.companion.ui
 
 import com.openmausbot.companion.core.AttachedMessageContent
 import com.openmausbot.companion.core.Bot
+import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.ChatSummary
 import com.openmausbot.companion.core.ChatTarget
@@ -13,6 +14,9 @@ import com.openmausbot.companion.core.Reaction
 import com.openmausbot.companion.core.Room
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.chat
+import com.openmausbot.companion.core.forTask
+import com.openmausbot.companion.core.target
+import com.openmausbot.companion.core.visibleTasks
 import com.openmausbot.companion.core.TranscriptRow
 import com.openmausbot.companion.core.isUserAuthored
 import com.openmausbot.companion.core.peerAskContent
@@ -81,6 +85,32 @@ object ThreadResolution {
 
     private fun unknown(state: CompanionState): Result =
         if (hydrated(state)) Result.Gone else Result.Waiting
+
+    /**
+     * A deleted thread's destination must not bounce the reader back to the
+     * roster while the bot still exists. The desktop picks a neighbour tab;
+     * this fallback hands navigation the bot's surviving main (or first) thread
+     * so the caller can redirect instead of leaving the chat.
+     */
+    fun goneRedirect(state: CompanionState, destination: Destination.Conversation): ChatTarget? {
+        val target = (destination as? Destination.Chat)?.target as? ChatTarget.Bot ?: return null
+        val bot = state.bot(target.botId) ?: return null
+        val live = bot.visibleTasks.filter { it.archivedAt == null }
+        val chosen = live.firstOrNull { it.threadId == bot.threadId } ?: live.firstOrNull() ?: return null
+        if (chosen.threadId == target.threadId) return null
+        val view = bot.forTask(chosen.threadId) ?: bot
+        return Chat.BotChat(view).target
+    }
+}
+
+/** How closing one thread tab picks its successor (the desktop `neighbourOf`). */
+object ThreadTabPolicy {
+    /** The tab to the right, or the one to the left when closing the last tab. */
+    fun neighbourThreadId(tabs: List<BotTask>, closingThreadId: String): String? {
+        val at = tabs.indexOfFirst { it.threadId == closingThreadId }
+        if (at < 0) return null
+        return (tabs.getOrNull(at + 1) ?: tabs.getOrNull(at - 1))?.threadId
+    }
 }
 
 /** A gap in time is worth marking; a timestamp on every message is just noise. */

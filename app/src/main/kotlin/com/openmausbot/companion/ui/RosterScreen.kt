@@ -335,59 +335,25 @@ fun RosterScreen(navigator: CompanionNavigator) {
                     null
                 },
             )
-            if (bot != null && isExpanded) {
-                val recentThreads = remember(bot) {
-                    val all = bot.tasks.orEmpty().filter { it.archivedAt == null }
-                    val main = all.firstOrNull { it.threadId == bot.threadId }
-                        ?: BotTask(
-                            threadId = bot.threadId,
-                            title = bot.tasks?.firstOrNull { it.threadId == bot.threadId }?.title ?: bot.name,
-                            createdAt = bot.createdAt,
-                        )
-                    val others = all
-                        .filter { it.threadId != main.threadId }
-                        .sortedByDescending { it.createdAt }
-                        .take(2)
-                    listOf(main) + others
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 66.dp, end = 16.dp, bottom = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    recentThreads.forEachIndexed { idx, task ->
-                        val isMain = idx == 0
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    val targetBot = bot.forTask(task.threadId) ?: bot
-                                    navigator.open(Chat.BotChat(targetBot))
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = if (task.title.isBlank()) strings.untitledLabel else task.localizedTitle(strings.isJa),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (isMain) {
-                                Text(
-                                    text = strings.mainThreadBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
+            if (bot != null) {
+                val labelResult = HomeThreadLabels.extract(
+                    bot = bot,
+                    expanded = isExpanded,
+                    queuedThreadIds = state.queuedThreadIds,
+                    isJa = isJa,
+                )
+                HomeThreadLabelRows(
+                    labels = labelResult.labels,
+                    runningMore = labelResult.runningMore,
+                    activeMore = labelResult.activeMore,
+                    isJa = isJa,
+                    indentStart = if (compact) 52.dp else 72.dp,
+                    onOpenTask = { task ->
+                        val liveBot = state.bot(bot.id) ?: bot
+                        val target = liveBot.forTask(task.threadId) ?: liveBot
+                        navigator.open(Chat.BotChat(target))
+                    },
+                )
             }
         }
     }
@@ -436,6 +402,16 @@ fun RosterScreen(navigator: CompanionNavigator) {
                                         bot = bot,
                                         face = faces[bot.id] ?: MausState.IDLE,
                                         chief = bot.chiefOfStaff == true,
+                                        threadLabels = HomeThreadLabels.extract(
+                                            bot = bot,
+                                            expanded = false,
+                                            queuedThreadIds = state.queuedThreadIds,
+                                            isJa = isJa,
+                                        ).running,
+                                        onOpenThread = { task ->
+                                            val liveBot = state.bot(bot.id) ?: bot
+                                            openChat(Chat.BotChat(liveBot.forTask(task.threadId) ?: liveBot))
+                                        },
                                         onClick = { openChat(Chat.BotChat(bot)) },
                                         onLongClick = { contextMenuBot = bot },
                                         modifier = Modifier.weight(1f),
@@ -1330,6 +1306,8 @@ private fun PinnedBotTile(
     chief: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
+    threadLabels: List<HomeThreadLabel> = emptyList(),
+    onOpenThread: (BotTask) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1378,6 +1356,144 @@ private fun PinnedBotTile(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (threadLabels.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                threadLabels.take(HomeThreadLabels.RUNNING_LIMIT).forEach { label ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onOpenThread(label.task) }
+                            .padding(horizontal = 3.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (label.status == HomeThreadStatus.WORKING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(8.dp),
+                                strokeWidth = 1.dp,
+                                color = AppColors.status.success,
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (label.status == HomeThreadStatus.WAITING) {
+                                            AppColors.status.warning
+                                        } else {
+                                            secondaryTint
+                                        },
+                                    ),
+                            )
+                        }
+                        Text(
+                            text = label.title,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The desktop `SidebarThreadLabels` rows: compact rounded lines under a bot
+ * row (normal rows, department cards and pinned tiles) that open the thread
+ * directly. Shows pinned/working/waiting lines while collapsed and recent
+ * threads when unfolded, with `+N running` / `N more` overflow lines.
+ */
+@Composable
+private fun HomeThreadLabelRows(
+    labels: List<HomeThreadLabel>,
+    runningMore: Int,
+    activeMore: Int,
+    isJa: Boolean,
+    indentStart: Dp,
+    onOpenTask: (BotTask) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (labels.isEmpty() && runningMore == 0 && activeMore == 0) return
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = indentStart, end = 12.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        labels.forEach { label ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onOpenTask(label.task) }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                when (label.status) {
+                    HomeThreadStatus.WORKING -> CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.5.dp,
+                        color = AppColors.status.success,
+                    )
+                    HomeThreadStatus.UNREAD -> Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    else -> Unit
+                }
+                Text(
+                    text = label.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                HomeThreadLabels.statusLabel(label.status, isJa)?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (label.status) {
+                            HomeThreadStatus.WORKING -> AppColors.status.success
+                            HomeThreadStatus.WAITING -> AppColors.status.warning
+                            else -> secondaryTint
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (runningMore > 0) {
+            Text(
+                text = HomeThreadLabels.runningMoreLabel(runningMore, isJa),
+                style = MaterialTheme.typography.labelSmall,
+                color = secondaryTint,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        if (activeMore > 0) {
+            Text(
+                text = HomeThreadLabels.activeMoreLabel(activeMore, isJa),
+                style = MaterialTheme.typography.labelSmall,
+                color = secondaryTint,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
