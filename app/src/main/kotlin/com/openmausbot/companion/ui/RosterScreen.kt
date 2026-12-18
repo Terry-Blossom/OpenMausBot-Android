@@ -193,35 +193,54 @@ fun RosterScreen(navigator: CompanionNavigator) {
     // state and the activity level alone: typing filters the fold instead of
     // repeating it.
     val isJa = language == com.openmausbot.companion.storage.AppLanguage.JA
-    val summaries = remember(state, activityDetail, isJa) { state.chatSummaries(activityDetail, isJa) }
+    // These folds are keyed on the slices they read, not on the whole state.
+    // While any bot streams, the state object is replaced several times a
+    // second; the roster's own inputs (fleet, rooms, messages, queues) are not.
+    val queuedThreadIds = state.queuedThreadIds
+    val summaries = remember(
+        state.messages, state.bots, state.rooms, state.activeLeafIds,
+        state.pendingEdits, activityDetail, isJa,
+    ) { state.chatSummaries(activityDetail, isJa) }
     // Only a search has rows to filter; the unsearched roster is assembled
     // section by section below.
-    val rows = remember(summaries, query, state.queuedThreadIds) {
-        rosterThreadRows(summaries, query, state.queuedThreadIds)
+    val rows = remember(summaries, query, queuedThreadIds) {
+        rosterThreadRows(summaries, query, queuedThreadIds)
     }
-    val approvals = remember(state) { state.pendingApprovals }
-    val waiting = remember(state, approvals) { RosterLayout.waitingChats(state, approvals) }
+    val approvals = remember(
+        state.bots, state.rooms, state.messages, state.activeLeafIds, state.pendingEdits,
+    ) { state.pendingApprovals }
+    val waiting = remember(
+        state.bots, state.rooms, state.activeLeafIds, state.cursor, approvals,
+    ) { RosterLayout.waitingChats(state, approvals) }
     // One pass over the fleet rather than one per row: resolving a face walks the
     // chat's visible transcript.
-    val faces = remember(state, summaries) {
+    val faces = remember(
+        summaries, state.messages, state.bots, state.activeLeafIds, state.pendingEdits,
+    ) {
         summaries.associate { it.id to MausState.forChat(it.chat, state) }
     }
     val summariesById = remember(summaries) { summaries.associateBy { it.id } }
     // Hoisted out of the list: read inside a lazy item, `state` would make that
     // item's recompose scope the whole fleet.
     val rooms = state.rooms
-    val tiles = remember(state) {
+    val tiles = remember(state.bots, state.rooms) {
         rooms.associate { it.id to RosterLayout.memberBots(state, it) }
     }
     // Read by the bar over the list and by nothing inside it, so the rows never
     // recompose for it. `approvals` is handed over rather than walked again.
-    val updates = remember(state, approvals) { state.updates(approvals) }
+    val updates = remember(
+        state.bots, state.rooms, state.messages, state.activeLeafIds,
+        state.pendingEdits, state.pendingQueued, state.cursor, state.streaming, approvals,
+    ) { state.updates(approvals) }
     // The cross-bot Needs attention section rides above every roster section.
-    val attention = remember(state) { state.crossBotAttention() }
+    val attention = remember(state.bots, state.pendingQueued) { state.crossBotAttention() }
 
     // The same rule the sheet picks from: two copies of "which bots can be
     // sectioned" could disagree about a hidden one.
-    val canCreateSection = remember(state) { SectionRules.selectable(state).isNotEmpty() }
+    val canCreateSection = remember(state.bots) { SectionRules.selectable(state).isNotEmpty() }
+    val sidebarSections = remember(state.bots, state.rooms, state.sections) { state.sidebarSections }
+    val homeRooms = remember(state.rooms) { RosterLayout.homeRooms(state.rooms) }
+    val unsectionedBots = remember(state.bots) { state.unsectionedBots }
     var searchFilter by rememberSaveable { mutableStateOf(SearchFilter.ALL) }
     var plusMenuOpen by remember { mutableStateOf(false) }
 
@@ -267,7 +286,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     // Pinned tiles at the top of the sidebar (PC layout): Chief of Staff ALWAYS first + pinned bots.
-    val pinnedTiles: List<Bot> = remember(state) {
+    val pinnedTiles: List<Bot> = remember(state.bots) {
         buildList {
             state.bots.filter { it.hidden != true && it.chiefOfStaff == true }.forEach { add(it) }
             state.pinnedBots.forEach { bot ->
@@ -336,12 +355,14 @@ fun RosterScreen(navigator: CompanionNavigator) {
                 },
             )
             if (bot != null) {
-                val labelResult = HomeThreadLabels.extract(
-                    bot = bot,
-                    expanded = isExpanded,
-                    queuedThreadIds = state.queuedThreadIds,
-                    isJa = isJa,
-                )
+                val labelResult = remember(bot, isExpanded, queuedThreadIds, isJa) {
+                    HomeThreadLabels.extract(
+                        bot = bot,
+                        expanded = isExpanded,
+                        queuedThreadIds = queuedThreadIds,
+                        isJa = isJa,
+                    )
+                }
                 HomeThreadLabelRows(
                     labels = labelResult.labels,
                     runningMore = labelResult.runningMore,
@@ -417,7 +438,6 @@ fun RosterScreen(navigator: CompanionNavigator) {
                     // Everyone and unsectioned channels, then bot-to-bot threads
                     // under their own heading, as the desktop sidebar groups them.
                     // Department group chats stay off Home.
-                    val homeRooms = RosterLayout.homeRooms(state.rooms)
                     val generalChannels = homeRooms.channels.mapNotNull { summariesById[it.id] }
                     val botChatRooms = homeRooms.botChats.mapNotNull { summariesById[it.id] }
                     val hasEveryone = state.rooms.any { it.isEveryoneRoom() }
@@ -478,7 +498,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
 
                     // Desktop sidebar sections (departments): one tinted card each,
                     // header plus compact rows, so a department reads as a group.
-                    state.sidebarSections.forEach { section ->
+                    sidebarSections.forEach { section ->
                         val sectionChannels = section.channels.filter { room ->
                             room.isDepartmentGroupChat() && RosterLayout.departmentRoomShown(
                                 room = room,
@@ -522,9 +542,9 @@ fun RosterScreen(navigator: CompanionNavigator) {
                     }
 
                     // Remaining unsectioned bots not already in pinned tiles.
-                    val loose = state.unsectionedBots.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] }
+                    val loose = unsectionedBots.filter { it.id !in pinnedIds }.mapNotNull { summariesById[it.id] }
                     if (loose.isNotEmpty()) {
-                        if (state.sidebarSections.isNotEmpty()) {
+                        if (sidebarSections.isNotEmpty()) {
                             item(key = "loose-bots-header") {
                                 SectionLabel(
                                     text = strings.botsLabel,
