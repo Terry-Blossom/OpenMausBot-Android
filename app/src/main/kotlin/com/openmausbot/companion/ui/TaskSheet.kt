@@ -67,6 +67,7 @@ fun TaskSheet(
     onSelectTask: (ChatTarget) -> Unit,
     onDeletedCurrent: () -> Unit = {},
     nowMillis: () -> Long = System::currentTimeMillis,
+    onOpenProfile: (() -> Unit)? = null,
 ) {
     val session = LocalCompanion.current.session
     val scope = rememberCoroutineScope()
@@ -312,7 +313,13 @@ fun TaskSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (current is Chat.BotChat && onOpenProfile != null) {
+                        TextButton(onClick = onOpenProfile, enabled = !saving) {
+                            Text(if (LocalAppStrings.current.isJa) "プロフィール / ボット設定" else "Profile & settings")
+                        }
+                    }
                     TextButton(onClick = onDismiss, enabled = !saving) { Text(if (LocalAppStrings.current.isJa) "完了" else "Done") }
                 }
             }

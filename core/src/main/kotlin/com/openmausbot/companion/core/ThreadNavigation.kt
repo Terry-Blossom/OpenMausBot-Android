@@ -148,6 +148,7 @@ fun Bot.threadGroups(
         tasks == null -> listOf(BotTask(
             threadId = threadId, title = "", createdAt = createdAt,
             modelSelection = modelSelection, busy = busy, activity = activity, unread = unread,
+            lastReadMessageId = lastReadMessageId,
             waitingOnTeammate = waitingOnTeammate,
             approvalMode = approvalMode, autoApprove = autoApprove, alwaysAllow = alwaysAllow,
         ))

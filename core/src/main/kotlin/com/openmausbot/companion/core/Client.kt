@@ -259,8 +259,12 @@ class CompanionClient(
         ),
     )
 
-    suspend fun search(query: String, limit: Int = 40): List<SearchHit> = send<SearchResponse>(
-        makeRequest("GET", "/api/search", listOf("q" to query, "limit" to limit.toString())),
+    suspend fun search(query: String, limit: Int = 40, threadId: String? = null): List<SearchHit> = send<SearchResponse>(
+        makeRequest("GET", "/api/search", buildList {
+            add("q" to query)
+            add("limit" to limit.toString())
+            threadId?.let { add("threadId" to it) }
+        }),
     ).hits
 
     suspend fun export(threadId: String, format: String): TranscriptExport {

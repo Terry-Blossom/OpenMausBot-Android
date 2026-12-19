@@ -742,4 +742,30 @@ class DecodingTest {
         assertEquals(true, saved.secret?.isSaved)
         assertEquals(false, saved.secret?.isPending)
     }
+
+    @Test
+    fun decodesLastReadMessageIdAndKeepsItThroughTheTaskProjection() {
+        val task = CompanionJson.decodeFromString<BotTask>(
+            """{"threadId":"t1","title":"Ship it","createdAt":1,"unread":true,"lastReadMessageId":"m7"}""",
+        )
+        assertEquals("m7", task.lastReadMessageId)
+        assertNull(
+            CompanionJson.decodeFromString<BotTask>(
+                """{"threadId":"t1","title":"","createdAt":1}""",
+            ).lastReadMessageId,
+        )
+
+        val bot = CompanionJson.decodeFromString<Bot>(
+            """{"id":"b1","threadId":"t2","unread":true,"lastReadMessageId":"m9",
+               "tasks":[{"threadId":"t2","title":"Main","createdAt":1,"unread":true,"lastReadMessageId":"m7"}]}""",
+        )
+        assertEquals("m7", bot.forTask("t2")?.lastReadMessageId)
+
+        val room = CompanionJson.decodeFromString<Room>(
+            """{"id":"r1","threadId":"t1","name":"Room","lastReadMessageId":"m4",
+               "tasks":[{"threadId":"t2","title":"Thread","createdAt":1,"lastReadMessageId":"m5"}]}""",
+        )
+        assertEquals("m4", room.lastReadMessageId)
+        assertEquals("m5", room.tasks?.single()?.lastReadMessageId)
+    }
 }

@@ -216,7 +216,7 @@ object SearchPolicy {
  * with a task list get the same task controls as an agent. Exporting is not a
  * bot idea — a room has a transcript like anything else.
  */
-enum class ChatActionId { PHOTOS, FILES, NEW_TASK, TASKS, WATCH_COMPUTER, SETTINGS, SHARE_MARKDOWN, SHARE_JSON, INTERRUPT }
+enum class ChatActionId { PHOTOS, FILES, FIND, NEW_TASK, TASKS, WATCH_COMPUTER, SETTINGS, SHARE_MARKDOWN, SHARE_JSON, INTERRUPT }
 
 data class ChatAction(
     val id: ChatActionId,
@@ -258,6 +258,11 @@ object ChatActions {
             title = strings.plusFilesTitle,
             subtitle = strings.plusFilesSubtitle,
             enabled = canAddAttachment,
+        )
+        out += ChatAction(
+            id = ChatActionId.FIND,
+            title = strings.searchInConversation,
+            subtitle = ChatFindPolicy.searchActionSubtitle(strings.isJa),
         )
         if (bot != null) {
             out += ChatAction(

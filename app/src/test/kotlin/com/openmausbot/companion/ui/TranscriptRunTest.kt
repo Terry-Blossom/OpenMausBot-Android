@@ -112,6 +112,7 @@ class ChatActionsTest {
             listOf(
                 ChatActionId.PHOTOS,
                 ChatActionId.FILES,
+                ChatActionId.FIND,
                 ChatActionId.NEW_TASK,
                 ChatActionId.TASKS,
                 ChatActionId.SETTINGS,
@@ -125,18 +126,20 @@ class ChatActionsTest {
         assertEquals("Add a photo to this message", actions[0].subtitle)
         assertEquals("Choose File", actions[1].title)
         assertEquals("Add a document from Files", actions[1].subtitle)
-        assertEquals("New thread", actions[2].title)
-        assertEquals("Start a fresh thread with Scout", actions[2].subtitle)
-        assertEquals("Threads", actions[3].title)
-        assertEquals("Switch, rename or remove one", actions[3].subtitle)
-        assertEquals("Bot settings", actions[4].title)
-        assertEquals("Model, profile, voice and notifications", actions[4].subtitle)
-        assertEquals("Watch computer", actions[5].title)
-        assertEquals("Live view of what Scout is doing", actions[5].subtitle)
-        assertEquals("Share transcript", actions[6].title)
-        assertEquals("This thread as Markdown", actions[6].subtitle)
-        assertEquals("Share as JSON", actions[7].title)
-        assertEquals("Structured transcript data", actions[7].subtitle)
+        assertEquals("Search in conversation", actions[2].title)
+        assertEquals("Search messages in this conversation", actions[2].subtitle)
+        assertEquals("New thread", actions[3].title)
+        assertEquals("Start a fresh thread with Scout", actions[3].subtitle)
+        assertEquals("Threads", actions[4].title)
+        assertEquals("Switch, rename or remove one", actions[4].subtitle)
+        assertEquals("Bot settings", actions[5].title)
+        assertEquals("Model, profile, voice and notifications", actions[5].subtitle)
+        assertEquals("Watch computer", actions[6].title)
+        assertEquals("Live view of what Scout is doing", actions[6].subtitle)
+        assertEquals("Share transcript", actions[7].title)
+        assertEquals("This thread as Markdown", actions[7].subtitle)
+        assertEquals("Share as JSON", actions[8].title)
+        assertEquals("Structured transcript data", actions[8].subtitle)
     }
 
     @Test
@@ -186,6 +189,7 @@ class ChatActionsTest {
             listOf(
                 ChatActionId.PHOTOS,
                 ChatActionId.FILES,
+                ChatActionId.FIND,
                 ChatActionId.NEW_TASK,
                 ChatActionId.TASKS,
                 ChatActionId.SHARE_MARKDOWN,
@@ -202,7 +206,7 @@ class ChatActionsTest {
         // channel branch is the only one that adds them.
         val dm = Chat.RoomChat(taskCapableRoom().copy(dm = true))
         assertEquals(
-            listOf(ChatActionId.PHOTOS, ChatActionId.FILES, ChatActionId.SHARE_MARKDOWN, ChatActionId.SHARE_JSON),
+            listOf(ChatActionId.PHOTOS, ChatActionId.FILES, ChatActionId.FIND, ChatActionId.SHARE_MARKDOWN, ChatActionId.SHARE_JSON),
             sheet(dm).map { it.id },
         )
     }
@@ -211,7 +215,7 @@ class ChatActionsTest {
     fun `a legacy room has no tasks, no computer and nothing to interrupt`() {
         val busyRoom = Chat.RoomChat(room().copy(busyBotId = "bot-1"))
         assertEquals(
-            listOf(ChatActionId.PHOTOS, ChatActionId.FILES, ChatActionId.SHARE_MARKDOWN, ChatActionId.SHARE_JSON),
+            listOf(ChatActionId.PHOTOS, ChatActionId.FILES, ChatActionId.FIND, ChatActionId.SHARE_MARKDOWN, ChatActionId.SHARE_JSON),
             sheet(busyRoom).map { it.id },
         )
     }
@@ -224,6 +228,7 @@ class ChatActionsTest {
             listOf(
                 ChatActionId.PHOTOS,
                 ChatActionId.FILES,
+                ChatActionId.FIND,
                 ChatActionId.NEW_TASK,
                 ChatActionId.TASKS,
                 ChatActionId.SHARE_MARKDOWN,

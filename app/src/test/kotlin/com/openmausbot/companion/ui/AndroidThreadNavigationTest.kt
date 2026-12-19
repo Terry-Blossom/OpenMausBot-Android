@@ -12,11 +12,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.openmausbot.companion.core.Bot
@@ -27,10 +30,13 @@ import com.openmausbot.companion.core.CompanionJson
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.Fleet
 import com.openmausbot.companion.core.Frame
+import com.openmausbot.companion.core.Message
+import com.openmausbot.companion.core.SearchHit
 import com.openmausbot.companion.core.StreamFrame
 import com.openmausbot.companion.core.target
 import java.util.Calendar
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -70,6 +76,7 @@ class AndroidThreadNavigationTest {
     private val requests = ConcurrentLinkedQueue<RecordedRequest>()
     private var answerAction: (RecordedRequest) -> MockResponse = { MockResponse().setResponseCode(503) }
     private var answerHistory: () -> MockResponse = { json("""{"messages":[],"hasMore":false}""") }
+    private var answerSearch: (RecordedRequest) -> MockResponse = { json("""{"hits":[]}""") }
     private val unavailable = "The computer answered with an error (503)."
     private val fixture = bot().copy(
         threadId = "first",
@@ -89,6 +96,7 @@ class AndroidThreadNavigationTest {
                 return when {
                     request.method != "GET" -> answerAction(request)
                     request.path == "/api/instances" -> json("""{"instances":[]}""")
+                    request.path?.startsWith("/api/search") == true -> answerSearch(request)
                     request.path?.startsWith("/api/threads/") == true -> answerHistory()
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -359,6 +367,111 @@ class AndroidThreadNavigationTest {
         assertEquals("first", snoozeTarget(bot, "first")?.threadId)
         assertNull(snoozeTarget(bot, "run"), "routine executions were never rows")
         assertNull(snoozeTarget(fixture.copy(tasks = listOf(fixture.tasks!![1])), "first"))
+    }
+
+    @Test
+    fun `the name pill opens the thread switcher and switches to the chosen thread`() {
+        val navigator = CompanionNavigator(listOf(Destination.Roster, Destination.Chat(Chat.BotChat(fixture).target)))
+        mount {
+            when (val destination = navigator.current) {
+                is Destination.Conversation -> ChatScreen(
+                    destination = destination,
+                    onResolved = { navigator.selectTask(destination, it) },
+                    onBack = navigator::pop,
+                    onOpenComputer = {},
+                    onOpenOverview = {},
+                    retainsDraft = navigator::retainsChatDraft,
+                )
+                else -> Text("Fixture Home")
+            }
+        }
+        compose.onNodeWithTag("chat-name-pill").performClick()
+        compose.onNodeWithText("${fixture.name}'s threads").assertIsDisplayed()
+        compose.onAllNodesWithText("Second thread")[1].performClick()
+        compose.waitUntil(5_000) {
+            (navigator.current as? Destination.Chat)?.target?.threadId == "second"
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("${fixture.name}'s threads").fetchSemanticsNodes().isEmpty())
+        assertTrue(requests.none { it.method == "POST" })
+    }
+
+    @Test
+    fun `an unread thread shows the new messages divider before the first unread message`() {
+        val unreadBot = fixture.copy(
+            unread = true,
+            lastReadMessageId = "m1",
+            messages = listOf(
+                Message("m1", Message.Role.USER, Message.Kind.TEXT, 1.0, text = "Question"),
+                Message("m2", Message.Role.BOT, Message.Kind.TEXT, 2.0, text = "Answer"),
+            ),
+            tasks = listOf(
+                BotTask(
+                    threadId = "first",
+                    title = "First thread",
+                    createdAt = 0.0,
+                    unread = true,
+                    lastReadMessageId = "m1",
+                ),
+                BotTask(threadId = "second", title = "Second thread", createdAt = 0.0),
+            ),
+        )
+        mount(unreadBot) {
+            ChatScreen(
+                Destination.Chat(ChatTarget.Bot(unreadBot.id, "first")),
+                onResolved = {},
+                onBack = {},
+                onOpenComputer = {},
+                onOpenOverview = {},
+            )
+        }
+        compose.onNodeWithText("Question").assertIsDisplayed()
+        compose.onNodeWithTag("chat-transcript").performScrollToNode(hasTestTag("new-messages-divider"))
+        compose.onNodeWithTag("new-messages-divider").assertIsDisplayed()
+        compose.onNodeWithText("New messages").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the find bar searches this thread and steps through its hits`() {
+        val hits = CopyOnWriteArrayList<SearchHit>()
+        var closed = 0
+        answerSearch = { request ->
+            assertTrue(request.path!!.contains("q=needle"), request.path)
+            assertTrue(request.path!!.contains("limit=100"), request.path)
+            assertTrue(request.path!!.contains("threadId=first"), request.path)
+            json(
+                """{"hits":[
+                  {"threadId":"first","messageId":"m1","at":1,"role":"user","kind":"text","snippet":"needle one","matchStart":0,"matchLength":6,"botId":"bot-1","name":"Scout","onActivePath":true},
+                  {"threadId":"other","messageId":"x1","at":1,"role":"user","kind":"text","snippet":"needle other","matchStart":0,"matchLength":6,"botId":"bot-1","name":"Scout","onActivePath":true},
+                  {"threadId":"first","messageId":"m2","at":2,"role":"bot","kind":"text","snippet":"needle two","matchStart":0,"matchLength":6,"botId":"bot-1","name":"Scout","onActivePath":true}
+                ]}""",
+            )
+        }
+        mount {
+            ChatFindBar(threadId = "first", onClose = { closed++ }, onHit = { hits.add(it) }, debounceMillis = 0)
+        }
+        compose.onNodeWithTag("chat-find-input").performTextInput("needle")
+        compose.waitUntil(5_000) { hits.size == 1 }
+        compose.onNodeWithTag("chat-find-status").assertTextEquals("1 of 2")
+        assertEquals("m1", hits.first().messageId)
+
+        compose.onNodeWithTag("chat-find-next").performClick()
+        compose.waitUntil(5_000) { hits.size == 2 }
+        compose.onNodeWithTag("chat-find-status").assertTextEquals("2 of 2")
+        assertEquals("m2", hits.last().messageId)
+
+        compose.onNodeWithTag("chat-find-next").performClick()
+        compose.waitUntil(5_000) { hits.size == 3 }
+        compose.onNodeWithTag("chat-find-status").assertTextEquals("1 of 2")
+        assertEquals("m1", hits.last().messageId)
+
+        compose.onNodeWithTag("chat-find-previous").performClick()
+        compose.waitUntil(5_000) { hits.size == 4 }
+        compose.onNodeWithTag("chat-find-status").assertTextEquals("2 of 2")
+        assertEquals("m2", hits.last().messageId)
+
+        compose.onNodeWithTag("chat-find-close").performClick()
+        assertEquals(1, closed)
     }
 
     private fun mount(
