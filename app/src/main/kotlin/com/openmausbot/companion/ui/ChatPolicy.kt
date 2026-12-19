@@ -428,15 +428,15 @@ object RosterLayout {
         if (isJa) "ボット間のスレッド" else "Bot threads"
 
     /** The header's second line: who this phone is paired with, and how it is doing. */
-    fun headerSubtitle(connectionName: String?, status: Session.Status): String {
-        val name = connectionName ?: NOT_PAIRED
+    fun headerSubtitle(connectionName: String?, status: Session.Status, isJa: Boolean = false): String {
+        val name = connectionName ?: if (isJa) NOT_PAIRED_JA else NOT_PAIRED
         return when (status) {
-            Session.Status.Live -> "$name · connected"
-            Session.Status.Connecting -> "$name · connecting…"
-            is Session.Status.Offline -> "$name · offline"
-            Session.Status.Unauthorized -> "$name · unpaired"
+            Session.Status.Live -> if (isJa) "$name · 接続済み" else "$name · connected"
+            Session.Status.Connecting -> if (isJa) "$name · 接続中…" else "$name · connecting…"
+            is Session.Status.Offline -> if (isJa) "$name · オフライン" else "$name · offline"
+            Session.Status.Unauthorized -> if (isJa) "$name · ペアリング解除" else "$name · unpaired"
             // The one branch that drops the name: unpaired has no computer to name.
-            Session.Status.Unpaired -> NOT_PAIRED
+            Session.Status.Unpaired -> if (isJa) NOT_PAIRED_JA else NOT_PAIRED
         }
     }
 
@@ -448,6 +448,7 @@ object RosterLayout {
     fun sectionLabel(text: String): String = text.uppercase()
 
     private const val NOT_PAIRED = "Not paired"
+    private const val NOT_PAIRED_JA = "未接続"
 }
 
 /**
@@ -570,8 +571,12 @@ object SearchHitRole {
     fun isFromUser(role: Message.Role): Boolean = role == Message.Role.USER
 
     /** The glyph carries meaning, so it carries a description too. */
-    fun contentDescription(role: Message.Role, name: String): String =
-        if (isFromUser(role)) "Your message" else "Message from $name"
+    fun contentDescription(role: Message.Role, name: String, isJa: Boolean = false): String =
+        if (isFromUser(role)) {
+            if (isJa) "あなたのメッセージ" else "Your message"
+        } else {
+            if (isJa) "$name からのメッセージ" else "Message from $name"
+        }
 }
 
 /**
@@ -759,6 +764,25 @@ object SlashCommands {
     /** Older sidecars omit room tasks and cannot accept the task routes. */
     val IN_LEGACY_ROOM: List<SlashCommand> = IN_ROOM.filterNot { it.id == SlashCommandId.TASKS }
 
+    /** Japanese descriptions for the slash-command HUD; titles stay literal. */
+    private val JA_DESCRIPTIONS: Map<SlashCommandId, String> = mapOf(
+        SlashCommandId.COMPUTER to "ライブ画面とデスクトップ操作を開く",
+        SlashCommandId.TASKS to "スレッドを表示・管理",
+        SlashCommandId.DIFF to "最新の git 変更とパッチを確認",
+        SlashCommandId.RETRY to "新しい文脈で前のターンを再試行",
+        SlashCommandId.STEER to "実行中の作業に指示を出して方向付け",
+    )
+
+    /** The same commands with their descriptions in Japanese; titles and prompts stay literal. */
+    fun localized(commands: List<SlashCommand>, isJa: Boolean): List<SlashCommand> =
+        if (!isJa) {
+            commands
+        } else {
+            commands.map { command ->
+                JA_DESCRIPTIONS[command.id]?.let { command.copy(description = it) } ?: command
+            }
+        }
+
     /**
      * The computer is bot-only. A non-DM room exposes tasks when the paired
      * desktop advertises them through a non-null task list.
@@ -766,10 +790,13 @@ object SlashCommands {
      * Both answers are constants, so the composer can ask on every recomposition
      * without allocating a list per streamed token.
      */
-    fun forChat(chat: Chat): List<SlashCommand> = when (chat) {
-        is Chat.BotChat -> ALL
-        is Chat.RoomChat -> if (chat.supportsTasks) IN_ROOM else IN_LEGACY_ROOM
-    }
+    fun forChat(chat: Chat, isJa: Boolean = false): List<SlashCommand> = localized(
+        when (chat) {
+            is Chat.BotChat -> ALL
+            is Chat.RoomChat -> if (chat.supportsTasks) IN_ROOM else IN_LEGACY_ROOM
+        },
+        isJa,
+    )
 
     /**
      * Typing a `/` is the other way in — and typing anything else is the way
@@ -830,6 +857,21 @@ object PredictiveChips {
         PredictiveChip("Explain steps", "Explain the changes in detail", "explain"),
         PredictiveChip("What's next?", "What should we do next?", "next"),
     )
+
+    /**
+     * The same four chips in Japanese when the reader's language is Japanese.
+     * [ALL] stays the English factory list every existing assertion pins.
+     */
+    fun all(isJa: Boolean = false): List<PredictiveChip> = if (!isJa) {
+        ALL
+    } else {
+        listOf(
+            PredictiveChip("差分を表示", "最新の git 差分を表示", "diff"),
+            PredictiveChip("テストを実行", "自動テストをすべて実行", "tests"),
+            PredictiveChip("手順を説明", "変更内容を詳しく説明して", "explain"),
+            PredictiveChip("次は？", "次に何をすべき？", "next"),
+        )
+    }
 }
 
 /** What sits above the composer pill, if anything. */

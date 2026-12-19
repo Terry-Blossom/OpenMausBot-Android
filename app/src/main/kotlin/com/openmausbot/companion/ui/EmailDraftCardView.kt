@@ -272,7 +272,13 @@ fun EmailDraftCardView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(role = Role.Button) { expanded = !expanded }
-                    .semantics { stateDescription = if (expanded) "expanded" else "collapsed" },
+                    .semantics {
+                        stateDescription = if (expanded) {
+                            if (isJa) "展開済み" else "expanded"
+                        } else {
+                            if (isJa) "折りたたみ済み" else "collapsed"
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {

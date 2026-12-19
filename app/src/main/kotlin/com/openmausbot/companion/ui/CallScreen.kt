@@ -292,7 +292,7 @@ internal fun CallScreen(
         return try {
             val prepared = session.prepareSpeech(text, current.voice)
             if (!prepared.ready) {
-                note = CallRules.noVoiceNote(current.name)
+                note = CallRules.noVoiceNote(current.name, isJa)
                 return sayGeneration == mine
             }
             val clips = ArrayList<ByteArray>(prepared.utterances.size)
@@ -381,7 +381,7 @@ internal fun CallScreen(
         startTurnFallback()
     }
 
-    LaunchedEffect(messages, current.busy) {
+    LaunchedEffect(messages, current.busy, isJa) {
         if (!started || liveActive) return@LaunchedEffect
         val fresh = messages.filter { it.id !in spokenIds }
         spokenIds += fresh.map { it.id }
@@ -394,6 +394,7 @@ internal fun CallScreen(
             phase = phase,
             busy = current.busy == true,
             speakerSpeaking = speaking,
+            isJa = isJa,
         )) {
             is CallAction.Announce -> {
                 pendingCard?.card?.requestId?.let { announcedRequests += it }

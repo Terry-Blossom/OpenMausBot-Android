@@ -265,7 +265,11 @@ fun TaskPlanCardView(
                         .clickable(role = Role.Button) { toggled = !open }
                         .semantics {
                             contentDescription = taskPlanShowStepsLabel(isJa)
-                            stateDescription = if (open) "expanded" else "collapsed"
+                            stateDescription = if (open) {
+                                if (isJa) "展開済み" else "expanded"
+                            } else {
+                                if (isJa) "折りたたみ済み" else "collapsed"
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {

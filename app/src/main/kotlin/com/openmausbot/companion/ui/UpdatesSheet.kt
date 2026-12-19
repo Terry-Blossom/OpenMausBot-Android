@@ -178,7 +178,7 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                 ?: state.rooms.firstOrNull { it.threadId == tid }?.let { Chat.RoomChat(it) }
         }
 
-    val updates = remember(state) { state.updates }
+    val updates = remember(state, isJa) { state.updates(state.pendingApprovals, isJa) }
     val summaries = remember(state, activityDetail, isJa) { state.chatSummaries(activityDetail, isJa) }
     val rowIdByConv = remember(inboxView, state.bots, state.rooms) {
         inboxView?.rows.orEmpty().mapNotNull { row ->

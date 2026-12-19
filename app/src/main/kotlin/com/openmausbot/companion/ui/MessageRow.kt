@@ -286,6 +286,7 @@ fun MessageRow(
     val canSwipe = selectingMessageId == null && !menuOpen && !editing && copyable != null
 
     val bot = (chat as? Chat.BotChat)?.bot
+    val isJa = LocalAppStrings.current.isJa
     val versionIndex = versions.indexOfFirst { it.id == message.id }
     // The stand-in for an edit the computer has not answered yet. It has no
     // server identity, so nothing may react to it or edit it again.
@@ -379,7 +380,7 @@ fun MessageRow(
 
             message.comm?.let {
                 Text(
-                    text = "Messaged ${it.withName}",
+                    text = if (isJa) "${it.withName} にメッセージ" else "Messaged ${it.withName}",
                     style = MaterialTheme.typography.bodySmall,
                     color = secondaryTint,
                 )
@@ -420,7 +421,7 @@ fun MessageRow(
                     val busy = bot.busy == true
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Previous version",
+                        contentDescription = if (isJa) "前のバージョン" else "Previous version",
                         tint = if (versionIndex == 0 || busy) {
                             secondaryTint.copy(alpha = 0.4f)
                         } else {
@@ -435,13 +436,17 @@ fun MessageRow(
                             },
                     )
                     Text(
-                        text = "${versionIndex + 1} of ${versions.size}",
+                        text = if (isJa) {
+                            "${versions.size} 件中 ${versionIndex + 1} 件目"
+                        } else {
+                            "${versionIndex + 1} of ${versions.size}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = secondaryTint,
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Next version",
+                        contentDescription = if (isJa) "次のバージョン" else "Next version",
                         tint = if (versionIndex + 1 >= versions.size || busy) {
                             secondaryTint.copy(alpha = 0.4f)
                         } else {
@@ -1258,7 +1263,7 @@ private fun SharedImageAttachment(
                 AttachmentThumbnailState.Loading ->
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 AttachmentThumbnailState.Failed -> AttachmentLoadFailure(
-                    label = "Image unavailable",
+                    label = if (LocalAppStrings.current.isJa) "画像を利用できません" else "Image unavailable",
                     foreground = foreground,
                     onRetry = { attempt += 1 },
                 )
@@ -1327,6 +1332,7 @@ private fun VoiceNoteAttachmentView(
     note: DisplayedMessageAttachment,
 ) {
     val foreground = if (message.isUserAuthored) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
+    val isJa = LocalAppStrings.current.isJa
     val session = LocalCompanion.current.session
     val player = LocalCompanion.current.voiceNotes
     val scope = rememberCoroutineScope()
@@ -1377,7 +1383,7 @@ private fun VoiceNoteAttachmentView(
 
     if (clip is VoiceNoteClipState.Failed) {
         AttachmentLoadFailure(
-            label = "Voice note unavailable",
+            label = if (isJa) "音声メモを再生できません" else "Voice note unavailable",
             foreground = foreground,
             onRetry = { clip = VoiceNoteClipState.NotLoaded },
         )
@@ -1415,7 +1421,11 @@ private fun VoiceNoteAttachmentView(
                     }
                 }
                 .semantics {
-                    contentDescription = if (playing) "Pause voice note" else "Play voice note"
+                    contentDescription = if (playing) {
+                        if (isJa) "音声メモを一時停止" else "Pause voice note"
+                    } else {
+                        if (isJa) "音声メモを再生" else "Play voice note"
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -1450,7 +1460,9 @@ private fun VoiceNoteAttachmentView(
             enabled = active != null && durationMs != null,
             modifier = Modifier
                 .weight(1f)
-                .semantics { contentDescription = "Seek voice note" },
+                .semantics {
+                    contentDescription = if (isJa) "音声メモをシーク" else "Seek voice note"
+                },
         )
         Text(
             voiceNoteClock(positionMs) + " / " + (durationMs?.let(::voiceNoteClock) ?: "--:--"),
@@ -1649,7 +1661,12 @@ fun ActivityRunChip(items: List<Message>, openThread: ((ThreadRef) -> Unit)? = n
                     haptics.play(TactileAction.TOGGLE_ACTIVITY_RUN)
                 }
                 .semantics {
-                    contentDescription = "$summary, ${if (expanded) "expanded" else "collapsed"}"
+                    contentDescription = "$summary, " + when {
+                        expanded && isJa -> "展開済み"
+                        expanded -> "expanded"
+                        isJa -> "折りたたみ済み"
+                        else -> "collapsed"
+                    }
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -1671,7 +1688,16 @@ fun ActivityRunChip(items: List<Message>, openThread: ((ThreadRef) -> Unit)? = n
                     )
                 }
                 Text(summary, style = MaterialTheme.typography.labelLarge)
-                Text(if (expanded) "Hide" else "Show", style = MaterialTheme.typography.bodySmall, color = secondaryTint)
+                Text(
+                    when {
+                        expanded && isJa -> "隠す"
+                        expanded -> "Hide"
+                        isJa -> "表示"
+                        else -> "Show"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryTint,
+                )
             }
         }
         if (expanded) {
@@ -1692,6 +1718,7 @@ private val ACTIVITY_DOT = 7.dp
 @Composable
 private fun CardView(chat: Chat, message: Message, haptics: Haptics, textSelectable: Boolean = false) {
     val card = message.card ?: return
+    val isJa = LocalAppStrings.current.isJa
     val session = LocalCompanion.current.session
     val scope = rememberCoroutineScope()
     var answering by remember(message.id) { mutableStateOf(false) }
@@ -1739,7 +1766,7 @@ private fun CardView(chat: Chat, message: Message, haptics: Haptics, textSelecta
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "Review the complete SKILL.md",
+                            if (isJa) "SKILL.md 全体を確認" else "Review the complete SKILL.md",
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.weight(1f),
                         )
@@ -1752,7 +1779,11 @@ private fun CardView(chat: Chat, message: Message, haptics: Haptics, textSelecta
                     }
                     SelectableBody(textSelectable) {
                         Text(
-                            "Source: ${skill.source ?: "Unknown"}",
+                            if (isJa) {
+                                "ソース: ${skill.source ?: "不明"}"
+                            } else {
+                                "Source: ${skill.source ?: "Unknown"}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = secondaryTint,
                         )
@@ -1785,8 +1816,13 @@ private fun CardView(chat: Chat, message: Message, haptics: Haptics, textSelecta
                         tint = Color(MausPalette.argb("orange")),
                     )
                     Text(
-                        "This proposal was created by an older build and cannot be safely enabled. " +
-                            "Deny it and ask the bot to create it again.",
+                        if (isJa) {
+                            "この提案は古いビルドで作成されたため、安全に有効化できません。" +
+                                "拒否して、ボットにもう一度作成させてください。"
+                        } else {
+                            "This proposal was created by an older build and cannot be safely enabled. " +
+                                "Deny it and ask the bot to create it again."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(MausPalette.argb("orange")),
                         modifier = Modifier.weight(1f),
@@ -1988,7 +2024,11 @@ private fun ScreenShot(threadId: String, message: Message) {
                 }
                 is ScreenShotState.Ready -> Image(
                     bitmap = current.image,
-                    contentDescription = "A frame of this bot's computer",
+                    contentDescription = if (LocalAppStrings.current.isJa) {
+                        "このボットのコンピューターの画面"
+                    } else {
+                        "A frame of this bot's computer"
+                    },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                 )
