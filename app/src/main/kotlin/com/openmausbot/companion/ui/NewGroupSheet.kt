@@ -69,6 +69,7 @@ internal fun NewGroupSheet(onCreated: (Room) -> Unit, onDismiss: () -> Unit) {
     // is filtered out only when the request is built — so it comes back selected
     // if the bot does.
     val bots = remember(state) { NewGroupRules.selectable(state) }
+    val isJa = LocalAppStrings.current.isJa
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -102,14 +103,14 @@ internal fun NewGroupSheet(onCreated: (Room) -> Unit, onDismiss: () -> Unit) {
                     enabled = NewGroupRules.canCreate(members, creating),
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
-                    Text(if (LocalAppStrings.current.isJa) "作成" else "Create")
+                    Text(if (isJa) "作成" else "Create")
                 }
             }
 
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(if (LocalAppStrings.current.isJa) "グループ名（任意）" else "Group name (optional)") },
+                label = { Text(if (isJa) "グループ名（任意）" else "Group name (optional)") },
                 singleLine = true,
                 // A room's name is a label, not prose; iOS turns autocorrect off
                 // here for the same reason.
@@ -121,7 +122,7 @@ internal fun NewGroupSheet(onCreated: (Room) -> Unit, onDismiss: () -> Unit) {
             )
 
             Text(
-                text = "Bots",
+                text = if (isJa) "ボット" else "Bots",
                 style = MaterialTheme.typography.labelLarge,
                 color = secondaryTint,
                 modifier = Modifier.padding(horizontal = 20.dp),

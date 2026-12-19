@@ -34,11 +34,11 @@ import com.openmausbot.companion.core.listStamp
 
 /** The quiet status under a title: waiting states are never painted as work.
  * The queued flag is client state the harness reports out-of-band. */
-internal fun BotTask.runtimeLabel(queued: Boolean = false): String? = when {
-    activity == "waiting-on-you" -> "Waiting on you"
-    isWaitingOnTeammate -> "Waiting on teammate"
-    isWorking -> "Working"
-    activity == "queued" || queued -> "Queued"
+internal fun BotTask.runtimeLabel(queued: Boolean = false, isJa: Boolean = false): String? = when {
+    activity == "waiting-on-you" -> if (isJa) "あなたの対応待ち" else "Waiting on you"
+    isWaitingOnTeammate -> if (isJa) "チームメイトの対応待ち" else "Waiting on teammate"
+    isWorking -> if (isJa) "作業中" else "Working"
+    activity == "queued" || queued -> if (isJa) "送信待ち" else "Queued"
     else -> null
 }
 
@@ -55,13 +55,13 @@ internal fun BotThreadRow(
     queued: Boolean = false,
     isJa: Boolean = false,
 ) {
-    val runtime = task.runtimeLabel(queued)
+    val runtime = task.runtimeLabel(queued, isJa)
     val snoozed = task.isSnoozed(now)
     val dimmed = (task.isClosed || task.isArchived || snoozed) && runtime == null && task.unread != true
     val foldedState = when {
-        task.isClosed -> "Closed"
-        task.isArchived -> "Archived"
-        snoozed -> "Snoozed"
+        task.isClosed -> if (isJa) "終了" else "Closed"
+        task.isArchived -> if (isJa) "アーカイブ" else "Archived"
+        snoozed -> if (isJa) "スヌーズ中" else "Snoozed"
         else -> null
     }
     Row(
@@ -95,17 +95,17 @@ internal fun BotThreadRow(
                         Text(
                             text = runtime,
                             style = MaterialTheme.typography.labelMedium,
-                            color = when (runtime) {
-                                "Waiting on you" -> MaterialTheme.colorScheme.error
-                                "Waiting on teammate" -> secondaryTint
-                                "Queued" -> secondaryTint
+                            color = when {
+                                task.activity == "waiting-on-you" -> MaterialTheme.colorScheme.error
+                                task.isWaitingOnTeammate -> secondaryTint
+                                task.activity == "queued" || queued -> secondaryTint
                                 else -> MaterialTheme.colorScheme.primary
                             },
                         )
                     }
                     if (task.unread == true) {
                         Text(
-                            "Unread",
+                            if (isJa) "未読" else "Unread",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -114,7 +114,7 @@ internal fun BotThreadRow(
             }
             val byline = listOfNotNull(
                 RelativeStamp.updated(task.listStamp).takeIf { it.isNotEmpty() },
-                "Pinned".takeIf { task.pinned == true },
+                (if (isJa) "ピン留め" else "Pinned").takeIf { task.pinned == true },
                 task.bylineLabel(now),
             ).joinToString(" · ")
             if (byline.isNotEmpty()) {

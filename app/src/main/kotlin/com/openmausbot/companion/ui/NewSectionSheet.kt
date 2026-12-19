@@ -63,6 +63,7 @@ internal fun NewSectionSheet(onDismiss: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     var lastCreated by remember { mutableStateOf<String?>(null) }
     val bots = remember(state) { SectionRules.selectable(state) }
+    val isJa = LocalAppStrings.current.isJa
 
     val trimmed = name.trim()
     val joinsExisting = remember(state, trimmed) { SectionRules.joinsExistingSection(state, trimmed) }
@@ -96,10 +97,16 @@ internal fun NewSectionSheet(onDismiss: () -> Unit) {
                     modifier = Modifier.align(Alignment.CenterStart),
                 ) {
                     // Once something has been filed, leaving is finishing.
-                    Text(if (lastCreated == null) "Cancel" else "Done")
+                    Text(
+                        if (lastCreated == null) {
+                            if (isJa) "キャンセル" else "Cancel"
+                        } else {
+                            if (isJa) "完了" else "Done"
+                        },
+                    )
                 }
                 Text(
-                    text = "Organize bots",
+                    text = if (isJa) "ボットを整理" else "Organize bots",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -127,9 +134,13 @@ internal fun NewSectionSheet(onDismiss: () -> Unit) {
 
             lastCreated?.let { section ->
                 SectionNote(
-                    text = "$section is ready",
+                    text = if (isJa) "「$section」の準備ができました" else "$section is ready",
                     // Android files by checkbox, so there is nothing to swipe together.
-                    detail = "Choose more bots for another section, or tap Done.",
+                    detail = if (isJa) {
+                        "別のセクションに追加するボットを選ぶか、「完了」をタップしてください。"
+                    } else {
+                        "Choose more bots for another section, or tap Done."
+                    },
                     container = MaterialTheme.colorScheme.secondaryContainer,
                     content = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -143,7 +154,11 @@ internal fun NewSectionSheet(onDismiss: () -> Unit) {
                 supportingText = {
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = if (joinsExisting) "Adds to existing section" else "Creates a new section",
+                            text = if (joinsExisting) {
+                                if (isJa) "既存のセクションに追加" else "Adds to existing section"
+                            } else {
+                                if (isJa) "新しいセクションを作成" else "Creates a new section"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
@@ -165,14 +180,14 @@ internal fun NewSectionSheet(onDismiss: () -> Unit) {
 
             if (chiefConflict) {
                 SectionNote(
-                    text = SectionRules.CHIEF_CONFLICT,
+                    text = SectionRules.chiefConflict(isJa),
                     container = MaterialTheme.colorScheme.tertiaryContainer,
                     content = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
             if (pinnedSelection) {
                 Text(
-                    text = SectionRules.PINNED_STAY,
+                    text = SectionRules.pinnedStay(isJa),
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTint,
                     modifier = Modifier.padding(horizontal = 20.dp),
@@ -180,7 +195,7 @@ internal fun NewSectionSheet(onDismiss: () -> Unit) {
             }
 
             Text(
-                text = "Bots",
+                text = if (isJa) "ボット" else "Bots",
                 style = MaterialTheme.typography.labelLarge,
                 color = secondaryTint,
                 modifier = Modifier.padding(horizontal = 20.dp),
@@ -189,9 +204,9 @@ internal fun NewSectionSheet(onDismiss: () -> Unit) {
             if (bots.size > SectionRules.MAX_BOTS) {
                 Text(
                     text = if (selected.size == SectionRules.MAX_BOTS) {
-                        SectionRules.AT_LIMIT
+                        SectionRules.atLimit(isJa)
                     } else {
-                        SectionRules.UNDER_LIMIT
+                        SectionRules.underLimit(isJa)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = secondaryTint,
@@ -257,6 +272,23 @@ internal object SectionRules {
 
     const val AT_LIMIT = "100 selected — that’s the section limit."
     const val UNDER_LIMIT = "Choose up to 100 bots for one section."
+
+    const val CHIEF_CONFLICT_JA =
+        "セクションには Chief を 1 人だけ設定できます。戻って Chief を 1 人選ぶか、" +
+            "Chief なしのセクションを使用してください。"
+
+    const val PINNED_STAY_JA = "ピン留めされたボットは、ピン留めを解除するまでピン留め欄に残ります。"
+
+    const val AT_LIMIT_JA = "100 体選択済み — これがセクションの上限です。"
+    const val UNDER_LIMIT_JA = "1 つのセクションに最大 100 体のボットを選択できます。"
+
+    fun chiefConflict(isJa: Boolean = false): String = if (isJa) CHIEF_CONFLICT_JA else CHIEF_CONFLICT
+
+    fun pinnedStay(isJa: Boolean = false): String = if (isJa) PINNED_STAY_JA else PINNED_STAY
+
+    fun atLimit(isJa: Boolean = false): String = if (isJa) AT_LIMIT_JA else AT_LIMIT
+
+    fun underLimit(isJa: Boolean = false): String = if (isJa) UNDER_LIMIT_JA else UNDER_LIMIT
 
     fun selectable(state: CompanionState): List<Bot> = state.bots.filter { it.hidden != true }
 

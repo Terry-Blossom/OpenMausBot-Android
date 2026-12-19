@@ -85,6 +85,7 @@ private fun ShareSheetContent(
     val active by session.connection.collectAsState()
     val scope = rememberCoroutineScope()
     val sheet = remember(pending.generation) { environment.shareInbox.sessionFor(pending.generation) }
+    val isJa = LocalAppStrings.current.isJa
 
     var phase by remember { mutableStateOf(sheet.phase) }
     var computers by remember { mutableStateOf(sheet.computers) }
@@ -121,22 +122,23 @@ private fun ShareSheetContent(
     val canEdit = ready && pendingDelivery == null
     val canSend = SharePolicy.canSend(ready, preview, selectedDestination, instruction)
     val canCancel = phase != ShareSheetPhase.SENT
-    val imageWarning = SharePolicy.imageCompatibilityMessage(preview, selectedDestination)
-    val instructionWarning = SharePolicy.instructionValidationMessage(instruction)
+    val imageWarning = SharePolicy.imageCompatibilityMessage(preview, selectedDestination, isJa)
+    val instructionWarning = SharePolicy.instructionValidationMessage(instruction, isJa)
 
     fun fail(error: Throwable, preservePrepared: Boolean) {
         if (!preservePrepared) pendingDelivery = null
-        errorMessage = SharePolicy.friendlyMessage(error, selectedComputer?.name)
+        errorMessage = SharePolicy.friendlyMessage(error, selectedComputer?.name, isJa)
         phase = ShareSheetPhase.FAILED
     }
 
     suspend fun connect(connectionId: String) {
         val connection = connections.firstOrNull { it.id == connectionId }
             ?: session.connection.value
-            ?: throw ShareLoadException(SharePolicy.notPaired())
+            ?: throw ShareLoadException(SharePolicy.notPaired(isJa))
         computers = SharePolicy.computers(
             connections.ifEmpty { listOf(connection) },
             connection,
+            isJa,
         )
         selectedComputerId = connection.id
         destinations = emptyList()
@@ -147,15 +149,15 @@ private fun ShareSheetContent(
                 session.withPairedShareClient(connection.id) { it.imageCapableInstanceIds() }
             } catch (error: Throwable) {
                 if (SharePolicy.isImageSupportUnavailable(error)) {
-                    throw ShareLoadException(SharePolicy.imageSupportUnavailable())
+                    throw ShareLoadException(SharePolicy.imageSupportUnavailable(isJa))
                 }
                 throw error
             }
         } else {
             emptySet()
         }
-        val next = SharePolicy.destinations(fleet, imageIds)
-        if (next.isEmpty()) throw ShareLoadException(SharePolicy.noDestinations())
+        val next = SharePolicy.destinations(fleet, imageIds, isJa)
+        if (next.isEmpty()) throw ShareLoadException(SharePolicy.noDestinations(isJa))
         destinations = next
         val remembered = environment.chatPreferences.lastShareDestination(connection.id)
         rememberedDestinationId = remembered
@@ -163,6 +165,7 @@ private fun ShareSheetContent(
         computers = SharePolicy.computers(
             connections.ifEmpty { listOf(connection) },
             session.connection.value?.takeIf { it.id == connection.id } ?: connection,
+            isJa,
         )
     }
 
@@ -180,7 +183,7 @@ private fun ShareSheetContent(
             is SharePayload.Ready -> {
                 items = payload.items
                 preview = ShareItemLoader.preview(payload.items)
-                val selected = active ?: throw ShareLoadException(SharePolicy.notPaired())
+                val selected = active ?: throw ShareLoadException(SharePolicy.notPaired(isJa))
                 connect(selected.id)
             }
         }
@@ -192,7 +195,7 @@ private fun ShareSheetContent(
             // Recreation mid-send lost the Job; keep the prepared delivery for Retry.
             if (phase == ShareSheetPhase.SENDING) {
                 phase = ShareSheetPhase.FAILED
-                if (errorMessage == null) errorMessage = SharePolicy.generic()
+                if (errorMessage == null) errorMessage = SharePolicy.generic(isJa)
             }
             return@LaunchedEffect
         }
@@ -272,7 +275,7 @@ private fun ShareSheetContent(
                         urls = ownedItems?.urls.orEmpty(),
                         attachments = uploaded,
                     )
-                    if (message.isEmpty()) throw ShareLoadException(SharePolicy.nothingSupported())
+                    if (message.isEmpty()) throw ShareLoadException(SharePolicy.nothingSupported(isJa))
                     val delivery = SharePreparedDelivery(
                         text = message,
                         destination = destination,
@@ -298,7 +301,7 @@ private fun ShareSheetContent(
                     ShareItemLoader.cleanUp(ownedItems)
                     if (items === ownedItems) items = null
                 }
-                fail(ShareLoadException(SharePolicy.sendTimedOut()), preservePrepared = preserve)
+                fail(ShareLoadException(SharePolicy.sendTimedOut(isJa)), preservePrepared = preserve)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -363,8 +366,8 @@ private fun ShareSheetContent(
             ) {
                 HeaderBackButton(onBack = { if (canCancel) cancel() })
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(if (LocalAppStrings.current.isJa) "OpenMausBot に送信" else "Send to OpenMausBot", style = MaterialTheme.typography.titleMedium)
-                    Text(headerSubtitle(phase), color = secondaryTint, style = MaterialTheme.typography.bodyMedium)
+                    Text(if (isJa) "OpenMausBot に送信" else "Send to OpenMausBot", style = MaterialTheme.typography.titleMedium)
+                    Text(headerSubtitle(phase, isJa), color = secondaryTint, style = MaterialTheme.typography.bodyMedium)
                 }
                 if (phase == ShareSheetPhase.SENDING) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -384,13 +387,13 @@ private fun ShareSheetContent(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(if (LocalAppStrings.current.isJa) "共有内容" else "SHARING", style = MaterialTheme.typography.labelMedium, color = secondaryTint)
-                            SharePolicy.previewChip(preview).forEach { label ->
+                            Text(if (isJa) "共有内容" else "SHARING", style = MaterialTheme.typography.labelMedium, color = secondaryTint)
+                            SharePolicy.previewChip(preview, isJa).forEach { label ->
                                 Text(label, style = MaterialTheme.typography.bodyMedium)
                             }
                             if (preview.ignoredCount > 0) {
                                 Text(
-                                    SharePolicy.ignoredCaption(preview.ignoredCount),
+                                    SharePolicy.ignoredCaption(preview.ignoredCount, isJa),
                                     color = MaterialTheme.colorScheme.tertiary,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
@@ -400,21 +403,24 @@ private fun ShareSheetContent(
                 }
 
                 if (computers.isNotEmpty()) {
-                    Text(if (LocalAppStrings.current.isJa) "コンピューター" else "COMPUTER", style = MaterialTheme.typography.labelMedium, color = secondaryTint)
+                    Text(if (isJa) "コンピューター" else "COMPUTER", style = MaterialTheme.typography.labelMedium, color = secondaryTint)
                     TextButton(
                         onClick = { choosingComputer = true },
                         enabled = (phase == ShareSheetPhase.READY || phase == ShareSheetPhase.FAILED) && computers.size > 1,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(selectedComputer?.name ?: "Choose a computer", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                selectedComputer?.name ?: if (isJa) "コンピューターを選択" else "Choose a computer",
+                                fontWeight = FontWeight.SemiBold,
+                            )
                             selectedComputer?.routeLabel?.let { Text(it, color = secondaryTint, style = MaterialTheme.typography.bodyMedium) }
                         }
                     }
                 }
 
                 if (destinations.isNotEmpty()) {
-                    Text(if (LocalAppStrings.current.isJa) "送信先" else "SEND TO", style = MaterialTheme.typography.labelMedium, color = secondaryTint)
+                    Text(if (isJa) "送信先" else "SEND TO", style = MaterialTheme.typography.labelMedium, color = secondaryTint)
                     TextButton(
                         onClick = { choosingDestination = true },
                         enabled = canEdit,
@@ -423,11 +429,12 @@ private fun ShareSheetContent(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    selectedDestination?.name ?: "Choose a bot or channel",
+                                    selectedDestination?.name
+                                        ?: if (isJa) "ボットまたはチャンネルを選択" else "Choose a bot or channel",
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 if (selectedDestinationId != null && selectedDestinationId == rememberedDestinationId) {
-                                    Text(if (LocalAppStrings.current.isJa) "最近使った送信先" else "LAST USED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Text(if (isJa) "最近使った送信先" else "LAST USED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                             selectedDestination?.subtitle?.let {
@@ -444,8 +451,8 @@ private fun ShareSheetContent(
                             instruction = it
                             pendingDelivery = null
                         },
-                        label = { Text(if (LocalAppStrings.current.isJa) "指示（任意）" else "Instruction (optional)") },
-                        placeholder = { Text(if (LocalAppStrings.current.isJa) "例：要約して次のステップをリストアップして" else "For example: summarize this and list the next steps") },
+                        label = { Text(if (isJa) "指示（任意）" else "Instruction (optional)") },
+                        placeholder = { Text(if (isJa) "例：要約して次のステップをリストアップして" else "For example: summarize this and list the next steps") },
                         enabled = canEdit,
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth(),
@@ -463,7 +470,7 @@ private fun ShareSheetContent(
                 if (phase == ShareSheetPhase.LOADING && preview.isEmpty) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                        Text(if (LocalAppStrings.current.isJa) "共有コンテンツを読み込み中" else "Reading shared content", color = secondaryTint)
+                        Text(if (isJa) "共有コンテンツを読み込み中" else "Reading shared content", color = secondaryTint)
                     }
                 }
             }
@@ -475,12 +482,20 @@ private fun ShareSheetContent(
                 horizontalArrangement = Arrangement.End,
             ) {
                 if (phase == ShareSheetPhase.FAILED) {
-                    TextButton(onClick = ::retry) { Text(if (pendingDelivery != null) "Retry send" else "Try again") }
+                    TextButton(onClick = ::retry) {
+                        Text(
+                            if (pendingDelivery != null) {
+                                if (isJa) "送信を再試行" else "Retry send"
+                            } else {
+                                if (isJa) "再試行" else "Try again"
+                            },
+                        )
+                    }
                 }
                 Button(
                     onClick = ::send,
                     enabled = canSend,
-                ) { Text(if (LocalAppStrings.current.isJa) "送信" else "Send") }
+                ) { Text(if (isJa) "送信" else "Send") }
             }
         }
     }
@@ -488,7 +503,7 @@ private fun ShareSheetContent(
     if (choosingComputer) {
         AlertDialog(
             onDismissRequest = { choosingComputer = false },
-            title = { Text(if (LocalAppStrings.current.isJa) "コンピューター" else "Computer") },
+            title = { Text(if (isJa) "コンピューター" else "Computer") },
             text = {
                 Column {
                     computers.forEach { computer ->
@@ -527,7 +542,7 @@ private fun ShareSheetContent(
     if (choosingDestination) {
         AlertDialog(
             onDismissRequest = { choosingDestination = false },
-            title = { Text(if (LocalAppStrings.current.isJa) "送信先" else "Send to") },
+            title = { Text(if (isJa) "送信先" else "Send to") },
             text = {
                 Column {
                     destinations.forEach { destination ->
@@ -553,10 +568,10 @@ private fun ShareSheetContent(
     }
 }
 
-private fun headerSubtitle(phase: ShareSheetPhase): String = when (phase) {
-    ShareSheetPhase.LOADING -> "Preparing your share…"
-    ShareSheetPhase.READY -> "Choose where this should go"
-    ShareSheetPhase.SENDING -> "Sending securely…"
-    ShareSheetPhase.SENT -> "Sent"
-    ShareSheetPhase.FAILED -> "Needs your attention"
+private fun headerSubtitle(phase: ShareSheetPhase, isJa: Boolean = false): String = when (phase) {
+    ShareSheetPhase.LOADING -> if (isJa) "共有内容を準備中…" else "Preparing your share…"
+    ShareSheetPhase.READY -> if (isJa) "送信先を選択してください" else "Choose where this should go"
+    ShareSheetPhase.SENDING -> if (isJa) "安全に送信中…" else "Sending securely…"
+    ShareSheetPhase.SENT -> if (isJa) "送信しました" else "Sent"
+    ShareSheetPhase.FAILED -> if (isJa) "確認が必要です" else "Needs your attention"
 }

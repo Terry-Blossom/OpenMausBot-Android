@@ -72,6 +72,7 @@ fun TaskSheet(
     val session = LocalCompanion.current.session
     val scope = rememberCoroutineScope()
     val state by session.state.collectAsState()
+    val isJa = LocalAppStrings.current.isJa
 
     // The live record, so busy and the task list stay current as frames land.
     val current = remember(state, chat) {
@@ -98,7 +99,11 @@ fun TaskSheet(
     var error by remember { mutableStateOf<String?>(null) }
 
     fun failed() {
-        error = session.actionError ?: "Couldn't update this thread. Try again."
+        error = session.actionError ?: if (isJa) {
+            "このスレッドを更新できませんでした。もう一度お試しください。"
+        } else {
+            "Couldn't update this thread. Try again."
+        }
         session.actionError = null
     }
 
@@ -168,13 +173,13 @@ fun TaskSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${current.name}'s threads",
+                        text = if (isJa) "${current.name} のスレッド" else "${current.name}'s threads",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
                     Icon(
                         imageVector = Icons.Filled.Add,
-                        contentDescription = "New thread",
+                        contentDescription = if (isJa) "新しいスレッド" else "New thread",
                         tint = if (TaskRules.canCreate(current)) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
@@ -208,11 +213,11 @@ fun TaskSheet(
                     ChatAvatar(chat = current, size = 48.dp, state = MausState.IDLE, animated = false)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(current.name, style = MaterialTheme.typography.titleMedium)
-                        Text(TaskRules.subtitle(current), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+                        Text(TaskRules.subtitle(current, isJa), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
                     }
                 }
                 Text(
-                    text = TaskRules.CONTEXT_FOOTER,
+                    text = TaskRules.contextFooter(isJa),
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTint,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
@@ -269,7 +274,7 @@ fun TaskSheet(
                     if (archived.isNotEmpty()) {
                         item(key = "archived") {
                             Text(
-                                "Archived",
+                                if (isJa) "アーカイブ" else "Archived",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = secondaryTint,
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -317,10 +322,10 @@ fun TaskSheet(
                 ) {
                     if (current is Chat.BotChat && onOpenProfile != null) {
                         TextButton(onClick = onOpenProfile, enabled = !saving) {
-                            Text(if (LocalAppStrings.current.isJa) "プロフィール / ボット設定" else "Profile & settings")
+                            Text(if (isJa) "プロフィール / ボット設定" else "Profile & settings")
                         }
                     }
-                    TextButton(onClick = onDismiss, enabled = !saving) { Text(if (LocalAppStrings.current.isJa) "完了" else "Done") }
+                    TextButton(onClick = onDismiss, enabled = !saving) { Text(if (isJa) "完了" else "Done") }
                 }
             }
         }
@@ -328,11 +333,11 @@ fun TaskSheet(
 
     renaming?.let { task ->
         TaskTitleDialog(
-            heading = "Rename thread",
-            label = "Title",
+            heading = if (isJa) "スレッドの名前を変更" else "Rename thread",
+            label = if (isJa) "タイトル" else "Title",
             title = title,
             onTitleChange = { title = it },
-            confirmText = "Save",
+            confirmText = if (isJa) "保存" else "Save",
             // An empty rename is allowed: the server labels it the untitled task,
             // and iOS submits the field as typed.
             confirmEnabled = !saving && TaskDialogRules.renameEnabled(current, title),
@@ -353,8 +358,16 @@ fun TaskSheet(
     pendingDelete?.let { task ->
         AlertDialog(
             onDismissRequest = { if (!saving) pendingDelete = null },
-            title = { Text(if (LocalAppStrings.current.isJa) "「${TaskRules.title(task)}」を削除しますか？" else "Delete ${TaskRules.title(task)}?") },
-            text = { Text(error ?: "This conversation will be deleted. Generated files are kept.") },
+            title = { Text(if (isJa) "「${TaskRules.title(task, true)}」を削除しますか？" else "Delete ${TaskRules.title(task)}?") },
+            text = {
+                Text(
+                    error ?: if (isJa) {
+                        "この会話は削除されます。生成されたファイルは保持されます。"
+                    } else {
+                        "This conversation will be deleted. Generated files are kept."
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(enabled = !saving && TaskRules.canDelete(task, current), onClick = {
                     if (!TaskRules.canDelete(task, current)) return@TextButton
@@ -383,10 +396,9 @@ fun TaskSheet(
         // underneath closes the dialog.
         val task = snoozeTarget((current as? Chat.BotChat)?.bot, threadId) ?: return@let
         val working = TaskRules.isWorking(task)
-        val isJa = LocalAppStrings.current.isJa
         AlertDialog(
             onDismissRequest = { if (!saving) pendingSnooze = null },
-            title = { Text(if (isJa) "「${TaskRules.title(task)}」をスヌーズ" else "Snooze ${TaskRules.title(task)}") },
+            title = { Text(if (isJa) "「${TaskRules.title(task, true)}」をスヌーズ" else "Snooze ${TaskRules.title(task)}") },
             text = {
                 Column {
                     error?.let {
@@ -485,34 +497,43 @@ private fun TaskRow(
     ) {
         val isJa = LocalAppStrings.current.isJa
         BotThreadRow(task, selected = current, modifier = Modifier.weight(1f), now = now, queued = queued, isJa = isJa)
+        val taskTitle = TaskRules.title(task, isJa)
 
-        val pinLabel = if (task.pinned == true) "Unpin" else "Pin"
+        val pinLabel = if (task.pinned == true) {
+            if (isJa) "ピン留めを解除" else "Unpin"
+        } else {
+            if (isJa) "ピン留め" else "Pin"
+        }
         Text(
             text = pinLabel,
             style = MaterialTheme.typography.labelMedium,
             color = if (enabled) secondaryTint else secondaryTint.copy(alpha = 0.4f),
             modifier = Modifier
                 .clickable(enabled = enabled) { onPin(task) }
-                .semantics { contentDescription = "$pinLabel ${TaskRules.title(task)}" }
+                .semantics { contentDescription = "$pinLabel $taskTitle" }
                 .padding(horizontal = 8.dp),
         )
 
         if (onArchive != null) {
-            val label = if (task.isArchived) "Unarchive" else "Archive"
+            val label = if (task.isArchived) {
+                if (isJa) "アーカイブ解除" else "Unarchive"
+            } else {
+                if (isJa) "アーカイブ" else "Archive"
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (canArchive) secondaryTint else secondaryTint.copy(alpha = 0.4f),
                 modifier = Modifier
                     .clickable(enabled = canArchive) { onArchive(task) }
-                    .semantics { contentDescription = "$label ${TaskRules.title(task)}" }
+                    .semantics { contentDescription = "$label $taskTitle" }
                     .padding(horizontal = 8.dp),
             )
         }
 
         Icon(
             imageVector = Icons.Filled.Edit,
-            contentDescription = "Rename ${TaskRules.title(task)}",
+            contentDescription = if (isJa) "「$taskTitle」の名前を変更" else "Rename $taskTitle",
             tint = secondaryTint,
             modifier = Modifier
                 .size(48.dp)
@@ -523,7 +544,7 @@ private fun TaskRow(
         if (onSnooze != null) {
             Icon(
                 imageVector = Icons.Filled.Notifications,
-                contentDescription = "Snooze ${TaskRules.title(task)}",
+                contentDescription = if (isJa) "「$taskTitle」をスヌーズ" else "Snooze $taskTitle",
                 tint = if (enabled && !TaskRules.isWorking(task)) secondaryTint
                 else secondaryTint.copy(alpha = 0.4f),
                 modifier = Modifier
@@ -535,7 +556,7 @@ private fun TaskRow(
 
         Icon(
             imageVector = Icons.Filled.Delete,
-            contentDescription = "Delete ${TaskRules.title(task)}",
+            contentDescription = if (isJa) "「$taskTitle」を削除" else "Delete $taskTitle",
             tint = if (canDelete) MaterialTheme.colorScheme.error else secondaryTint.copy(alpha = 0.4f),
             modifier = Modifier
                 .size(48.dp)
