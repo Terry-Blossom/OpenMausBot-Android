@@ -55,6 +55,14 @@ sealed class Chat {
     }
 }
 
+/**
+ * The desktop's `waitingForTeammates`: this chat's own turn is done and a
+ * teammate it dispatched has not settled yet. [Chat.BotChat] already carries
+ * the folded task flag through [Bot.forTask]; a room has no such wait.
+ */
+val Chat.waitingForTeammates: Boolean
+    get() = (this as? Chat.BotChat)?.bot?.let { it.waitingOnTeammate == true || it.waitingForTeammates == true } == true
+
 sealed interface ChatTarget {
     val threadId: String
 
