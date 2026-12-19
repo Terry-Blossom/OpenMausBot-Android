@@ -37,12 +37,16 @@ internal object UiPreferences {
     private const val PREFS_NAME = "openmausbot_ui_prefs"
     private const val KEY_SHOW_PROVIDER_ICONS = "show_provider_icons"
     private const val KEY_CALL_SPEAKER_ON = "call_speaker_on"
+    private const val KEY_ALLOW_CUSTOM_SERVER_TRANSPORT = "allow_custom_server_transport"
 
     private val _showProviderIcons = MutableStateFlow(true)
     val showProviderIcons: StateFlow<Boolean> = _showProviderIcons.asStateFlow()
 
     private val _callSpeakerOn = MutableStateFlow(false)
     val callSpeakerOn: StateFlow<Boolean> = _callSpeakerOn.asStateFlow()
+
+    private val _allowCustomServerTransport = MutableStateFlow(false)
+    val allowCustomServerTransport: StateFlow<Boolean> = _allowCustomServerTransport.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -53,6 +57,7 @@ internal object UiPreferences {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _showProviderIcons.value = prefs.getBoolean(KEY_SHOW_PROVIDER_ICONS, true)
         _callSpeakerOn.value = prefs.getBoolean(KEY_CALL_SPEAKER_ON, false)
+        _allowCustomServerTransport.value = prefs.getBoolean(KEY_ALLOW_CUSTOM_SERVER_TRANSPORT, false)
     }
 
     fun setShowProviderIcons(context: Context, enabled: Boolean) {
@@ -70,6 +75,15 @@ internal object UiPreferences {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CALL_SPEAKER_ON, enabled)
+            .apply()
+    }
+
+    fun setAllowCustomServerTransport(context: Context, enabled: Boolean) {
+        _allowCustomServerTransport.value = enabled
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ALLOW_CUSTOM_SERVER_TRANSPORT, enabled)
             .apply()
     }
 }

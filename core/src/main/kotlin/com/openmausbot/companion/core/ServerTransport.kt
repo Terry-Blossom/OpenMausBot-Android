@@ -2,10 +2,14 @@ package com.openmausbot.companion.core
 
 import java.net.InetAddress
 
-/** Server credentials require HTTPS, a tailnet route, or an explicitly local HTTP authority. */
+/**
+ * Server credentials require HTTPS, a tailnet route, or an explicitly local HTTP authority —
+ * unless the user has explicitly authorized a custom URL/IP for this connection.
+ */
 internal val Connection.serverTransportAllowed: Boolean
     get() {
         val origin = baseUrl ?: return false
+        if (allowCustomServerTransport) return true
         if (origin.scheme.equals("https", ignoreCase = true)) return true
         val host = origin.host.orEmpty().removeSurrounding("[", "]").lowercase().trimEnd('.')
         if (host == "localhost" || host.endsWith(".local") || host.endsWith(".ts.net")) return true

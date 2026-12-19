@@ -354,6 +354,7 @@ class Session(
         var stored = outcome.connection.copy(
             allowedRouteKinds = invited.allowedRouteKinds,
             allowedLocalRouteURLs = invited.allowedLocalRouteURLs,
+            allowCustomServerTransport = invited.allowCustomServerTransport,
         )
         if (paired.serverName.isNotEmpty()) stored = stored.copy(name = paired.serverName)
         stored = stored.applyingPairingAdvertisement(paired.hosts, paired.endpoints)
@@ -373,18 +374,19 @@ class Session(
      * add another computer; the current runtime remains intact until that
      * invitation commits successfully.
      */
-    fun receivePairingURL(url: String) {
+    fun receivePairingURL(url: String, allowCustomServerTransport: Boolean = false) {
         if (restored.isCompleted) {
-            acceptPairingURL(url)
+            acceptPairingURL(url, allowCustomServerTransport)
             return
         }
         scope.launch {
             restored.await()
-            acceptPairingURL(url)
+            acceptPairingURL(url, allowCustomServerTransport)
         }
     }
 
-    fun receivePairingURI(uri: URI) = receivePairingURL(uri.toString())
+    fun receivePairingURI(uri: URI, allowCustomServerTransport: Boolean = false) =
+        receivePairingURL(uri.toString(), allowCustomServerTransport)
 
     /** The screen took the published invite. A waiting one is not touched. */
     fun consumePairingInvite() = synchronized(inviteLock) {
@@ -400,9 +402,9 @@ class Session(
         consumePairingInvite()
     }
 
-    private fun acceptPairingURL(url: String) {
+    private fun acceptPairingURL(url: String, allowCustomServerTransport: Boolean = false) {
         synchronized(inviteLock) {
-            val invite = PairingInvite.parse(url)
+            val invite = PairingInvite.parse(url, allowCustomServerTransport)
             if (invite == null) {
                 _actionError.value =
                     "That pairing invitation is not valid. Start pairing again on your computer."
@@ -1323,13 +1325,14 @@ class Session(
     }
 
     /** Replace the stored address by hand, keeping the pairing and its token. */
-    fun updateAddress(text: String): Boolean {
+    fun updateAddress(text: String, allowCustomServerTransport: Boolean = false): Boolean {
         val parsed = Connection.parse(text) ?: return false
         val current = _connection.value ?: return false
         val endpoint = parsed.activeEndpoint
             ?: CompanionEndpoint.direct(parsed.host, parsed.port, priority = 0)
             ?: return false
-        val updated = current.resettingRoutePolicy(endpoint)
+        val updated = current.resettingRoutePolicy(endpoint, allowCustomServerTransport)
+        if (updated.pairedWithServer && !updated.serverTransportAllowed) return false
         scope.launch {
             gate.withLock {
                 persistActiveConnectionLocked(updated)
@@ -1344,13 +1347,17 @@ class Session(
         return true
     }
 
-    suspend fun updateAddressAndAwait(text: String): Boolean {
+    suspend fun updateAddressAndAwait(
+        text: String,
+        allowCustomServerTransport: Boolean = false,
+    ): Boolean {
         val parsed = Connection.parse(text) ?: return false
         val current = _connection.value ?: return false
         val endpoint = parsed.activeEndpoint
             ?: CompanionEndpoint.direct(parsed.host, parsed.port, priority = 0)
             ?: return false
-        val updated = current.resettingRoutePolicy(endpoint)
+        val updated = current.resettingRoutePolicy(endpoint, allowCustomServerTransport)
+        if (updated.pairedWithServer && !updated.serverTransportAllowed) return false
         gate.withLock {
             persistActiveConnectionLocked(updated)
             rotation = CandidateRotation(liveRoutes(updated, endpoint))

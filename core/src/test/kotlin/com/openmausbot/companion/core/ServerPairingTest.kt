@@ -40,4 +40,32 @@ class ServerPairingTest {
         )) assertNull(PairingInvite.parse(bad), bad)
         assertNotNull(PairingInvite.parse("openmausbot://pair?address=192.168.1.9:8810&code=123456"))
     }
+
+    @Test
+    fun customServerTransportOptInAcceptsArbitraryHttpServerLinksAndStillRejectsMalformedOnes() {
+        for (origin in listOf(
+            "http://100.92.40.98:5199",
+            "http://node.netbird.cloud:5199",
+            "http://public.example:8799",
+        )) {
+            assertNull(PairingInvite.parse("$origin/pair#code=ABCD-EFGH-JKLM"), "default must reject $origin")
+            val invite = assertNotNull(
+                PairingInvite.parse("$origin/pair#code=abcd-efgh-jklm", allowCustomServerTransport = true),
+                "opt-in must accept $origin",
+            )
+            assertEquals("ABCDEFGHJKLM", invite.credential)
+            assertEquals(origin, invite.connection.activeEndpoint?.url)
+            assertEquals(true, invite.connection.allowCustomServerTransport)
+            assertEquals(listOf(origin), invite.connection.automaticEndpoints.map { it.url })
+        }
+
+        for (bad in listOf(
+            "ftp://100.92.40.98:5199/pair#code=ABCDEFGHJKLM",
+            "http://user:pass@100.92.40.98:5199/pair#code=ABCDEFGHJKLM",
+            "http://100.92.40.98:5199/pair#code=SHORT",
+            "http://100.92.40.98:5199/other#code=ABCDEFGHJKLM",
+        )) {
+            assertNull(PairingInvite.parse(bad, allowCustomServerTransport = true), bad)
+        }
+    }
 }

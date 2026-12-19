@@ -123,6 +123,35 @@ class ServerPairingScreenTest {
         retryAfterRateLimit(manual = true)
     }
 
+    @Test
+    fun manualEntryAcceptsFullPairingUrlAndPairsWithOneTapConfirmation() {
+        compose.onNodeWithText("Other ways to connect").performClick()
+        compose.onAllNodes(hasSetTextAction())[0]
+            .performTextInput(server.url("/pair#code=abcd-efgh-jklm").toString())
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Pair with this computer").assertIsDisplayed().performClick()
+        awaitPairing()
+    }
+
+    @Test
+    fun customUrlCheckboxGatesRemoteHttpPairingLinkAndShowsResponsibilityWarning() {
+        val remoteHttpLink = "http://100.92.40.98:5199/pair#code=ABCD-EFGH-JKLM"
+        compose.onNodeWithText("Other ways to connect").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput(remoteHttpLink)
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText(
+            "HTTP is blocked for remote addresses by default. Use https://, or check \"Allow any custom URL or IP\" above if you trust this network.",
+        ).assertIsDisplayed()
+
+        compose.onNodeWithText("Allow any custom URL or IP (including unencrypted HTTP)")
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithText(PairingCopy.CUSTOM_TRANSPORT_WARNING).assertIsDisplayed()
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Pair with this computer").assertIsDisplayed()
+        compose.onNodeWithText(PairingCopy.CUSTOM_TRANSPORT_WARNING).assertIsDisplayed()
+    }
+
     private fun retryAfterRateLimit(manual: Boolean) {
         failFirstPair = true
         val button = if (manual) {
