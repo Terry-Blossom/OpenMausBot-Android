@@ -37,11 +37,60 @@ object SettingsPolicy {
     const val EDIT_ADDRESS_MESSAGE =
         "Enter whatever Phone settings on your computer shows. The pairing itself is kept."
 
-    fun statusText(status: Session.Status): String = when (status) {
-        Session.Status.Live -> "Connected"
-        Session.Status.Connecting -> "Connecting…"
-        Session.Status.Unpaired -> "Not paired"
-        Session.Status.Unauthorized -> "Unpaired on the computer"
+    // Japanese counterparts. The English constants above stay byte-identical
+    // because existing screens and tests name them directly; callers that know
+    // the phone's language go through the functions below instead.
+
+    const val NOTIFICATIONS_FOOTER_JA =
+        "承認や完了した作業は、MausBot が接続している間に表示されます。短いバックグラウンド" +
+            "停止のあとに再生されたフレームも含まれます。アプリを閉じている状態でのプッシュ通知には、" +
+            "まだ存在しない別のプッシュリレーのリリースが必要です。"
+
+    const val WORKSPACE_FOOTER_JA =
+        "ルーティンのスケジュールはここで安全に管理できます。プロバイダーキー、Webhook " +
+            "シークレット、ペアリング、失効、ローカル VM、エージェントの実行ポリシーは" +
+            "コンピューター側に残ります。"
+
+    const val UNPAIR_FOOTER_JA =
+        "このスマートフォンからのみペアリングを削除します。コンピューターに一切届かないように" +
+            "するには、OpenMausBot → 設定 → デバイス でこのデバイスを削除してください。"
+
+    const val NOT_HERE_JA =
+        "API キー、ペアリング、ローカル VM はコンピューター側で管理されます。この" +
+            "スマートフォンは、意図的にそれらを変更できないようになっています。"
+
+    const val UNPAIR_CONFIRM_TITLE_JA = "このスマートフォンのペアリングを解除しますか？"
+    const val UNPAIR_CONFIRM_MESSAGE_JA = "再接続するには新しいペアリングコードが必要です。"
+
+    const val EDIT_ADDRESS_MESSAGE_JA =
+        "コンピューターの「設定 → デバイス」に表示されている内容を入力してください。" +
+            "ペアリング自体は保持されます。"
+
+    fun notificationsFooter(isJa: Boolean = false): String =
+        if (isJa) NOTIFICATIONS_FOOTER_JA else NOTIFICATIONS_FOOTER
+
+    fun workspaceFooter(isJa: Boolean = false): String =
+        if (isJa) WORKSPACE_FOOTER_JA else WORKSPACE_FOOTER
+
+    fun unpairFooter(isJa: Boolean = false): String =
+        if (isJa) UNPAIR_FOOTER_JA else UNPAIR_FOOTER
+
+    fun notHere(isJa: Boolean = false): String = if (isJa) NOT_HERE_JA else NOT_HERE
+
+    fun unpairConfirmTitle(isJa: Boolean = false): String =
+        if (isJa) UNPAIR_CONFIRM_TITLE_JA else UNPAIR_CONFIRM_TITLE
+
+    fun unpairConfirmMessage(isJa: Boolean = false): String =
+        if (isJa) UNPAIR_CONFIRM_MESSAGE_JA else UNPAIR_CONFIRM_MESSAGE
+
+    fun editAddressMessage(isJa: Boolean = false): String =
+        if (isJa) EDIT_ADDRESS_MESSAGE_JA else EDIT_ADDRESS_MESSAGE
+
+    fun statusText(status: Session.Status, isJa: Boolean = false): String = when (status) {
+        Session.Status.Live -> if (isJa) "接続済み" else "Connected"
+        Session.Status.Connecting -> if (isJa) "接続中…" else "Connecting…"
+        Session.Status.Unpaired -> if (isJa) "未接続" else "Not paired"
+        Session.Status.Unauthorized -> if (isJa) "コンピューター側でペアリング解除済み" else "Unpaired on the computer"
         is Session.Status.Offline -> status.message
     }
 
@@ -59,6 +108,12 @@ object AddressEdit {
     const val INVALID =
         "Enter a secure https:// address, 192.168.1.42:8810, or a name like " +
             "macbook.tail1234.ts.net."
+
+    const val INVALID_JA =
+        "安全な https:// アドレス、192.168.1.42:8810、または macbook.tail1234.ts.net " +
+            "のような名前を入力してください。"
+
+    fun invalid(isJa: Boolean = false): String = if (isJa) INVALID_JA else INVALID
 
     /** The same parse `Session.updateAddress` will do, so the form can say no first. */
     fun isValid(text: String): Boolean = Connection.parse(text) != null
@@ -148,16 +203,16 @@ class NotificationPermissionController(
     }
 
     companion object {
-        fun statusText(access: NotificationAccess): String = when (access) {
-            NotificationAccess.GRANTED -> "Allowed"
-            NotificationAccess.ASKABLE -> "Not allowed"
-            NotificationAccess.BLOCKED -> "Turned off in system settings"
+        fun statusText(access: NotificationAccess, isJa: Boolean = false): String = when (access) {
+            NotificationAccess.GRANTED -> if (isJa) "許可済み" else "Allowed"
+            NotificationAccess.ASKABLE -> if (isJa) "未許可" else "Not allowed"
+            NotificationAccess.BLOCKED -> if (isJa) "システム設定でオフ" else "Turned off in system settings"
         }
 
-        fun buttonText(access: NotificationAccess): String = when (access) {
-            NotificationAccess.GRANTED -> "Notifications are on"
-            NotificationAccess.ASKABLE -> "Enable notifications"
-            NotificationAccess.BLOCKED -> "Open notification settings"
+        fun buttonText(access: NotificationAccess, isJa: Boolean = false): String = when (access) {
+            NotificationAccess.GRANTED -> if (isJa) "通知はオンです" else "Notifications are on"
+            NotificationAccess.ASKABLE -> if (isJa) "通知を許可" else "Enable notifications"
+            NotificationAccess.BLOCKED -> if (isJa) "通知設定を開く" else "Open notification settings"
         }
 
         fun buttonEnabled(access: NotificationAccess): Boolean =

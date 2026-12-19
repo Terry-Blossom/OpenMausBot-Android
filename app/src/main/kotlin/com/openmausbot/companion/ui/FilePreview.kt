@@ -91,6 +91,8 @@ object FilePreviewRules {
     /** iOS reads 2 MB of a text file into the preview and says so. */
     const val TEXT_LIMIT_BYTES: Int = 2 * 1_024 * 1_024
     const val TRUNCATED_NOTE: String = "\n\n— Preview truncated. Share or open the file to read the rest. —"
+    const val TRUNCATED_NOTE_JA: String =
+        "\n\n— プレビューは省略されています。残りを読むにはファイルを共有するか開いてください。 —"
 
     fun kind(contentType: String, filename: String): FilePreviewKind {
         val mime = contentType.lowercase()
@@ -103,17 +105,27 @@ object FilePreviewRules {
         return FilePreviewKind.OTHER
     }
 
-    fun text(data: ByteArray): String {
+    fun text(data: ByteArray, isJa: Boolean = false): String {
         val visible = if (data.size > TEXT_LIMIT_BYTES) data.copyOf(TEXT_LIMIT_BYTES) else data
         val decoded = visible.toString(Charsets.UTF_8)
-        return if (data.size > TEXT_LIMIT_BYTES) decoded + TRUNCATED_NOTE else decoded
+        return if (data.size > TEXT_LIMIT_BYTES) {
+            decoded + if (isJa) TRUNCATED_NOTE_JA else TRUNCATED_NOTE
+        } else {
+            decoded
+        }
     }
 
     /** The name a bot's link points at, for the "Opening…" line. */
     fun nameForOpening(path: String): String =
         path.split('/', '\\').lastOrNull { it.isNotEmpty() }?.take(180) ?: "file"
 
-    fun noViewer(filename: String): String = "No app on this phone can open $filename."
+    fun noViewer(filename: String, isJa: Boolean = false): String =
+        if (isJa) "このスマートフォンで $filename を開けるアプリがありません。"
+        else "No app on this phone can open $filename."
+
+    fun noSharer(filename: String, isJa: Boolean = false): String =
+        if (isJa) "このスマートフォンで $filename を共有できるアプリがありません。"
+        else "No app on this phone can share $filename."
 }
 
 /** Bounds shared by sent-image thumbnails, full-screen previews, and screenshots. */
@@ -384,21 +396,22 @@ class FilePreviews(private val context: Context) {
     }
 
     /** Hand the file to the system. Returns the sentence to show when nothing will take it. */
-    fun openWithSystem(item: FilePreviewItem): String? {
+    fun openWithSystem(item: FilePreviewItem, isJa: Boolean = false): String? {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(contentUri(item), item.contentType)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return launchChooser(intent, item.filename, FilePreviewRules.noViewer(item.filename))
+        return launchChooser(intent, item.filename, FilePreviewRules.noViewer(item.filename, isJa))
     }
 
     /** Share only the private content URI; neither the computer path nor its bearer token leaves the app. */
-    fun share(item: FilePreviewItem): String? {
+    fun share(item: FilePreviewItem, isJa: Boolean = false): String? {
         val intent = Intent(Intent.ACTION_SEND)
             .setType(item.contentType)
             .putExtra(Intent.EXTRA_STREAM, contentUri(item))
             .putExtra(Intent.EXTRA_TITLE, item.filename)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return launchChooser(intent, "Share ${item.filename}", "No app on this phone can share ${item.filename}.")
+        val title = if (isJa) "${item.filename} を共有" else "Share ${item.filename}"
+        return launchChooser(intent, title, FilePreviewRules.noSharer(item.filename, isJa))
     }
 
     private fun contentUri(item: FilePreviewItem) =
@@ -444,6 +457,8 @@ internal fun FilePreviewSheet(
 ) {
     var actionError by remember(item.file.absolutePath) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
+    val strings = LocalAppStrings.current
+    val isJa = strings.isJa
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -454,7 +469,7 @@ internal fun FilePreviewSheet(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) { Text(if (LocalAppStrings.current.isJa) "完了" else "Done") }
+                    TextButton(onClick = onDismiss) { Text(if (isJa) "完了" else "Done") }
                     Text(
                         text = item.filename,
                         style = MaterialTheme.typography.titleMedium,
@@ -463,9 +478,6 @@ internal fun FilePreviewSheet(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                     )
-                    val strings = LocalAppStrings.current
-                    val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
-                        com.openmausbot.companion.storage.AppLanguage.JA
                     TextButton(onClick = { actionError = onShare() }) { Text(strings.shareLabel) }
                     TextButton(onClick = { actionError = onOpen() }) { Text(if (isJa) "開く" else "Open") }
                 }
@@ -481,17 +493,27 @@ internal fun FilePreviewSheet(
                 when (item.kind) {
                     FilePreviewKind.IMAGE -> FullScreenImage(item)
                     FilePreviewKind.MARKDOWN -> {
-                        val text = remember(item.file.absolutePath) { FilePreviewRules.text(item.data) }
+                        val text = remember(item.file.absolutePath, isJa) { FilePreviewRules.text(item.data, isJa) }
                         SelectionContainer(modifier = Modifier.weight(1f)) {
                             MarkdownText(
                                 source = text,
                                 openLink = { raw ->
                                     val web = LocalMessageLink.resolve(raw) as? LocalMessageLink.Web
                                     if (web == null) {
-                                        actionError = "Open links to other computer files from the original message."
+                                        actionError = if (isJa) {
+                                            "他のコンピューターのファイルへのリンクは、元のメッセージから開いてください。"
+                                        } else {
+                                            "Open links to other computer files from the original message."
+                                        }
                                     } else {
                                         runCatching { uriHandler.openUri(web.url) }
-                                            .onFailure { actionError = "That link couldn't be opened on this phone." }
+                                            .onFailure {
+                                                actionError = if (isJa) {
+                                                    "そのリンクはこのスマートフォンで開けませんでした。"
+                                                } else {
+                                                    "That link couldn't be opened on this phone."
+                                                }
+                                            }
                                     }
                                 },
                                 modifier = Modifier
@@ -502,7 +524,7 @@ internal fun FilePreviewSheet(
                         }
                     }
                     FilePreviewKind.TEXT -> {
-                        val text = remember(item.file.absolutePath) { FilePreviewRules.text(item.data) }
+                        val text = remember(item.file.absolutePath, isJa) { FilePreviewRules.text(item.data, isJa) }
                         SelectionContainer(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = text,

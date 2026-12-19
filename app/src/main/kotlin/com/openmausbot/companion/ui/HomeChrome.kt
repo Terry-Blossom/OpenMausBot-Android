@@ -72,7 +72,13 @@ internal val PAGE_MARGIN: Dp = 17.dp
 /** The account button: the initial of the person paired, on the raised grey. */
 @Composable
 internal fun AccountButton(name: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    TouchTarget(onClick = onClick, size = CHROME_BUTTON, contentDescription = "Account and settings", modifier = modifier) {
+    val isJa = LocalAppStrings.current.isJa
+    TouchTarget(
+        onClick = onClick,
+        size = CHROME_BUTTON,
+        contentDescription = if (isJa) "アカウントと設定" else "Account and settings",
+        modifier = modifier,
+    ) {
         Box(
             modifier = Modifier
                 .size(CHROME_BUTTON)
@@ -95,8 +101,12 @@ internal fun AccountButton(name: String?, onClick: () -> Unit, modifier: Modifie
  */
 @Composable
 internal fun HomeHero(bot: Bot, face: MausState, chief: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val isJa = LocalAppStrings.current.isJa
     Column(
-        modifier = modifier.pressable(onClick = onClick, onClickLabel = "Chat with ${bot.name}"),
+        modifier = modifier.pressable(
+            onClick = onClick,
+            onClickLabel = if (isJa) "${bot.name} とチャット" else "Chat with ${bot.name}",
+        ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(modifier = Modifier.size(HERO + 6.dp)) {
@@ -188,6 +198,7 @@ internal fun HomeFolder(
         animationSpec = tween(Durations.CHEVRON, easing = EaseOutCubic),
         label = "folder-chevron",
     )
+    val isJa = LocalAppStrings.current.isJa
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -196,7 +207,11 @@ internal fun HomeFolder(
                 .pressable(
                     onClick = onToggle,
                     press = Press.NONE,
-                    onClickLabel = if (expanded) "Collapse $title" else "Expand $title",
+                    onClickLabel = if (isJa) {
+                        if (expanded) "「$title」を折りたたむ" else "「$title」を展開"
+                    } else {
+                        if (expanded) "Collapse $title" else "Expand $title"
+                    },
                 )
                 .padding(horizontal = 19.dp),
             verticalAlignment = Alignment.CenterVertically,

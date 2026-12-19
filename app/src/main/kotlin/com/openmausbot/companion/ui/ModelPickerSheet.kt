@@ -146,7 +146,7 @@ fun ModelPickerBody(
             }
         } else {
             val currentInstance = instances.firstOrNull { it.instanceId == savedSelection.instanceId }
-            val modelNote = ModelRules.note(botBusy, currentInstance)
+            val modelNote = ModelRules.note(botBusy, currentInstance, isJa)
             modelNote?.let {
                 Text(
                     text = it,
@@ -169,7 +169,7 @@ fun ModelPickerBody(
                         }
                         add(level to label)
                     }
-                    add(null to if (isJa) "デフォルト" else ModelRules.DEFAULT_EFFORT_LABEL)
+                    add(null to ModelRules.defaultEffortLabel(isJa))
                 }
                 Text(
                     text = strings.reasoningLabel,
@@ -221,7 +221,7 @@ fun ModelPickerBody(
             val baseChoices = ModelRules.instanceChoices(instances, savedSelection)
             if (baseChoices.isEmpty()) {
                 Text(
-                    text = ModelRules.NONE_AVAILABLE,
+                    text = ModelRules.noneAvailable(isJa),
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTint,
                 )
@@ -237,7 +237,7 @@ fun ModelPickerBody(
                 } else {
                     filtered.forEach { (inst, models) ->
                         Text(
-                            text = ModelRules.instanceLabel(inst),
+                            text = ModelRules.instanceLabel(inst, isJa),
                             style = MaterialTheme.typography.labelMedium,
                             color = secondaryTint,
                             modifier = Modifier.padding(top = 4.dp),

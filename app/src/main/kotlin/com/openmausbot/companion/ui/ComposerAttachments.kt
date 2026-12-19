@@ -52,13 +52,28 @@ import kotlin.math.min
 object AttachmentImportRules {
     const val TOO_MANY: String = "Send up to ${AttachmentPolicy.MAXIMUM_ITEMS} items at a time."
 
-    fun unreadable(name: String): String = "OpenMausBot couldn't read $name. Try exporting it to Files first."
+    fun tooMany(isJa: Boolean = false): String =
+        if (isJa) "一度に送信できるのは最大 ${AttachmentPolicy.MAXIMUM_ITEMS} 個です。" else TOO_MANY
 
-    fun unsupported(name: String): String =
+    fun unreadable(name: String, isJa: Boolean = false): String = if (isJa) {
+        "OpenMausBot は $name を読み取れませんでした。先にファイルアプリへ書き出してお試しください。"
+    } else {
+        "OpenMausBot couldn't read $name. Try exporting it to Files first."
+    }
+
+    fun unsupported(name: String, isJa: Boolean = false): String = if (isJa) {
+        "$name は対応していない添付ファイルです。画像、PDF、テキスト、Word、Excel、PowerPoint " +
+            "ファイルをお試しください。"
+    } else {
         "$name isn't a supported attachment. Try an image, PDF, text, Word, Excel, or PowerPoint file."
+    }
 
-    fun tooLarge(name: String, limitBytes: Int): String =
-        "$name is larger than the ${formatBytes(limitBytes.toLong())} remaining attachment limit."
+    fun tooLarge(name: String, limitBytes: Int, isJa: Boolean = false): String =
+        if (isJa) {
+            "$name は残りの添付上限（${formatBytes(limitBytes.toLong())}）を超えています。"
+        } else {
+            "$name is larger than the ${formatBytes(limitBytes.toLong())} remaining attachment limit."
+        }
 
     /** `Photo.jpg` for one, `Photo 2.jpg` for the second of several. */
     fun photoName(index: Int, count: Int, extension: String): String =
@@ -111,18 +126,24 @@ object AttachmentImport {
     private const val PHOTO_MAX_PIXELS = 3_072
 
     /** A document (or an image) from the system file picker. */
-    fun readDocument(resolver: ContentResolver, uri: Uri, remainingBytes: Int): PendingMessageAttachment {
-        val name = safeName(displayName(resolver, uri) ?: "that file")
+    fun readDocument(
+        resolver: ContentResolver,
+        uri: Uri,
+        remainingBytes: Int,
+        isJa: Boolean = false,
+    ): PendingMessageAttachment {
+        val name = safeName(displayName(resolver, uri) ?: if (isJa) "このファイル" else "that file")
         val mime = AttachmentPolicy.normalizedMime(
             resolver.getType(uri)?.takeIf { it.isNotBlank() && it != "*/*" }
                 ?: mimeForName(name)
                 ?: "application/octet-stream",
         )
-        val kind = AttachmentPolicy.kindForMime(mime) ?: throw AttachmentImportException(AttachmentImportRules.unsupported(name))
+        val kind = AttachmentPolicy.kindForMime(mime)
+            ?: throw AttachmentImportException(AttachmentImportRules.unsupported(name, isJa))
         val limit = AttachmentImportRules.readLimit(kind, remainingBytes)
         val data = readBounded(resolver, uri, limit)
-            ?: throw AttachmentImportException(AttachmentImportRules.tooLarge(name, limit))
-        if (data.isEmpty()) throw AttachmentImportException(AttachmentImportRules.unreadable(name))
+            ?: throw AttachmentImportException(AttachmentImportRules.tooLarge(name, limit, isJa))
+        if (data.isEmpty()) throw AttachmentImportException(AttachmentImportRules.unreadable(name, isJa))
         return PendingMessageAttachment(data = data, name = name, mime = mime, kind = kind)
     }
 
@@ -138,8 +159,13 @@ object AttachmentImport {
         index: Int,
         count: Int,
         remainingBytes: Int,
+        isJa: Boolean = false,
     ): PendingMessageAttachment {
-        val label = if (count == 1) "that photo" else "photo ${index + 1}"
+        val label = if (count == 1) {
+            if (isJa) "この写真" else "that photo"
+        } else {
+            if (isJa) "写真 ${index + 1}" else "photo ${index + 1}"
+        }
         val declared = AttachmentPolicy.normalizedMime(resolver.getType(uri).orEmpty())
         val limit = AttachmentImportRules.readLimit(PendingMessageAttachment.Kind.IMAGE, remainingBytes)
         val raw = readBounded(resolver, uri, limit)
@@ -153,8 +179,10 @@ object AttachmentImport {
             )
         }
         val jpeg = transcodeJpeg(resolver, uri)
-            ?: throw AttachmentImportException(AttachmentImportRules.unsupported(label))
-        if (jpeg.size > limit) throw AttachmentImportException(AttachmentImportRules.tooLarge(label, limit))
+            ?: throw AttachmentImportException(AttachmentImportRules.unsupported(label, isJa))
+        if (jpeg.size > limit) {
+            throw AttachmentImportException(AttachmentImportRules.tooLarge(label, limit, isJa))
+        }
         return PendingMessageAttachment(
             data = jpeg,
             name = AttachmentImportRules.photoName(index, count, "jpg"),
@@ -260,7 +288,11 @@ internal fun PendingAttachmentChip(
         TouchTarget(
             onClick = onRemove,
             enabled = enabled,
-            contentDescription = "Remove ${attachment.name}",
+            contentDescription = if (LocalAppStrings.current.isJa) {
+                "${attachment.name} を削除"
+            } else {
+                "Remove ${attachment.name}"
+            },
         ) {
             Box(
                 modifier = Modifier

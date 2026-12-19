@@ -33,6 +33,28 @@ object ModelRules {
     private const val BUSY_NOTE: String = "Stop this bot before changing its model."
     private const val UNAVAILABLE_NOTE: String = "Choose an available provider to change this bot's model."
 
+    const val FOOTER_JA: String =
+        "プロバイダーのアカウントと API キーはコンピューター側に残ります。「デフォルト」は" +
+            "推論レベルを送信せず、プロバイダーに任せます。"
+    const val LOADING_JA: String = "モデルを読み込み中"
+    const val NONE_AVAILABLE_JA: String = "利用できるモデルプロバイダーがありません"
+    const val CURRENT_PROVIDER_UNAVAILABLE_JA: String = "現在のプロバイダー（利用不可）"
+    const val DEFAULT_EFFORT_LABEL_JA: String = "デフォルト"
+    private const val BUSY_NOTE_JA: String = "モデルを変更する前に、このボットを停止してください。"
+    private const val UNAVAILABLE_NOTE_JA: String = "このボットのモデルを変更するには、利用可能なプロバイダーを選択してください。"
+
+    fun footer(isJa: Boolean = false): String = if (isJa) FOOTER_JA else FOOTER
+
+    fun loading(isJa: Boolean = false): String = if (isJa) LOADING_JA else LOADING
+
+    fun noneAvailable(isJa: Boolean = false): String = if (isJa) NONE_AVAILABLE_JA else NONE_AVAILABLE
+
+    fun currentProviderUnavailable(isJa: Boolean = false): String =
+        if (isJa) CURRENT_PROVIDER_UNAVAILABLE_JA else CURRENT_PROVIDER_UNAVAILABLE
+
+    fun defaultEffortLabel(isJa: Boolean = false): String =
+        if (isJa) DEFAULT_EFFORT_LABEL_JA else DEFAULT_EFFORT_LABEL
+
     /**
      * The providers the picker offers: the available ones, with the bot's
      * current provider in front when it has gone unavailable, so the picker can
@@ -113,15 +135,19 @@ object ModelRules {
         }
 
     /** The line under the pickers, or null when nothing stands in the way. */
-    fun note(botBusy: Boolean?, instance: Instance?): String? = when {
-        botBusy == true -> BUSY_NOTE
-        instance?.snapshot?.isAvailable != true -> UNAVAILABLE_NOTE
+    fun note(botBusy: Boolean?, instance: Instance?, isJa: Boolean = false): String? = when {
+        botBusy == true -> if (isJa) BUSY_NOTE_JA else BUSY_NOTE
+        instance?.snapshot?.isAvailable != true -> if (isJa) UNAVAILABLE_NOTE_JA else UNAVAILABLE_NOTE
         else -> null
     }
 
-    fun instanceLabel(instance: Instance): String {
+    fun instanceLabel(instance: Instance, isJa: Boolean = false): String {
         val name = instance.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: instance.instanceId
-        return if (instance.snapshot.isAvailable) name else "$name (Unavailable)"
+        return if (instance.snapshot.isAvailable) {
+            name
+        } else {
+            if (isJa) "$name（利用不可）" else "$name (Unavailable)"
+        }
     }
 
     /**

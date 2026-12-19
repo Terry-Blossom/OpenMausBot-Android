@@ -49,14 +49,48 @@ object VoiceSettingsRules {
     const val SAVED: String = "Key saved. Calls are ready."
     const val REMOVED: String = "Key removed."
 
-    fun statusText(status: ConfigStatus?): String? = status?.let { if (it.isTTSConfigured) "Ready" else "Not set up" }
+    const val HEADER_JA: String = "通話と読み上げ"
+    const val HEADER_FOOTER_JA: String =
+        "通話にはコンピューターで設定した音声を使用します。各ボットの音声はプロフィールで選択します。"
+    const val SYSTEM_NOTE_JA: String =
+        "このコンピューターは内蔵の音声を使用しています。ここからキーを使うには ElevenLabs に切り替えてください。"
+    const val KEY_FOOTER_JA: String =
+        "キーはコンピューター上で検証・保存され、このスマートフォンには保存されません。" +
+            "elevenlabs.io → Settings → API Keys で取得できます。"
+    const val SAVED_JA: String = "キーを保存しました。通話の準備ができました。"
+    const val REMOVED_JA: String = "キーを削除しました。"
+
+    fun header(isJa: Boolean = false): String = if (isJa) HEADER_JA else HEADER
+
+    fun headerFooter(isJa: Boolean = false): String = if (isJa) HEADER_FOOTER_JA else HEADER_FOOTER
+
+    fun systemNote(isJa: Boolean = false): String = if (isJa) SYSTEM_NOTE_JA else SYSTEM_NOTE
+
+    fun keyFooter(isJa: Boolean = false): String = if (isJa) KEY_FOOTER_JA else KEY_FOOTER
+
+    fun saved(isJa: Boolean = false): String = if (isJa) SAVED_JA else SAVED
+
+    fun removed(isJa: Boolean = false): String = if (isJa) REMOVED_JA else REMOVED
+
+    fun statusText(status: ConfigStatus?, isJa: Boolean = false): String? = status?.let {
+        if (it.isTTSConfigured) {
+            if (isJa) "準備完了" else "Ready"
+        } else {
+            if (isJa) "未設定" else "Not set up"
+        }
+    }
 
     fun usesSystemVoices(status: ConfigStatus?): Boolean = status?.voiceProvider == VoiceProvider.SYSTEM
 
     /** The key section is drawn only under ElevenLabs; the built-in engine has no key to enter. */
     fun showsKeyField(status: ConfigStatus?): Boolean = !usesSystemVoices(status)
 
-    fun saveLabel(status: ConfigStatus?): String = if (status?.isTTSConfigured == true) "Replace key" else "Save key"
+    fun saveLabel(status: ConfigStatus?, isJa: Boolean = false): String =
+        if (status?.isTTSConfigured == true) {
+            if (isJa) "キーを置き換える" else "Replace key"
+        } else {
+            if (isJa) "キーを保存" else "Save key"
+        }
 
     fun canSave(key: String, saving: Boolean): Boolean = !saving && key.isNotBlank()
 
@@ -76,6 +110,7 @@ object VoiceSettingsRules {
 @Composable
 fun VoiceSettingsScreen(onBack: () -> Unit) {
     val session = LocalCompanion.current.session
+    val isJa = LocalAppStrings.current.isJa
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<ConfigStatus?>(null) }
     var key by rememberSaveable { mutableStateOf("") }
@@ -115,9 +150,9 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (isJa) "戻る" else "Back")
             }
-            Text(if (LocalAppStrings.current.isJa) "音声" else "Voice", style = MaterialTheme.typography.titleMedium)
+            Text(if (isJa) "音声" else "Voice", style = MaterialTheme.typography.titleMedium)
         }
         Column(
             modifier = Modifier
@@ -128,11 +163,11 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(VoiceSettingsRules.HEADER.uppercase(), style = MaterialTheme.typography.labelMedium, color = secondaryTint)
+                Text(VoiceSettingsRules.header(isJa).uppercase(), style = MaterialTheme.typography.labelMedium, color = secondaryTint)
                 HorizontalDivider()
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (LocalAppStrings.current.isJa) "ステータス" else "Status", style = MaterialTheme.typography.bodyMedium, color = secondaryTint, modifier = Modifier.weight(1f))
-                    val text = VoiceSettingsRules.statusText(status)
+                    Text(if (isJa) "ステータス" else "Status", style = MaterialTheme.typography.bodyMedium, color = secondaryTint, modifier = Modifier.weight(1f))
+                    val text = VoiceSettingsRules.statusText(status, isJa)
                     if (text == null) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
@@ -144,12 +179,12 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
                     }
                 }
                 if (VoiceSettingsRules.usesSystemVoices(status)) {
-                    Text(VoiceSettingsRules.SYSTEM_NOTE, style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
-                    ActionRow(text = "Use ElevenLabs", enabled = !saving) {
+                    Text(VoiceSettingsRules.systemNote(isJa), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+                    ActionRow(text = if (isJa) "ElevenLabs を使う" else "Use ElevenLabs", enabled = !saving) {
                         run({ session.updateVoiceProvider("elevenlabs") }, success = null)
                     }
                 }
-                Text(VoiceSettingsRules.HEADER_FOOTER, style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+                Text(VoiceSettingsRules.headerFooter(isJa), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
             }
 
             if (VoiceSettingsRules.showsKeyField(status)) {
@@ -159,7 +194,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
                     OutlinedTextField(
                         value = key,
                         onValueChange = { key = it },
-                        label = { Text(if (LocalAppStrings.current.isJa) "ElevenLabs API キー" else "ElevenLabs API key") },
+                        label = { Text(if (isJa) "ElevenLabs API キー" else "ElevenLabs API key") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
@@ -168,7 +203,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
                             ActionRow(
-                                text = VoiceSettingsRules.saveLabel(status),
+                                text = VoiceSettingsRules.saveLabel(status, isJa),
                                 enabled = VoiceSettingsRules.canSave(key, saving),
                             ) {
                                 val entered = key
@@ -178,15 +213,15 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
                                         if (error == null) key = ""
                                         error
                                     },
-                                    success = VoiceSettingsRules.SAVED,
+                                    success = VoiceSettingsRules.saved(isJa),
                                 )
                             }
                         }
                         if (saving) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     }
                     if (VoiceSettingsRules.canRemove(status, saving = false)) {
-                        ActionRow(text = "Remove key", enabled = !saving, destructive = true) {
-                            run({ session.updateVoiceKey("") }, success = VoiceSettingsRules.REMOVED)
+                        ActionRow(text = if (isJa) "キーを削除" else "Remove key", enabled = !saving, destructive = true) {
+                            run({ session.updateVoiceKey("") }, success = VoiceSettingsRules.removed(isJa))
                         }
                     }
                     message?.let {
@@ -196,7 +231,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
                             color = if (messageIsError) MaterialTheme.colorScheme.error else AppColors.status.success,
                         )
                     }
-                    Text(VoiceSettingsRules.KEY_FOOTER, style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+                    Text(VoiceSettingsRules.keyFooter(isJa), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
                 }
             } else {
                 message?.let { Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }

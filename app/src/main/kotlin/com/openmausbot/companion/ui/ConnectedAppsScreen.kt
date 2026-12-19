@@ -78,6 +78,7 @@ fun ConnectedAppsScreen(
     val session = environment.session
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isJa = LocalAppStrings.current.isJa
 
     var catalog by remember { mutableStateOf<ConnectorCatalog?>(null) }
     var inventory by remember { mutableStateOf(ConnectedAppsInventory()) }
@@ -112,9 +113,17 @@ fun ConnectedAppsScreen(
                 // browser instead of placing them in our process.
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toASCIIString())))
             } catch (_: ActivityNotFoundException) {
-                session.actionError = "This phone has no browser available to open the authorization page."
+                session.actionError = if (isJa) {
+                    "このスマートフォンには、認証ページを開くためのブラウザーがありません。"
+                } else {
+                    "This phone has no browser available to open the authorization page."
+                }
             } catch (_: SecurityException) {
-                session.actionError = "The authorization page could not be opened. Check your browser restrictions and try again."
+                session.actionError = if (isJa) {
+                    "認証ページを開けませんでした。ブラウザーの制限を確認して、もう一度お試しください。"
+                } else {
+                    "The authorization page could not be opened. Check your browser restrictions and try again."
+                }
             }
         }
     }
@@ -154,7 +163,7 @@ fun ConnectedAppsScreen(
             TextButton(
                 onClick = { scope.launch { refresh(showProgress = true) } },
                 enabled = !refreshing,
-            ) { Text(if (refreshing) "Refreshing…" else "Refresh") }
+            ) { Text(if (refreshing) if (isJa) "更新中…" else "Refreshing…" else if (isJa) "更新" else "Refresh") }
         }
         HorizontalDivider()
 
@@ -178,7 +187,6 @@ fun ConnectedAppsScreen(
             ConnectedAppsPolicy.showSetupNotice(catalog, inventory.credentialStoreUnreadable)
         }
 
-        val isJa = LocalAppStrings.current.isJa
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -234,9 +242,14 @@ fun ConnectedAppsScreen(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(if (LocalAppStrings.current.isJa) "アプリ連携の設定が必要です" else "Connected apps need setup", fontWeight = FontWeight.SemiBold)
+                                Text(if (isJa) "アプリ連携の設定が必要です" else "Connected apps need setup", fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "Configure Composio on your computer first. Provider credentials are never returned to this phone.",
+                                    if (isJa) {
+                                        "先にコンピューター側で Composio を設定してください。プロバイダーの認証情報が" +
+                                            "このスマートフォンに返されることはありません。"
+                                    } else {
+                                        "Configure Composio on your computer first. Provider credentials are never returned to this phone."
+                                    },
                                     color = secondaryTint,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
@@ -314,7 +327,12 @@ fun ConnectedAppsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "An alias makes the account explicit when an agent uses more than one ${target.label} account.",
+                        if (isJa) {
+                            "エージェントが複数の ${target.label} アカウントを使う場合、別名を付けると" +
+                                "どのアカウントかを明示できます。"
+                        } else {
+                            "An alias makes the account explicit when an agent uses more than one ${target.label} account."
+                        },
                         color = secondaryTint,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -349,14 +367,27 @@ private val AliasTargetSaver = listSaver<AliasTarget?, String>(
 
 @Composable
 private fun CredentialStoreWarning(hasLastKnownInventory: Boolean) {
+    val isJa = LocalAppStrings.current.isJa
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (LocalAppStrings.current.isJa) "アカウントを再確認できませんでした" else "Accounts could not be re-checked", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.tertiary)
+            Text(if (isJa) "アカウントを再確認できませんでした" else "Accounts could not be re-checked", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.tertiary)
             Text(
                 if (hasLastKnownInventory) {
-                    "Showing what was connected last time. Your computer could not open its credential store just now, so these accounts could not be re-checked. Nothing has been disconnected — restarting OpenMausBot on your computer usually clears this."
+                    if (isJa) {
+                        "前回接続されていた内容を表示しています。コンピューターが今は認証情報ストアを" +
+                            "開けなかったため、アカウントを再確認できませんでした。接続が解除された" +
+                            "ものはありません。コンピューターで OpenMausBot を再起動すると通常は解消します。"
+                    } else {
+                        "Showing what was connected last time. Your computer could not open its credential store just now, so these accounts could not be re-checked. Nothing has been disconnected — restarting OpenMausBot on your computer usually clears this."
+                    }
                 } else {
-                    "Your computer could not open its credential store, so it cannot say which accounts are connected. Nothing has been disconnected — restarting OpenMausBot on your computer usually clears this."
+                    if (isJa) {
+                        "コンピューターが認証情報ストアを開けなかったため、どのアカウントが接続されて" +
+                            "いるか確認できません。接続が解除されたものはありません。コンピューターで " +
+                            "OpenMausBot を再起動すると通常は解消します。"
+                    } else {
+                        "Your computer could not open its credential store, so it cannot say which accounts are connected. Nothing has been disconnected — restarting OpenMausBot on your computer usually clears this."
+                    }
                 },
                 color = secondaryTint,
                 style = MaterialTheme.typography.bodyMedium,

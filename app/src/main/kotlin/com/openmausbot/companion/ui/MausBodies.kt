@@ -587,4 +587,52 @@ internal object MausBodies {
      * (including a null id, e.g. an untrusted persisted or streamed value).
      */
     fun body(id: String?): Body = id?.let { all[it] } ?: all.getValue(DEFAULT_ID)
+
+    /**
+     * Display names in Japanese, keyed by body id. The ids and [Body.name] stay
+     * exactly as generated — they are wire values the desktop and iOS share —
+     * so translation lives beside the catalog rather than in its constructors.
+     */
+    private val namesJa: Map<String, String> = mapOf(
+        "cursor" to "カーソル",
+        "blob" to "ブロブ",
+        "circle" to "円",
+        "squircle" to "スクワークル",
+        "capsule" to "カプセル",
+        "drop" to "しずく",
+        "shield" to "シールド",
+        "hexagon" to "六角形",
+        "diamond" to "ダイヤ",
+        "star" to "星",
+        "obj-controller" to "ゲームコントローラー",
+        "obj-barbell" to "ダンベル",
+        "obj-mug" to "マグカップ",
+        "obj-lightbulb" to "電球",
+        "obj-chat" to "チャット",
+        "obj-sprout" to "新芽",
+        "obj-watering-can" to "じょうろ",
+        "obj-book" to "本",
+        "obj-brain" to "脳",
+        "obj-bull" to "ブル",
+        "obj-bunny" to "うさぎ",
+        "obj-camera" to "カメラ",
+        "obj-cat" to "ねこ",
+        "obj-cloud" to "雲",
+        "obj-egg" to "たまご",
+        "obj-ghost" to "おばけ",
+        "obj-magnifier" to "虫めがね",
+        "obj-paint-brush" to "絵筆",
+        "obj-palette" to "パレット",
+        "obj-rocket" to "ロケット",
+        "obj-witch-hat" to "魔女の帽子",
+        "obj-terminal" to "ターミナル",
+        "obj-globe" to "地球儀",
+    )
+
+    /** The body's display name in the phone's language; [Body.name] for English. */
+    fun displayName(body: Body, isJa: Boolean = false): String =
+        if (isJa) namesJa[body.id] ?: body.name else body.name
+
+    /** The display name for a body id (with the catalog's fallback), in either language. */
+    fun displayName(id: String?, isJa: Boolean = false): String = displayName(body(id), isJa)
 }

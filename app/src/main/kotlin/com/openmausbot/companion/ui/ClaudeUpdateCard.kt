@@ -66,6 +66,7 @@ sealed interface ClaudeUpdatePhase {
 @Composable
 fun ClaudeUpdateCard(messageId: String, instanceId: String) {
     val session = LocalCompanion.current.session
+    val isJa = LocalAppStrings.current.isJa
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
     var phase by remember(messageId) { mutableStateOf<ClaudeUpdatePhase>(ClaudeUpdatePhase.Ask) }
@@ -99,16 +100,20 @@ fun ClaudeUpdateCard(messageId: String, instanceId: String) {
         when (val current = phase) {
             ClaudeUpdatePhase.Ask -> {
                 Text(
-                    "This model needs a newer Claude Code. I can update Claude for you.",
+                    if (isJa) {
+                        "このモデルには新しい Claude Code が必要です。Claude の更新を自動で行えます。"
+                    } else {
+                        "This model needs a newer Claude Code. I can update Claude for you."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Button(onClick = ::update) { Text(if (LocalAppStrings.current.isJa) "Claude を自動更新" else "Update Claude for me") }
+                    Button(onClick = ::update) { Text(if (isJa) "Claude を自動更新" else "Update Claude for me") }
                     TextButton(onClick = { phase = ClaudeUpdatePhase.Manual }) {
-                        Text(if (LocalAppStrings.current.isJa) "自分で更新する" else "I'll do it myself")
+                        Text(if (isJa) "自分で更新する" else "I'll do it myself")
                     }
                 }
             }
@@ -122,7 +127,11 @@ fun ClaudeUpdateCard(messageId: String, instanceId: String) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "Updating Claude Code… this can take a minute.",
+                    if (isJa) {
+                        "Claude Code を更新中… 1 分ほどかかることがあります。"
+                    } else {
+                        "Updating Claude Code… this can take a minute."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTint,
                 )
@@ -134,7 +143,11 @@ fun ClaudeUpdateCard(messageId: String, instanceId: String) {
                 val green = Color(MausPalette.argb("green"))
                 Icon(Icons.Filled.Check, contentDescription = null, tint = green, modifier = Modifier.size(16.dp))
                 Text(
-                    "Claude updated — ${current.version}. Send your message again.",
+                    if (isJa) {
+                        "Claude を更新しました — ${current.version}。メッセージをもう一度送信してください。"
+                    } else {
+                        "Claude updated — ${current.version}. Send your message again."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -145,7 +158,11 @@ fun ClaudeUpdateCard(messageId: String, instanceId: String) {
                     }
                 }
                 Text(
-                    "Run this in Terminal on your computer, then send your message again:",
+                    if (isJa) {
+                        "コンピューターのターミナルで次を実行してから、メッセージをもう一度送信してください："
+                    } else {
+                        "Run this in Terminal on your computer, then send your message again:"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTint,
                 )
@@ -169,10 +186,19 @@ fun ClaudeUpdateCard(messageId: String, instanceId: String) {
                                 copied = true
                             }
                         },
-                    ) { Text(if (copied) "Copied" else "Copy", fontWeight = FontWeight.Medium) }
+                    ) {
+                        Text(
+                            if (copied) {
+                                if (isJa) "コピー済み" else "Copied"
+                            } else {
+                                if (isJa) "コピー" else "Copy"
+                            },
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
                 if (current is ClaudeUpdatePhase.Failed) {
-                    Button(onClick = ::update) { Text(if (LocalAppStrings.current.isJa) "もう一度更新を試す" else "Try updating again") }
+                    Button(onClick = ::update) { Text(if (isJa) "もう一度更新を試す" else "Try updating again") }
                 }
             }
         }

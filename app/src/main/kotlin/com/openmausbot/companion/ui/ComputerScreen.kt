@@ -114,7 +114,7 @@ fun ComputerScreen(
         if (image != null) {
             Image(
                 bitmap = image,
-                contentDescription = "${bot.name}'s computer",
+                contentDescription = if (isJa) "${bot.name} のコンピューター" else "${bot.name}'s computer",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -125,7 +125,7 @@ fun ComputerScreen(
                 headline = when (waitingState) {
                     ComputerPolicy.WaitingState.TIMED_OUT ->
                         if (isJa) "画面フレームがまだ届いていません" else "No screen frame received yet"
-                    ComputerPolicy.WaitingState.LOADING -> ComputerPolicy.waitingHeadline(bot)
+                    ComputerPolicy.WaitingState.LOADING -> ComputerPolicy.waitingHeadline(bot, isJa)
                     ComputerPolicy.WaitingState.IDLE ->
                         if (isJa) "待機中です" else ComputerPolicy.waitingHeadline(bot)
                 },
@@ -171,7 +171,7 @@ fun ComputerScreen(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = ComputerPolicy.statusLabel(bot),
+                text = ComputerPolicy.statusLabel(bot, isJa),
                 style = MaterialTheme.typography.labelLarge,
                 color = if (bot.busy == true) {
                     Color(MausPalette.argb("green"))
@@ -210,11 +210,11 @@ fun ComputerScreen(
                             strokeWidth = 2.dp,
                         )
                     } else {
-                        Text(ComputerPolicy.OPEN_DESKTOP)
+                        Text(ComputerPolicy.openDesktop(isJa))
                     }
                 }
                 Text(
-                    text = ComputerPolicy.VNC_NOTE,
+                    text = ComputerPolicy.vncNote(isJa),
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.6f),
                     textAlign = TextAlign.Center,
@@ -226,8 +226,8 @@ fun ComputerScreen(
     if (confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },
-            title = { Text(ComputerPolicy.CONFIRM_TITLE) },
-            text = { Text(ComputerPolicy.CONFIRM_MESSAGE) },
+            title = { Text(ComputerPolicy.confirmTitle(isJa)) },
+            text = { Text(ComputerPolicy.confirmMessage(isJa)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -242,7 +242,7 @@ fun ComputerScreen(
                                 failure = environment.openCloudDesktop(session.cloudDesktop(bot))
                             } catch (error: Throwable) {
                                 if (error is kotlinx.coroutines.CancellationException) throw error
-                                failure = error.message ?: "Could not open the cloud desktop."
+                                failure = error.message ?: if (isJa) "クラウドデスクトップを開けませんでした。" else "Could not open the cloud desktop."
                             } finally {
                                 opening = false
                             }

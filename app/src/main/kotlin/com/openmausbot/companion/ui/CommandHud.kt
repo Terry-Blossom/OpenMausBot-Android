@@ -61,6 +61,7 @@ fun CommandSkillHud(
     modifier: Modifier = Modifier,
 ) {
     val visible = remember(commands, draft) { SlashCommands.matching(commands, draft) }
+    val isJa = LocalAppStrings.current.isJa
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -76,13 +77,16 @@ fun CommandSkillHud(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "SLASH COMMANDS",
+                text = if (isJa) "スラッシュコマンド" else "SLASH COMMANDS",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = secondaryTint,
                 modifier = Modifier.weight(1f),
             )
-            TouchTarget(onClick = onClose, contentDescription = "Close slash commands") {
+            TouchTarget(
+                onClick = onClose,
+                contentDescription = if (isJa) "スラッシュコマンドを閉じる" else "Close slash commands",
+            ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = null,

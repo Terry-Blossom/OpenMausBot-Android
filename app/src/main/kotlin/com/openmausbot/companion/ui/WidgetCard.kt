@@ -266,6 +266,7 @@ internal fun WidgetCardView(
 ) {
     val root = remember(widget.root, widget.rev) { widget.parsedRoot } ?: return
     val settled = widget.settled
+    val isJa = LocalAppStrings.current.isJa
 
     if (settled != null) {
         SettledWidgetView(
@@ -312,7 +313,11 @@ internal fun WidgetCardView(
             if (isSubmit) {
                 val missing = validateRequiredWidgetFields(root, values, other)
                 if (missing.isNotEmpty()) {
-                    errorMessage = "Required: ${missing.joinToString(", ")}"
+                    errorMessage = if (isJa) {
+                        "必須: ${missing.joinToString(", ")}"
+                    } else {
+                        "Required: ${missing.joinToString(", ")}"
+                    }
                     return
                 }
             }
@@ -341,7 +346,8 @@ internal fun WidgetCardView(
                     }
                 },
                 onFailure = { err ->
-                    errorMessage = err.message?.takeIf { it.isNotBlank() } ?: "Action failed"
+                    errorMessage = err.message?.takeIf { it.isNotBlank() }
+                        ?: if (isJa) "アクションに失敗しました" else "Action failed"
                 },
             )
         }
@@ -382,7 +388,7 @@ internal fun WidgetCardView(
                     val isClient = isClientOnlyWidgetAction(confirm.action)
                     val enabled = pendingRef == null && (!viewOnly || isClient)
                     WidgetActionButton(
-                        label = confirm.label.ifBlank { "Confirm" },
+                        label = confirm.label.ifBlank { if (isJa) "確認" else "Confirm" },
                         style = "primary",
                         enabled = enabled,
                         loading = pendingRef == ref,
@@ -402,7 +408,7 @@ internal fun WidgetCardView(
                     val isClient = isClientOnlyWidgetAction(cancel.action)
                     val enabled = pendingRef == null && (!viewOnly || isClient)
                     WidgetActionButton(
-                        label = cancel.label.ifBlank { "Cancel" },
+                        label = cancel.label.ifBlank { if (isJa) "キャンセル" else "Cancel" },
                         style = "outline",
                         enabled = enabled,
                         loading = pendingRef == ref,
@@ -442,8 +448,15 @@ private fun SettledWidgetView(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember(messageId) { mutableStateOf(false) }
+    val isJa = LocalAppStrings.current.isJa
     val isCancel = settled.tone == "cancel"
-    val label = settled.label.ifBlank { if (isCancel) "Cancelled" else "Done" }
+    val label = settled.label.ifBlank {
+        if (isCancel) {
+            if (isJa) "キャンセル済み" else "Cancelled"
+        } else {
+            if (isJa) "完了" else "Done"
+        }
+    }
 
     val lockedValues = remember(messageId, settled) {
         mutableStateMapOf<String, JsonElement>().apply {
@@ -514,7 +527,11 @@ private fun SettledWidgetView(
                     .clickable { expanded = !expanded },
             ) {
                 Text(
-                    text = if (expanded) "Hide details" else "Details",
+                    text = if (expanded) {
+                        if (isJa) "詳細を隠す" else "Hide details"
+                    } else {
+                        if (isJa) "詳細" else "Details"
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -925,6 +942,7 @@ private fun WidgetListViewItem(
     modifier: Modifier = Modifier,
 ) {
     val itemValue = node.stringValue ?: node.id ?: node.label.orEmpty()
+    val isJa = LocalAppStrings.current.isJa
     val isRadio = radioGroupName != null
     val selected = isRadio &&
         (ctx.values[radioGroupName] as? JsonPrimitive)?.content == itemValue
@@ -994,7 +1012,7 @@ private fun WidgetListViewItem(
         if (selected) {
             Icon(
                 imageVector = Icons.Filled.Check,
-                contentDescription = "Selected",
+                contentDescription = if (isJa) "選択済み" else "Selected",
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
             )
@@ -1146,9 +1164,10 @@ private fun WidgetImageNode(
     modifier: Modifier = Modifier,
 ) {
     val src = node.src?.trim().orEmpty()
+    val isJa = LocalAppStrings.current.isJa
     val label = node.alt?.takeIf { it.isNotBlank() }
         ?: src.substringAfterLast('/').takeIf { it.isNotBlank() }
-        ?: "Image"
+        ?: if (isJa) "画像" else "Image"
     val isWebUrl = src.startsWith("http://") || src.startsWith("https://")
     val shape = RoundedCornerShape(10.dp)
 
@@ -1377,7 +1396,7 @@ private fun WidgetButtonNode(
         ?: if (node.submit == true) "primary" else "secondary"
 
     WidgetActionButton(
-        label = node.label ?: node.stringValue ?: "Action",
+        label = node.label ?: node.stringValue ?: if (LocalAppStrings.current.isJa) "アクション" else "Action",
         style = style,
         enabled = enabled,
         loading = ctx.pendingRef == ref,
@@ -1410,6 +1429,7 @@ private fun WidgetActionButton(
 ) {
     val contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
     val minHeightMod = modifier.defaultMinSize(minHeight = 36.dp)
+    val isJa = LocalAppStrings.current.isJa
 
     @Composable
     fun ButtonInner(tint: Color) {
@@ -1425,7 +1445,7 @@ private fun WidgetActionButton(
                 )
                 acked -> Icon(
                     imageVector = Icons.Filled.Check,
-                    contentDescription = "Done",
+                    contentDescription = if (isJa) "完了" else "Done",
                     tint = tint,
                     modifier = Modifier.size(14.dp),
                 )
@@ -1534,6 +1554,7 @@ private fun WidgetSelectNode(
     modifier: Modifier = Modifier,
 ) {
     val fieldName = node.name?.takeIf { it.isNotBlank() } ?: return
+    val isJa = LocalAppStrings.current.isJa
     val enabled = !ctx.locked && node.disabled != true && !ctx.viewOnly
     val allowOther = node.allowOther != false
     val currentVal = (ctx.values[fieldName] as? JsonPrimitive)?.content
@@ -1568,9 +1589,9 @@ private fun WidgetSelectNode(
             ) {
                 val displayText = when {
                     selectedOption != null -> selectedOption.label
-                    isOtherSelected -> "Other"
+                    isOtherSelected -> if (isJa) "その他" else "Other"
                     !currentVal.isNullOrBlank() -> currentVal
-                    else -> node.placeholder ?: "Select..."
+                    else -> node.placeholder ?: if (isJa) "選択…" else "Select..."
                 }
                 val isPlaceholder = selectedOption == null && !isOtherSelected && currentVal.isNullOrBlank()
                 Text(
@@ -1621,7 +1642,7 @@ private fun WidgetSelectNode(
                 }
                 if (allowOther) {
                     DropdownMenuItem(
-                        text = { Text(text = "Other", fontSize = 14.sp) },
+                        text = { Text(text = if (isJa) "その他" else "Other", fontSize = 14.sp) },
                         onClick = {
                             ctx.values[fieldName] = JsonPrimitive(OTHER_SENTINEL)
                             menuExpanded = false
@@ -1637,7 +1658,7 @@ private fun WidgetSelectNode(
                 onValueChange = { ctx.other[fieldName] = it },
                 enabled = enabled,
                 singleLine = true,
-                placeholder = { Text("Enter custom value...") },
+                placeholder = { Text(if (isJa) "カスタム値を入力…" else "Enter custom value...") },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1652,6 +1673,7 @@ private fun WidgetRadioGroupNode(
     modifier: Modifier = Modifier,
 ) {
     val fieldName = node.name?.takeIf { it.isNotBlank() } ?: return
+    val isJa = LocalAppStrings.current.isJa
     val enabled = !ctx.locked && node.disabled != true && !ctx.viewOnly
     val allowOther = node.allowOther != false
     val currentVal = (ctx.values[fieldName] as? JsonPrimitive)?.content
@@ -1728,7 +1750,7 @@ private fun WidgetRadioGroupNode(
                     RadioOptionItem(
                         selected = isOtherSelected,
                         optionEnabled = enabled,
-                        label = "Other",
+                        label = if (isJa) "その他" else "Other",
                         description = null,
                         onSelect = { ctx.values[fieldName] = JsonPrimitive(OTHER_SENTINEL) },
                     )
@@ -1749,7 +1771,7 @@ private fun WidgetRadioGroupNode(
                     RadioOptionItem(
                         selected = isOtherSelected,
                         optionEnabled = enabled,
-                        label = "Other",
+                        label = if (isJa) "その他" else "Other",
                         description = null,
                         onSelect = { ctx.values[fieldName] = JsonPrimitive(OTHER_SENTINEL) },
                     )
@@ -1763,7 +1785,7 @@ private fun WidgetRadioGroupNode(
                 onValueChange = { ctx.other[fieldName] = it },
                 enabled = enabled,
                 singleLine = true,
-                placeholder = { Text("Enter custom value...") },
+                placeholder = { Text(if (isJa) "カスタム値を入力…" else "Enter custom value...") },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1895,6 +1917,7 @@ private fun WidgetDayPickerNode(
     modifier: Modifier = Modifier,
 ) {
     val fieldName = node.name?.takeIf { it.isNotBlank() } ?: return
+    val isJa = LocalAppStrings.current.isJa
     val enabled = !ctx.locked && node.disabled != true && !ctx.viewOnly
     val currentRaw = (ctx.values[fieldName] as? JsonPrimitive)?.content.orEmpty()
     val selectedDays = currentRaw
@@ -1950,7 +1973,7 @@ private fun WidgetDayPickerNode(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = shortLabel,
+                        text = weekdayLabel(code, shortLabel, isJa),
                         fontSize = 12.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         color = fg,
@@ -1958,6 +1981,20 @@ private fun WidgetDayPickerNode(
                 }
             }
         }
+    }
+}
+
+private fun weekdayLabel(code: String, english: String, isJa: Boolean): String {
+    if (!isJa) return english
+    return when (code) {
+        "mon" -> "月"
+        "tue" -> "火"
+        "wed" -> "水"
+        "thu" -> "木"
+        "fri" -> "金"
+        "sat" -> "土"
+        "sun" -> "日"
+        else -> english
     }
 }
 

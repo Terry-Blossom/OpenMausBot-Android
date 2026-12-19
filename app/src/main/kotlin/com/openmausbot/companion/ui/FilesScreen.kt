@@ -189,7 +189,7 @@ internal fun FilesScreen(
             if (item == null) {
                 notice = if (isJa) "共有するファイルを準備できませんでした。" else "The file couldn't be prepared for sharing."
             } else {
-                filePreviews.share(item)?.let { notice = it }
+                filePreviews.share(item, isJa)?.let { notice = it }
             }
         }
     }
@@ -262,8 +262,8 @@ internal fun FilesScreen(
                     preview = null
                     scope.launch(Dispatchers.IO) { filePreviews.dismiss(item) }
                 },
-                onShare = { filePreviews.share(item) },
-                onOpen = { filePreviews.openWithSystem(item) },
+                onShare = { filePreviews.share(item, isJa) },
+                onOpen = { filePreviews.openWithSystem(item, isJa) },
             )
         }
     }

@@ -21,10 +21,25 @@ object SnoozeRules {
     const val UNTIL_NINE_AM_TOMORROW = "Until 9 AM tomorrow"
     const val STOP_SNOOZING = "Stop snoozing"
 
+    const val UNTIL_NEW_ACTIVITY_JA = "新しいアクティビティまで"
+    const val UNTIL_SIX_PM_JA = "午後6時まで"
+    const val UNTIL_NINE_AM_TOMORROW_JA = "明日の午前9時まで"
+    const val STOP_SNOOZING_JA = "スヌーズを解除"
+
     enum class Preset(val label: String) {
         NEW_ACTIVITY(UNTIL_NEW_ACTIVITY),
         SIX_PM(UNTIL_SIX_PM),
         NINE_AM_TOMORROW(UNTIL_NINE_AM_TOMORROW);
+
+        /** The preset's name in the phone's language; English (the default) is [label]. */
+        fun localizedLabel(isJa: Boolean = false): String = if (isJa) labelJa else label
+
+        val labelJa: String
+            get() = when (this) {
+                NEW_ACTIVITY -> UNTIL_NEW_ACTIVITY_JA
+                SIX_PM -> UNTIL_SIX_PM_JA
+                NINE_AM_TOMORROW -> UNTIL_NINE_AM_TOMORROW_JA
+            }
 
         /** Resolve at selection time, even if the menu has been open overnight. */
         fun until(now: Long): Long = when (this) {
@@ -33,6 +48,8 @@ object SnoozeRules {
             NINE_AM_TOMORROW -> nineAmTomorrow(now)
         }
     }
+
+    fun stopSnoozing(isJa: Boolean = false): String = if (isJa) STOP_SNOOZING_JA else STOP_SNOOZING
 
     /**
      * The presets, in the desktop's order: activity first, then time. The

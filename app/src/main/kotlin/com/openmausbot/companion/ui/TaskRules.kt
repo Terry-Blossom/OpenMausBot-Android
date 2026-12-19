@@ -24,12 +24,22 @@ object TaskRules {
     const val CONTEXT_FOOTER =
         "A thread is one conversation and result. Each routine keeps its results in one thread."
 
-    /** The agent's job, or what this sheet is for when it has none. */
-    fun subtitle(bot: Bot): String = bot.title.ifEmpty { "Agent threads" }
+    const val UNTITLED_JA = "無題のスレッド"
 
-    fun subtitle(chat: Chat): String = when (chat) {
-        is Chat.BotChat -> subtitle(chat.bot)
-        is Chat.RoomChat -> "Group threads"
+    const val CONTEXT_FOOTER_JA =
+        "スレッドは 1 つの会話と結果です。各ルーチンは結果を 1 つのスレッドにまとめます。"
+
+    fun untitled(isJa: Boolean = false): String = if (isJa) UNTITLED_JA else UNTITLED
+
+    fun contextFooter(isJa: Boolean = false): String = if (isJa) CONTEXT_FOOTER_JA else CONTEXT_FOOTER
+
+    /** The agent's job, or what this sheet is for when it has none. */
+    fun subtitle(bot: Bot, isJa: Boolean = false): String =
+        bot.title.ifEmpty { if (isJa) "エージェントのスレッド" else "Agent threads" }
+
+    fun subtitle(chat: Chat, isJa: Boolean = false): String = when (chat) {
+        is Chat.BotChat -> subtitle(chat.bot, isJa)
+        is Chat.RoomChat -> if (isJa) "グループのスレッド" else "Group threads"
     }
 
     /**

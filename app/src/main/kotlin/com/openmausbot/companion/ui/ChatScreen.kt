@@ -418,7 +418,7 @@ private fun LoadedChat(
         if (target.preparing.value || target.sending.value) return
         val existing = target.items.toList()
         if (count > AttachmentPolicy.MAXIMUM_ITEMS - existing.size) {
-            target.error.value = AttachmentImportRules.TOO_MANY
+            target.error.value = AttachmentImportRules.tooMany(isJa)
             return
         }
         target.preparing.value = true
@@ -435,7 +435,8 @@ private fun LoadedChat(
             haptics.play(HapticCue.SELECT)
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
-            target.error.value = error.message ?: "Couldn't add that attachment."
+            target.error.value = error.message
+                ?: if (isJa) "この添付ファイルを追加できませんでした。" else "Couldn't add that attachment."
         } finally {
             target.preparing.value = false
         }
@@ -448,7 +449,7 @@ private fun LoadedChat(
         val target = pickerDraft
         scope.launch {
             importInto(target, uris.size) { index, remaining ->
-                AttachmentImport.readPhoto(context.contentResolver, uris[index], index, uris.size, remaining)
+                AttachmentImport.readPhoto(context.contentResolver, uris[index], index, uris.size, remaining, isJa)
             }
         }
     }
@@ -457,7 +458,7 @@ private fun LoadedChat(
         val target = pickerDraft
         scope.launch {
             importInto(target, uris.size) { index, remaining ->
-                AttachmentImport.readDocument(context.contentResolver, uris[index], remaining)
+                AttachmentImport.readDocument(context.contentResolver, uris[index], remaining, isJa)
             }
         }
     }
@@ -1939,8 +1940,8 @@ private fun LoadedChat(
                 filePreview = null
                 scope.launch(Dispatchers.IO) { filePreviews.dismiss(item) }
             },
-            onShare = { filePreviews.share(item) },
-            onOpen = { filePreviews.openWithSystem(item) },
+            onShare = { filePreviews.share(item, isJa) },
+            onOpen = { filePreviews.openWithSystem(item, isJa) },
         )
     }
 }

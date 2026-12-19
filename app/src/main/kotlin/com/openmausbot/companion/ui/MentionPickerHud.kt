@@ -32,6 +32,7 @@ internal fun MentionPickerHud(
     onSelect: (Bot) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isJa = LocalAppStrings.current.isJa
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -41,7 +42,7 @@ internal fun MentionPickerHud(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = "MENTION",
+            text = if (isJa) "メンション" else "MENTION",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = secondaryTint,

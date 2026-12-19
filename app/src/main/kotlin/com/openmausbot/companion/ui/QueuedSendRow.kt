@@ -62,6 +62,7 @@ fun QueuedSendRow(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isJa = LocalAppStrings.current.isJa
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -101,14 +102,18 @@ fun QueuedSendRow(
                     )
                 }
                 Text(
-                    text = if (steering) "Steering…" else "Steer",
+                    text = if (steering) {
+                        if (isJa) "割り込み中…" else "Steering…"
+                    } else {
+                        if (isJa) "割り込み" else "Steer"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                 )
             }
         }
         Icon(
             imageVector = Icons.Filled.Edit,
-            contentDescription = "Edit this queued message",
+            contentDescription = if (isJa) "この送信待ちメッセージを編集" else "Edit this queued message",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
@@ -118,7 +123,7 @@ fun QueuedSendRow(
         )
         Icon(
             imageVector = Icons.Filled.Delete,
-            contentDescription = "Delete this queued message",
+            contentDescription = if (isJa) "この送信待ちメッセージを削除" else "Delete this queued message",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
@@ -145,11 +150,11 @@ object ComposerPromise {
         isDmRoom: Boolean = false,
         isJa: Boolean = false,
     ): String = when {
-        sending -> "Sending…"
-        listening -> "Listening…"
+        sending -> if (isJa) "送信中…" else "Sending…"
+        listening -> if (isJa) "聞き取り中…" else "Listening…"
         isDmRoom -> RoomCopy.dmPlaceholder(name, isJa)
-        !busy -> "Ask $name"
-        engineCanSteer -> "Sends into this turn"
-        else -> "Sends after this turn"
+        !busy -> if (isJa) "$name に聞く" else "Ask $name"
+        engineCanSteer -> if (isJa) "このターンに送信" else "Sends into this turn"
+        else -> if (isJa) "このターンの後に送信" else "Sends after this turn"
     }
 }
