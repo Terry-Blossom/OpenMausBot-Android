@@ -27,4 +27,8 @@
     <exclude
         domain="sharedpref"
         path="openmaus.onboarding.xml" />
+    <!-- A downloaded update APK (tens of MB) is disposable and must not eat the backup quota. -->
+    <exclude
+        domain="file"
+        path="updates/" />
 </full-backup-content>

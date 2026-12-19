@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The one directory in-app updates are downloaded into. FileProvider serves
+  files under filesDir/updates/ to the package installer for a single
+  ACTION_VIEW intent with a read grant; nothing else in filesDir is exposed.
+  Keep this path in sync with AppUpdater.UPDATE_DIRECTORY.
+-->
+<paths>
+    <files-path
+        name="updates"
+        path="updates/" />
+</paths>

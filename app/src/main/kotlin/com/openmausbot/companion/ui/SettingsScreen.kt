@@ -526,7 +526,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches(strings.aboutApp, strings.language, "version", "not here", "language", "日本語", "english")) {
+            if (matches(strings.aboutApp, strings.language, "version", "update", "アップデート", "not here", "language", "日本語", "english")) {
                 val context = LocalContext.current
                 val versionName = remember(context) {
                     runCatching {
@@ -542,6 +542,8 @@ fun SettingsScreen(
                         )
                     }
                     SettingsRow("OpenMausBot Android", "$versionName (${context.packageName})")
+                    // Checks GitHub Releases for a newer build and installs it in-app (issue #57).
+                    AppUpdateSection(versionName = versionName, isJa = language == AppLanguage.JA)
                     if (ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
                         val isJa = language == AppLanguage.JA
                         val bots by environment.session.state.collectAsState()
@@ -962,7 +964,7 @@ private fun AddressRow(
 }
 
 @Composable
-private fun SettingsButton(
+internal fun SettingsButton(
     text: String,
     enabled: Boolean = true,
     destructive: Boolean = false,
