@@ -152,9 +152,12 @@ import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.TranscriptRow
 import com.openmausbot.companion.core.canonicalMainThreadId
 import com.openmausbot.companion.core.forTask
+import com.openmausbot.companion.core.isPlanLive
 import com.openmausbot.companion.core.localizedTitle
+import com.openmausbot.companion.core.planCard
 import com.openmausbot.companion.core.sidebarTabs
 import com.openmausbot.companion.core.target
+import com.openmausbot.companion.core.taskPlans
 import com.openmausbot.companion.core.transcriptRows
 import com.openmausbot.companion.core.visibleTasks
 import java.util.Locale
@@ -559,8 +562,18 @@ private fun LoadedChat(
     // The source transcript stays intact for approvals, mascot state and
     // pagination. Only the rendered rows fold activity according to the local
     // preference, so changing the choice never mutates server state.
-    val transcript = remember(rawTranscript, activityDetail) {
-        transcriptRows(rawTranscript, activityDetail)
+    val planGroups = remember(rawTranscript) { taskPlans(rawTranscript) }
+    val planAnchors = remember(planGroups) {
+        planGroups.associateBy { it.anchorId }
+    }
+    // One plan card per plan sits at its first plan-step row; the later plan
+    // updates that built it collapse into that one card.
+    val hiddenPlanRowIds = remember(planGroups) {
+        planGroups.flatMap { it.ids }.toSet() - planGroups.map { it.anchorId }.toSet()
+    }
+    val transcript = remember(rawTranscript, activityDetail, hiddenPlanRowIds) {
+        transcriptRows(rawTranscript, activityDetail, keepPlanSteps = true)
+            .filter { row -> row !is TranscriptRow.Single || row.message.id !in hiddenPlanRowIds }
     }
     // One pass for every bubble's edit branch and one for every row's tail.
     // Read from inside the lazy items, both used to be recomputed for each
@@ -681,10 +694,12 @@ private fun LoadedChat(
                     olderError = result.exceptionOrNull()?.message ?: "読み込みに失敗しました"
                     return@launch
                 }
-                val freshRows = transcriptRows(
-                    session.state.value.visibleTranscript(threadId),
-                    activityDetail,
-                )
+                val freshRaw = session.state.value.visibleTranscript(threadId)
+                val freshPlans = taskPlans(freshRaw)
+                val freshHidden = freshPlans.flatMap { it.ids }.toSet() -
+                    freshPlans.map { it.anchorId }.toSet()
+                val freshRows = transcriptRows(freshRaw, activityDetail, keepPlanSteps = true)
+                    .filter { row -> row !is TranscriptRow.Single || row.message.id !in freshHidden }
                 val index = ChatFindPolicy.transcriptRowIndex(freshRows, anchorId)
                 if (index <= 0) return@launch
                 val freshDivider = UnreadDividerPolicy.dividerRow(
@@ -1432,6 +1447,18 @@ private fun LoadedChat(
                             when (message) {
                                 is TranscriptRow.Single -> {
                                     val msg = message.message
+                                    val plan = planAnchors[msg.id]
+                                    if (plan != null) {
+                                        val live = isPlanLive(plan, rawTranscript, chat.busy)
+                                        val card = planCard(plan, live)
+                                        if (card.total > 0 || live) {
+                                            TaskPlanCardView(
+                                                title = taskPlanTitle(chat.displayName(isJa), isJa),
+                                                card = card,
+                                                isJa = isJa,
+                                            )
+                                        }
+                                    } else {
                                     val isVisibleNonActivity = msg.kind != Message.Kind.ACTIVITY &&
                                         !(msg.kind == Message.Kind.DIGEST && msg.text.isNullOrBlank())
                                     val currentSpeakerId = if (msg.role == Message.Role.BOT && isVisibleNonActivity) {
@@ -1479,6 +1506,7 @@ private fun LoadedChat(
                                         bots = state.bots,
                                         pendingEdit = state.pendingEdits[threadId],
                                     )
+                                    }
                                 }
                                 is TranscriptRow.ActivityRun -> ActivityRunChip(message.items, onOpenThread)
                                 is TranscriptRow.AssistantTurn -> AssistantTurnChip(

@@ -185,6 +185,8 @@ object FlexibleRescueSerializer : KSerializer<Boolean?> {
 @Serializable
 data class ToolActivity(
     val name: String = "",
+    /** The tool's own input, when the computer sends it (`todowrite`'s checklist drives the plan card). */
+    val input: String? = null,
     val ok: Boolean? = null,
     val spoken: String? = null,
     val setup: Boolean? = null,
@@ -258,6 +260,50 @@ data class PeerAsk(
     val unattended: Boolean = false,
 )
 
+const val EMAIL_DRAFT_PATH: String = "/api/email-draft"
+
+/**
+ * A Gmail draft a bot saved, drawn in chat as a card: the person reads it,
+ * edits and saves it, presses Send, or opens it in Gmail. Mirrors the desktop
+ * `EmailDraftCardData` in `packages/phone-protocol/src/email-draft.ts`.
+ */
+@Serializable
+data class EmailDraftCardData(
+    val app: String = "gmail",
+    val draftId: String = "",
+    val botId: String = "",
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    val bcc: List<String> = emptyList(),
+    val subject: String = "",
+    val body: String = "",
+    /** The body is HTML, drawn as text and saved back as HTML; the card offers no Send or Edit. */
+    val html: Boolean = false,
+    /** The Gmail thread a reply draft belongs to. */
+    val threadId: String? = null,
+    val account: String? = null,
+    /** Gmail's own link to the draft. */
+    val url: String? = null,
+    /** Set once the card's Send or the bot's own send succeeds: the card then only shows what was sent. */
+    val sentAt: Double? = null,
+) {
+    val isSent: Boolean get() = sentAt != null
+}
+
+/** What Save sends: the whole draft as the person left it. */
+@Serializable
+data class EmailDraftEdit(
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    val bcc: List<String> = emptyList(),
+    val subject: String = "",
+    val body: String = "",
+)
+
+/** Addresses typed in one field, split on commas, semicolons and new lines. */
+fun splitAddresses(value: String): List<String> =
+    value.split(',', ';', '\n').map(String::trim).filter(String::isNotEmpty)
+
 @Serializable
 data class Message(
     val id: String,
@@ -304,6 +350,8 @@ data class Message(
     val widget: WidgetPayload? = null,
     /** `kind == SECRET`: server-authored credential/password input card. */
     val secret: SecretCardPayload? = null,
+    /** A Gmail draft the bot saved: drawn, edited and sent as a dedicated card. */
+    val emailDraft: EmailDraftCardData? = null,
     val serverCard: Boolean? = null,
     /** Set when the message or its turn was aborted/cancelled mid-flight. */
     val aborted: Boolean? = null,
@@ -1538,7 +1586,7 @@ data class RoutineRunAvailability(
 }
 
 @Serializable
-data class APIErrorBody(val error: String)
+data class APIErrorBody(val error: String, val errorKey: String? = null)
 
 data class ScreenFrame(val png: String, val mime: String) {
     val data: ByteArray?

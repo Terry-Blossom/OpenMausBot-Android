@@ -181,8 +181,16 @@ fun isActivityReceipt(message: Message): Boolean = when (message.kind) {
 /**
  * Fold a transcript to the selected activity detail. Failed steps are never folded in reduced
  * mode; hidden mode intentionally removes all activity, including failures.
+ *
+ * [keepPlanSteps] keeps plan-step tool rows as [TranscriptRow.Single] in every mode: the chat
+ * screen turns their anchor into the dedicated plan card (a plan stays visible even when tool
+ * activity is hidden, like the desktop's dedicated card).
  */
-fun transcriptRows(messages: List<Message>, detail: ActivityDetail): List<TranscriptRow> {
+fun transcriptRows(
+    messages: List<Message>,
+    detail: ActivityDetail,
+    keepPlanSteps: Boolean = false,
+): List<TranscriptRow> {
     // Only a server completion marker makes narration foldable. Legacy and
     // unfinished turns stay visible, matching desktop and iOS.
     val narration = mutableMapOf<String, MutableList<Message>>()
@@ -218,13 +226,17 @@ fun transcriptRows(messages: List<Message>, detail: ActivityDetail): List<Transc
 
         messages.forEach { message ->
             if (message.kind == Message.Kind.DIGEST) return@forEach
+            val planStep = keepPlanSteps && isPlanStep(message)
             val turn = folds[message.id]
             if (turn != null) {
                 flush()
                 add(turn)
-            } else if (message.id in hiddenIds || (detail == ActivityDetail.HIDDEN && isActivityReceipt(message))) {
+            } else if (
+                message.id in hiddenIds ||
+                (detail == ActivityDetail.HIDDEN && isActivityReceipt(message) && !planStep)
+            ) {
                 // The reversible turn fold owns narration; Hidden owns tools.
-            } else if (detail != ActivityDetail.REDUCED || message.kind != Message.Kind.ACTIVITY) {
+            } else if (planStep || detail != ActivityDetail.REDUCED || message.kind != Message.Kind.ACTIVITY) {
                 flush()
                 add(TranscriptRow.Single(message))
             } else if (message.tool?.ok == false) {

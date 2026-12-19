@@ -1812,6 +1812,43 @@ class Session(
         }
     }
 
+    /** Save an edited Gmail draft card, naming the draft the card showed when editing started. */
+    suspend fun saveEmailDraft(
+        threadId: String,
+        messageId: String,
+        base: EmailDraftEdit,
+        draft: EmailDraftEdit,
+    ): Result<Unit> = runEmailDraftAction { activeClient ->
+        activeClient.saveEmailDraft(threadId, messageId, base, draft)
+    }
+
+    /** Send the Gmail draft the card shows, with the snapshot Send was pressed on. */
+    suspend fun sendEmailDraft(
+        threadId: String,
+        messageId: String,
+        draftId: String,
+        base: EmailDraftEdit,
+    ): Result<Unit> = runEmailDraftAction { activeClient ->
+        activeClient.sendEmailDraft(threadId, messageId, draftId, base)
+    }
+
+    private suspend fun runEmailDraftAction(action: suspend (CompanionClient) -> Unit): Result<Unit> {
+        val activeClient = client ?: return Result.failure(APIError.Transport("This computer is offline."))
+        return try {
+            action(activeClient)
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: APIError) {
+            if (error.isUnauthorized) _status.value = Status.Unauthorized
+            _actionError.value = error.message
+            Result.failure(error)
+        } catch (error: Throwable) {
+            _actionError.value = error.message
+            Result.failure(error)
+        }
+    }
+
     suspend fun answer(
         chat: Chat,
         card: OptionCard,

@@ -98,6 +98,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -819,7 +820,8 @@ private fun MessageContent(
 ) {
     // Bubbles and approval cards draw their own primary frame. Everything else
     // gets one here so the selection target is still obvious.
-    val selfFramed = when (message.kind) {
+    val emailDraft = message.emailDraft
+    val selfFramed = emailDraft != null || when (message.kind) {
         Message.Kind.TEXT, Message.Kind.UNKNOWN -> true
         Message.Kind.WIDGET -> message.widget == null
         Message.Kind.OPTIONS -> !QuestionCardRules.drawsQuestionCard(message)
@@ -833,7 +835,33 @@ private fun MessageContent(
             Modifier
         },
     ) {
-    when (message.kind) {
+    if (emailDraft != null) {
+        val session = LocalCompanion.current.session
+        val uriHandler = LocalUriHandler.current
+        val botChat = chat is Chat.BotChat
+        EmailDraftCardView(
+            messageId = message.id,
+            card = emailDraft,
+            threadId = chat.threadId.takeIf { botChat && it.isNotBlank() },
+            isJa = LocalAppStrings.current.isJa,
+            viewOnly = !botChat,
+            onSend = {
+                session.sendEmailDraft(
+                    threadId = chat.threadId,
+                    messageId = message.id,
+                    draftId = emailDraft.draftId,
+                    base = emailDraftBase(emailDraft),
+                )
+            },
+            onSave = { base, draft ->
+                session.saveEmailDraft(chat.threadId, message.id, base, draft)
+            },
+            onOpenUrl = { url ->
+                if (openLink != null) openLink(url, message)
+                else runCatching { uriHandler.openUri(url) }
+            },
+        )
+    } else when (message.kind) {
         Message.Kind.TEXT -> TextBubble(chat.threadId, message, endsRun, openLink, openAttachment, textSelectable)
         // A structured ask draws its own card: its answers are the model's
         // questions, not an allow/deny a tap could stand for.
