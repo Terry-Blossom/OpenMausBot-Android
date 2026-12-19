@@ -22,6 +22,7 @@ import com.openmausbot.companion.core.isUserAuthored
 import com.openmausbot.companion.core.peerAskContent
 import com.openmausbot.companion.core.webhookContent
 import com.openmausbot.companion.storage.AppLanguage
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -889,6 +890,23 @@ object ScrollFollowPolicy {
         autoFollow: Boolean,
         canScrollForward: Boolean,
     ): Boolean = settled && (!autoFollow || canScrollForward)
+
+    /**
+     * Offset that asks LazyList for a position past the end of its last item.
+     * LazyList clamps that request back to the true bottom, bottom content
+     * padding included. Scrolling to the last index with offset 0 instead pins
+     * a tall last message's top to the top of the viewport.
+     */
+    const val BOTTOM_SCROLL_OFFSET: Int = Int.MAX_VALUE / 2
+
+    /** Index of the last item to bring into view, or null when there is none. */
+    fun bottomItemIndex(itemCount: Int): Int? = if (itemCount > 0) itemCount - 1 else null
+}
+
+/** Placement of the floating jump-to-latest control over the transcript. */
+object JumpToBottomChrome {
+    val ALIGNMENT: Alignment = Alignment.BottomCenter
+    val BOTTOM_PADDING: Dp = 88.dp
 }
 
 /** Visibility rules for the floating chat header controls. */
