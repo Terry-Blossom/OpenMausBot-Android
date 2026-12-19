@@ -912,4 +912,3 @@ internal val ID_TRANSLATIONS: Map<String, String> = mapOf(
     "plusInterruptTitle" to "Interupsi",
     "plusInterruptSubtitle" to "Hentikan giliran saat ini",
 )
-

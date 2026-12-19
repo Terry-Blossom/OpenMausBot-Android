@@ -912,4 +912,3 @@ internal val DE_TRANSLATIONS: Map<String, String> = mapOf(
     "plusInterruptTitle" to "Unterbrechen",
     "plusInterruptSubtitle" to "Aktuelle Runde stoppen",
 )
-

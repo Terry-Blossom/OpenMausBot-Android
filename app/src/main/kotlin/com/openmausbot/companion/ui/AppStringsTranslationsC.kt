@@ -912,4 +912,3 @@ internal val UK_TRANSLATIONS: Map<String, String> = mapOf(
     "plusInterruptTitle" to "Перервати",
     "plusInterruptSubtitle" to "Зупинити поточний хід",
 )
-
