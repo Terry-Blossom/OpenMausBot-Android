@@ -1,5 +1,7 @@
 package com.openmausbot.companion.ui
 
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
@@ -794,6 +796,21 @@ class ScrollFollowPolicyTest {
         assertFalse(ScrollFollowPolicy.shouldShowJumpToBottom(settled = true, autoFollow = true, canScrollForward = false))
         assertTrue(ScrollFollowPolicy.shouldShowJumpToBottom(settled = true, autoFollow = true, canScrollForward = true))
         assertTrue(ScrollFollowPolicy.shouldShowJumpToBottom(settled = true, autoFollow = false, canScrollForward = true))
+    }
+
+    @Test
+    fun `jump to bottom targets the last item with an offset past its top`() {
+        assertNull(ScrollFollowPolicy.bottomItemIndex(0))
+        assertEquals(4, ScrollFollowPolicy.bottomItemIndex(5))
+        assertTrue(ScrollFollowPolicy.BOTTOM_SCROLL_OFFSET > 0)
+    }
+}
+
+class JumpToBottomChromeTest {
+    @Test
+    fun `jump to bottom button floats centred at the bottom`() {
+        assertEquals(Alignment.BottomCenter, JumpToBottomChrome.ALIGNMENT)
+        assertEquals(88.dp, JumpToBottomChrome.BOTTOM_PADDING)
     }
 }
 

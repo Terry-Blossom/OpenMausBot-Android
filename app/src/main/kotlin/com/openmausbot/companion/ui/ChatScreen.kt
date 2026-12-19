@@ -764,7 +764,7 @@ private fun LoadedChat(
         if (settled || itemCount == 0) return@LaunchedEffect
         programmaticScroll = true
         try {
-            listState.scrollToItem(itemCount - 1)
+            listState.scrollToBottom(itemCount)
         } finally {
             programmaticScroll = false
         }
@@ -793,7 +793,7 @@ private fun LoadedChat(
         if (scrollToBottomTrigger <= 0 || itemCount == 0) return@LaunchedEffect
         programmaticScroll = true
         try {
-            listState.animateScrollToItem(itemCount - 1)
+            listState.animateScrollToBottom(itemCount)
         } finally {
             programmaticScroll = false
         }
@@ -802,7 +802,7 @@ private fun LoadedChat(
         if (!ScrollFollowPolicy.shouldScrollOnUpdate(settled, autoFollow, itemCount)) return@LaunchedEffect
         programmaticScroll = true
         try {
-            listState.animateScrollToItem(itemCount - 1)
+            listState.animateScrollToBottom(itemCount)
         } finally {
             programmaticScroll = false
         }
@@ -826,7 +826,7 @@ private fun LoadedChat(
         if (liveCount == 0 || !ScrollFollowPolicy.shouldScrollOnUpdate(settled, autoFollow, itemCount)) return@LaunchedEffect
         programmaticScroll = true
         try {
-            listState.scrollToItem(itemCount - 1)
+            listState.scrollToBottom(itemCount)
         } finally {
             programmaticScroll = false
         }
@@ -1702,8 +1702,8 @@ private fun LoadedChat(
                     scrollToBottomTrigger++
                 },
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 88.dp)
+                    .align(JumpToBottomChrome.ALIGNMENT)
+                    .padding(bottom = JumpToBottomChrome.BOTTOM_PADDING)
                     .zIndex(3f),
             )
         }
