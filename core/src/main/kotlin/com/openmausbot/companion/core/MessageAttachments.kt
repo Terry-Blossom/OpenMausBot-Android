@@ -234,6 +234,8 @@ internal data class AttachmentDownloadKey(
     val threadId: String,
     val messageId: String,
     val path: String,
+    /** Non-null when the path names a folder and this is one entry inside it. */
+    val entry: String? = null,
 )
 
 /**

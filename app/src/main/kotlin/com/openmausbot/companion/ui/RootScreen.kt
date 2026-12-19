@@ -568,6 +568,10 @@ private fun PairedDestination(
             onOpenBot = { botId -> navigator.push(Destination.Overview(botId)) },
             showBackButton = !twoPane,
         )
+        Destination.Files -> FilesScreen(
+            onBack = navigator::pop,
+            showBackButton = !twoPane,
+        )
         // One branch for both shapes of chat address, so a notification's thread
         // becoming an addressed chat re-reads the same screen instead of
         // rebuilding it.

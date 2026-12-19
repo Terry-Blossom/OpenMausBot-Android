@@ -335,13 +335,22 @@ class CompanionClient(
      * authenticated JSON body rather than placed in the URL. The server
      * verifies both message provenance and its attachment roots.
      */
-    suspend fun downloadFile(threadId: String, messageId: String, path: String): DownloadedFile {
+    suspend fun downloadFile(
+        threadId: String,
+        messageId: String,
+        path: String,
+        entry: String? = null,
+    ): DownloadedFile {
         val link = LocalMessageLink.resolve(path) as? LocalMessageLink.DesktopFile ?: throw APIError.BadUrl
+        if (entry != null && !validFolderEntry(entry)) throw APIError.BadUrl
         val raw = perform(
             makeRequest(
                 "POST",
                 "/api/threads/${safeRouteId(threadId)}/messages/${safeRouteId(messageId)}/file",
-                body = jsonBody("path" to link.path),
+                body = buildJsonObject {
+                    put("path", link.path)
+                    entry?.let { put("entry", it) }
+                },
             ),
         )
         check(raw)
@@ -360,6 +369,40 @@ class CompanionClient(
             filename = downloadFilename(raw.headers["Content-Disposition"], link.path),
             contentType = contentType,
         )
+    }
+
+    /**
+     * List the files in a folder a stored message links. Same scoped route as
+     * [downloadFile], with `{ "listFolder": true }`: the server answers a folder
+     * with JSON and `x-openmausbot-folder: 1`, and a plain file with its bytes
+     * instead, so a non-folder returns null rather than being misread as JSON.
+     * The server lists files only and skips subfolders.
+     */
+    suspend fun listMessageFolder(
+        threadId: String,
+        messageId: String,
+        path: String,
+    ): MessageFolderListing? {
+        val link = LocalMessageLink.resolve(path) as? LocalMessageLink.DesktopFile ?: throw APIError.BadUrl
+        val raw = perform(
+            makeRequest(
+                "POST",
+                "/api/threads/${safeRouteId(threadId)}/messages/${safeRouteId(messageId)}/file",
+                body = buildJsonObject {
+                    put("path", link.path)
+                    put("listFolder", true)
+                },
+            ),
+        )
+        check(raw)
+        if (raw.headers["x-openmausbot-folder"] != "1") return null
+        return try {
+            withContext(Dispatchers.Default) {
+                CompanionJson.decodeFromString<MessageFolderListing>(raw.data.toString(Charsets.UTF_8))
+            }
+        } catch (error: SerializationException) {
+            throw APIError.Transport("The computer sent something this app couldn't read.", error)
+        }
     }
 
     suspend fun avatar(path: String): ByteArray {
@@ -1409,6 +1452,11 @@ class CompanionClient(
         private fun validUploadId(value: String?): Boolean = value == null || runCatching {
             UUID.fromString(value).toString().equals(value, ignoreCase = true)
         }.getOrDefault(false)
+
+        /** One plain file name inside a message-linked folder, matching the server's entry rule. */
+        private fun validFolderEntry(value: String): Boolean =
+            value.isNotEmpty() && value.length <= 255 && value != "." && value != ".." &&
+                value.none { it == '/' || it == '\\' || it == '\u0000' }
 
         private fun validUploadedPath(value: String): Boolean =
             value.isNotEmpty() && value.toByteArray().size <= 4_096 && '\u0000' !in value
