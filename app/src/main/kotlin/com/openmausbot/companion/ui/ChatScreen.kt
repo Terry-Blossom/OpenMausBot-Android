@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
@@ -359,6 +360,7 @@ private fun LoadedChat(
     var showingProfile by rememberSaveable { mutableStateOf(false) }
     var pickingModelSheet by remember(threadId) { mutableStateOf(false) }
     var showingPlus by remember(threadId) { mutableStateOf(false) }
+    var findOpen by remember(threadId) { mutableStateOf(false) }
     // Inline selection and the reply chip belong to this thread only.
     var selectingMessageId by remember(threadId) { mutableStateOf<String?>(null) }
     var replyTarget by remember(threadId) { mutableStateOf<ReplyTarget?>(null) }
@@ -677,12 +679,18 @@ private fun LoadedChat(
                     session.state.value.visibleTranscript(threadId),
                     activityDetail,
                 )
-                val index = freshRows.indexOfFirst { row ->
-                    row.id == anchorId || row.containsMessage(anchorId)
-                }
+                val index = ChatFindPolicy.transcriptRowIndex(freshRows, anchorId)
                 if (index <= 0) return@launch
-                val offset = if (session.state.value.hasMore[threadId] == true) 1 else 0
-                listState.scrollToItem(offset + index, anchorOffset)
+                val freshDivider = UnreadDividerPolicy.dividerRow(
+                    chat,
+                    freshRows,
+                    session.state.value.visibleTranscript(threadId),
+                )
+                val headerAfterLoad = if (session.state.value.hasMore[threadId] == true) 1 else 0
+                listState.scrollToItem(
+                    ChatTranscriptIndex.itemIndex(index, headerAfterLoad, 0, freshDivider),
+                    anchorOffset,
+                )
             } finally {
                 loadingOlder = false
             }
@@ -726,6 +734,7 @@ private fun LoadedChat(
     LaunchedEffect(showingTasks) { if (showingTasks) dictation.stop() }
     LaunchedEffect(showingProfile) { if (showingProfile) dictation.stop() }
     LaunchedEffect(showingCall) { if (showingCall) dictation.stop() }
+    LaunchedEffect(findOpen) { if (findOpen) dictation.stop() }
 
     val connection by session.connection.collectAsState()
     LaunchedEffect(chatId, threadId, connection?.id) {
@@ -751,7 +760,17 @@ private fun LoadedChat(
     // one another, they do not stack.
     val liveCount = if (tail == TranscriptTail.NONE) 0 else 1
     val showDmEmptyHint = isDmRoom && !hasMore && transcript.isEmpty() && liveCount == 0
-    val itemCount = headerCount + transcript.size + liveCount + if (showDmEmptyHint) 1 else 0
+    val dmEmptyCount = if (showDmEmptyHint) 1 else 0
+    val dividerRowIndex = remember(chat, transcript, rawTranscript) {
+        UnreadDividerPolicy.dividerRow(chat, transcript, rawTranscript)
+    }
+    val itemCount = ChatTranscriptIndex.itemCount(
+        transcriptSize = transcript.size,
+        headerCount = headerCount,
+        dmEmptyCount = dmEmptyCount,
+        hasDivider = dividerRowIndex != null,
+        liveCount = liveCount,
+    )
 
     // A conversation grows from the bottom: opening a chat starts on the newest
     // message rather than the oldest.
@@ -759,6 +778,30 @@ private fun LoadedChat(
     var autoFollow by remember(threadId) { mutableStateOf(true) }
     var programmaticScroll by remember(threadId) { mutableStateOf(false) }
     var scrollToBottomTrigger by remember(threadId) { mutableIntStateOf(0) }
+
+    suspend fun landOnTranscriptTarget(target: String): Boolean {
+        val index = ChatFindPolicy.transcriptRowIndex(transcript, target)
+        if (index < 0) return false
+        val turn = transcript[index] as? TranscriptRow.AssistantTurn
+        if (turn != null) expandedTurns = expandedTurns + turn.turnId
+        listState.scrollToItem(
+            ChatTranscriptIndex.itemIndex(
+                transcriptIndex = index,
+                headerCount = headerCount,
+                dmEmptyCount = dmEmptyCount,
+                dividerIndex = dividerRowIndex,
+            ),
+        )
+        if (turn != null) {
+            // The fold can span several screens. Its child brings the actual
+            // search hit into view before retiring the pending focus.
+            revealedTurnMessageId = target
+        } else {
+            session.consumeFocus(target)
+        }
+        settled = true
+        return true
+    }
 
     LaunchedEffect(threadId, itemCount) {
         if (settled || itemCount == 0) return@LaunchedEffect
@@ -838,21 +881,7 @@ private fun LoadedChat(
     // A search hit lands on its message.
     LaunchedEffect(focusedMessageId, transcript.size) {
         val target = focusedMessageId ?: return@LaunchedEffect
-        val index = transcript.indexOfFirst { row ->
-            row.id == target || row.containsMessage(target)
-        }
-        if (index < 0) return@LaunchedEffect
-        val turn = transcript[index] as? TranscriptRow.AssistantTurn
-        if (turn != null) expandedTurns = expandedTurns + turn.turnId
-        listState.scrollToItem(headerCount + index)
-        if (turn != null) {
-            // The fold can span several screens. Its child brings the actual
-            // search hit into view before retiring the pending focus.
-            revealedTurnMessageId = target
-        } else {
-            session.consumeFocus(target)
-        }
-        settled = true
+        landOnTranscriptTarget(target)
     }
 
     val bot = (chat as? Chat.BotChat)?.bot
@@ -895,6 +924,12 @@ private fun LoadedChat(
                 }
             }
             ChatActionId.TASKS -> showingTasks = true
+            ChatActionId.FIND -> {
+                dictation.stop()
+                focusManager.clearFocus()
+                roomFeedOpen = false
+                findOpen = true
+            }
             ChatActionId.WATCH_COMPUTER -> {
                 // iOS stops on showingComputer; Android leaves ChatScreen when
                 // Computer is pushed, but stop here too so capture ends before
@@ -1095,8 +1130,9 @@ private fun LoadedChat(
     // Back dismisses an open panel before it leaves the screen — the platform's
     // own gesture, applied to the HUD the way it already was to the + sheet.
     // Text selection is next, inside [goBack], still ahead of leaving the chat.
-    BackHandler(enabled = !tabOverviewOpen && !showingPlus && hudOpen) { closeHud() }
-    BackHandler(enabled = !tabOverviewOpen && !showingPlus && !hudOpen) { goBack() }
+    BackHandler(enabled = !tabOverviewOpen && !showingPlus && findOpen) { findOpen = false }
+    BackHandler(enabled = !tabOverviewOpen && !showingPlus && !findOpen && hudOpen) { closeHud() }
+    BackHandler(enabled = !tabOverviewOpen && !showingPlus && !findOpen && !hudOpen) { goBack() }
 
     val botTabs: List<BotTask> = remember(bot, threadId, state.queuedThreadIds) {
         if (bot == null) emptyList()
@@ -1336,7 +1372,8 @@ private fun LoadedChat(
                         start = 12.dp,
                         end = 12.dp,
                         // Room for the floating face + browser tab strip when scrolled to the top.
-                        top = if (bot != null) TAB_HEADER_CLEARANCE else HEADER_CLEARANCE,
+                        top = (if (bot != null) TAB_HEADER_CLEARANCE else HEADER_CLEARANCE) +
+                            if (findOpen) FIND_BAR_CLEARANCE else 0.dp,
                         bottom = 12.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1361,7 +1398,12 @@ private fun LoadedChat(
                         }
                     }
 
-                    itemsIndexedKeyed(transcript) { index, message ->
+                    itemsIndexedKeyed(
+                        messages = transcript,
+                        dividerIndex = dividerRowIndex,
+                        dividerKey = UNREAD_DIVIDER_KEY,
+                        divider = { NewMessagesDivider(isJa = isJa) },
+                    ) { index, message ->
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             // A gap in time is worth marking; a timestamp on every
                             // message is just noise.
@@ -1506,9 +1548,14 @@ private fun LoadedChat(
                             pickingModelSheet = true
                         }
                     },
-                    // A bot's face and its name pill are both the door to its
-                    // profile; a room has no profile, so its pill opens the same
-                    // sheet the + does.
+                    // Tapping the pill opens a bot's thread switcher (a room has
+                    // no threads of its own, so its pill opens the + sheet);
+                    // long-pressing a bot's pill keeps its profile one gesture away.
+                    onOpenName = {
+                        dictation.stop()
+                        focusManager.clearFocus()
+                        if (bot != null) showingTasks = true else showingPlus = true
+                    },
                     onOpenProfile = {
                         if (bot != null) {
                             showingProfile = true
@@ -1531,9 +1578,36 @@ private fun LoadedChat(
                 ConnectionStatusBanner(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = if (bot != null && botTabs.isNotEmpty()) 106.dp else 58.dp)
+                        .padding(
+                            top = (if (bot != null && botTabs.isNotEmpty()) 106.dp else 58.dp) +
+                                if (findOpen) FIND_BAR_CLEARANCE else 0.dp,
+                        )
                         .widthIn(max = contentMaxWidth),
                 )
+
+                if (findOpen && !showRoomFeed) {
+                    ChatFindBar(
+                        threadId = threadId,
+                        onClose = {
+                            findOpen = false
+                            focusManager.clearFocus()
+                        },
+                        onHit = { hit ->
+                            if (hit.threadId == threadId) {
+                                scope.launch {
+                                    if (!landOnTranscriptTarget(hit.messageId)) {
+                                        session.open(hit)
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (bot != null && botTabs.isNotEmpty()) 101.dp else 55.dp)
+                            .widthIn(max = contentMaxWidth)
+                            .zIndex(3f),
+                    )
+                }
 
                 if (bot != null && botTabs.isNotEmpty()) {
                     val mainThreadId = bot.canonicalMainThreadId()
@@ -1751,7 +1825,20 @@ private fun LoadedChat(
     }
 
     if (showingTasks) {
-        if (chat.supportsTasks) TaskSheet(chat = chat, onDismiss = { showingTasks = false }, onSelectTask = onSelectTask, onDeletedCurrent = { redirectAfterDeletedCurrent() })
+        if (chat.supportsTasks) TaskSheet(
+            chat = chat,
+            onDismiss = { showingTasks = false },
+            onSelectTask = onSelectTask,
+            onDeletedCurrent = { redirectAfterDeletedCurrent() },
+            onOpenProfile = if (bot != null) {
+                {
+                    showingTasks = false
+                    showingProfile = true
+                }
+            } else {
+                null
+            },
+        )
     }
 
     if (showingProfile && bot != null) {
@@ -1816,6 +1903,7 @@ private fun share(
 private const val LOAD_EARLIER_KEY = "companion.loadEarlier"
 private const val LIVE_BUBBLE_KEY = "companion.live"
 private const val DM_EMPTY_KEY = "companion.dmEmpty"
+private const val UNREAD_DIVIDER_KEY = "companion.unreadDivider"
 
 /**
  * Inline affordance for automatic older-history loading: a subtle spinner
@@ -1914,12 +2002,30 @@ internal val LocalChatContentMaxWidth = staticCompositionLocalOf {
 /** `itemsIndexed` with the message id as the key — one call site, one helper. */
 private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedKeyed(
     messages: List<TranscriptRow>,
+    dividerIndex: Int? = null,
+    dividerKey: String = UNREAD_DIVIDER_KEY,
+    divider: @Composable () -> Unit = {},
     content: @Composable (Int, TranscriptRow) -> Unit,
 ) {
+    val split = dividerIndex?.takeIf { it in messages.indices }
+    if (split == null) {
+        items(
+            count = messages.size,
+            key = { messages[it].id },
+            itemContent = { index -> content(index, messages[index]) },
+        )
+        return
+    }
     items(
-        count = messages.size,
+        count = split,
         key = { messages[it].id },
         itemContent = { index -> content(index, messages[index]) },
+    )
+    item(key = dividerKey) { divider() }
+    items(
+        count = messages.size - split,
+        key = { messages[split + it].id },
+        itemContent = { offset -> content(split + offset, messages[split + offset]) },
     )
 }
 
@@ -1928,6 +2034,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedKeyed(
 // 126 dp, as measured on the reference.
 private val HEADER_CLEARANCE = 64.dp
 private val TAB_HEADER_CLEARANCE = 110.dp
+private val FIND_BAR_CLEARANCE = 62.dp
 private val HEADER_FADE = 126.dp
 
 /**
@@ -1942,6 +2049,7 @@ private fun ChatHeader(
     unreadElsewhere: Int,
     onBack: () -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenName: () -> Unit,
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
@@ -1967,7 +2075,13 @@ private fun ChatHeader(
                 Spacer(Modifier.width(4.dp))
             }
             Box(modifier = Modifier.weight(1f)) {
-                NamePill(chat = chat, face = face, onOpen = onOpenProfile, members = roomMembers)
+                NamePill(
+                    chat = chat,
+                    face = face,
+                    onOpen = onOpenName,
+                    onLongClick = if (chat is Chat.BotChat) onOpenProfile else null,
+                    members = roomMembers,
+                )
             }
             if (chat is Chat.RoomChat && roomMembers.isNotEmpty()) {
                 Spacer(Modifier.width(4.dp))
@@ -2133,18 +2247,26 @@ private fun NamePill(
     chat: Chat,
     face: MausState,
     onOpen: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     members: List<Bot> = emptyList(),
 ) {
     val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
         com.openmausbot.companion.storage.AppLanguage.JA
     val displayName = chat.displayName(isJa)
+    val tapLabel = if (chat is Chat.BotChat) {
+        if (isJa) "$displayName のスレッドを切り替え" else "Switch $displayName thread"
+    } else {
+        if (isJa) "$displayName のオプションを開く" else "Open $displayName options"
+    }
     Row(
         modifier = Modifier
             .height(CHROME_BUTTON)
             .chromeCapsule()
+            .testTag("chat-name-pill")
             .pressable(
                 onClick = onOpen,
-                onClickLabel = if (isJa) "$displayName のプロフィールを開く" else "Open $displayName profile",
+                onClickLabel = tapLabel,
+                onLongClick = onLongClick,
             )
             .padding(start = 6.dp, end = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -2629,6 +2751,8 @@ private fun ChatActionIcon(id: ChatActionId, tint: Color) {
             Icon(painterResource(R.drawable.ic_photo), null, tint = tint, modifier = modifier)
         ChatActionId.FILES ->
             Icon(painterResource(R.drawable.ic_attach_file), null, tint = tint, modifier = modifier)
+        ChatActionId.FIND ->
+            Icon(Icons.Filled.Search, null, tint = tint, modifier = modifier)
         ChatActionId.NEW_TASK ->
             Icon(Icons.Filled.Add, null, tint = tint, modifier = modifier)
         ChatActionId.TASKS ->

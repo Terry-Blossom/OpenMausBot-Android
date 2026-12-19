@@ -480,6 +480,17 @@ class ClientTest {
         assertEquals("/api/groups/g1/read", server.takeRequest().path)
     }
 
+    @Test
+    fun searchScopesToAThreadOnlyWhenOneIsGiven() = runBlocking {
+        repeat(3) { server.enqueue(json("""{"hits":[]}""")) }
+        assertTrue(client.search("needle", threadId = "t1").isEmpty())
+        assertTrue(client.search("needle", limit = 100, threadId = "t1").isEmpty())
+        assertTrue(client.search("needle").isEmpty())
+        assertEquals("/api/search?q=needle&limit=40&threadId=t1", server.takeRequest().path)
+        assertEquals("/api/search?q=needle&limit=100&threadId=t1", server.takeRequest().path)
+        assertEquals("/api/search?q=needle&limit=40", server.takeRequest().path)
+    }
+
     private fun json(body: String, code: Int = 200) = MockResponse()
         .setResponseCode(code)
         .setHeader("Content-Type", "application/json")

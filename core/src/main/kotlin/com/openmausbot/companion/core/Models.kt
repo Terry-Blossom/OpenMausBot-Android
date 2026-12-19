@@ -559,6 +559,8 @@ data class BotTask(
      */
     val snoozedUntil: Double? = null,
     val usage: TaskUsage? = null,
+    /** The last message the person read; the next message starts the unread band. */
+    val lastReadMessageId: String? = null,
 )
 
 @Serializable
@@ -666,6 +668,8 @@ data class Bot(
     val soul: String? = null,
     /** Desktop main thread. [forTask] overwrites [threadId] with the open thread and leaves this. */
     val mainThreadId: String? = null,
+    /** The last message the person read in the open thread. */
+    val lastReadMessageId: String? = null,
 )
 
 /** Project only task-local controls; the original fleet record stays profile-global. */
@@ -685,6 +689,7 @@ fun Bot.forTask(requestedThreadId: String): Bot? {
             else -> false
         },
         unread = task.unread ?: if (selected) unread else false,
+        lastReadMessageId = task.lastReadMessageId ?: if (selected) lastReadMessageId else null,
         approvalMode = task.approvalMode ?: task.autoApprove?.let { if (it) "auto" else "ask" } ?: approvalMode,
         autoApprove = task.autoApprove ?: autoApprove,
         alwaysAllow = task.alwaysAllow ?: alwaysAllow,
@@ -755,6 +760,8 @@ data class Room(
     val hasMore: Boolean? = null,
     /** Desktop's room-level working flag; older computers omit it. */
     val working: Boolean = false,
+    /** The last message the person read in the open room thread. */
+    val lastReadMessageId: String? = null,
 )
 
 @Serializable(with = FleetSerializer::class)

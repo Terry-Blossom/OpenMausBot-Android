@@ -2066,12 +2066,15 @@ class Session(
         }
     }
 
-    suspend fun search(query: String): List<SearchHit> {
+    suspend fun search(query: String, threadId: String? = null, limit: Int = 40): List<SearchHit> {
         val trimmed = query.trim()
-        if (trimmed.length < 2) return emptyList()
+        if (trimmed.isEmpty()) return emptyList()
+        if (threadId == null && trimmed.length < 2) return emptyList()
         val activeClient = client ?: return emptyList()
         return try {
-            activeClient.search(trimmed)
+            activeClient.search(trimmed, limit = limit, threadId = threadId)
+                // Older computers ignore the scope; never leak other threads into a find bar.
+                .filter { threadId == null || it.threadId == threadId }
         } catch (error: Throwable) {
             _actionError.value = error.message
             emptyList()
