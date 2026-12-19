@@ -1,0 +1,381 @@
+package com.openmausbot.companion.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.openmausbot.companion.update.AppRelease
+import com.openmausbot.companion.update.AppUpdater
+import com.openmausbot.companion.update.DownloadOutcome
+import com.openmausbot.companion.update.InstallOutcome
+import com.openmausbot.companion.update.UpdateCheckResult
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/**
+ * What the update control inside "About this app" is showing right now.
+ *
+ * Modelled as data so every visual state can be rendered from a plain value and
+ * its wording pinned by a JVM test ([UpdateUiPolicy]); the stateful
+ * [AppUpdateSection] only translates [AppUpdater] outcomes into these values.
+ */
+internal sealed interface UpdateUiState {
+    /** Nothing checked yet: only the "check" button is shown. */
+    data object Idle : UpdateUiState
+
+    /** The GitHub lookup is in flight. */
+    data object Checking : UpdateUiState
+
+    /** The installed version is at least as new as the latest release. */
+    data class UpToDate(val current: String) : UpdateUiState
+
+    /** A newer release is published and has an APK to install. */
+    data class UpdateAvailable(val current: String, val release: AppRelease) : UpdateUiState
+
+    /** Resolving the checksum and downloading the APK; [progress] is 0..1 or null. */
+    data class Downloading(val release: AppRelease, val progress: Float?) : UpdateUiState
+
+    /** The system page granting "install unknown apps" was opened; the APK is on disk. */
+    data class PermissionRequired(val release: AppRelease) : UpdateUiState
+
+    /** The package installer screen was opened. */
+    data class InstallLaunched(val release: AppRelease) : UpdateUiState
+
+    /** The release could not be checked. */
+    data class CheckFailed(val message: String?) : UpdateUiState
+
+    /** The download or its checksum verification failed. */
+    data class DownloadFailed(val release: AppRelease, val message: String?) : UpdateUiState
+
+    /** The installer could not be opened. */
+    data class InstallFailed(val release: AppRelease, val message: String?) : UpdateUiState
+}
+
+/** The things the user can tap in the update control. */
+internal enum class UpdateAction { CHECK, UPDATE, INSTALL, OPEN_RELEASE }
+
+/**
+ * The words and controls that belong to one [UpdateUiState], already localized.
+ * [UpdateUiPolicy.copy] is the single mapping; the composable draws it and
+ * nothing else decides what a state says.
+ */
+internal data class UpdateUiCopy(
+    val status: String? = null,
+    val detail: String? = null,
+    val primaryLabel: String? = null,
+    val primaryAction: UpdateAction? = null,
+    val secondaryLabel: String? = null,
+    val secondaryAction: UpdateAction? = null,
+    val showSpinner: Boolean = false,
+    val progress: Float? = null,
+    val isError: Boolean = false,
+)
+
+/** State → wording/controls, in Japanese and English. */
+internal object UpdateUiPolicy {
+    fun checkForUpdates(isJa: Boolean): String =
+        if (isJa) "アップデートを確認" else "Check for updates"
+
+    fun copy(state: UpdateUiState, isJa: Boolean): UpdateUiCopy = when (state) {
+        UpdateUiState.Idle -> UpdateUiCopy(
+            primaryLabel = checkForUpdates(isJa),
+            primaryAction = UpdateAction.CHECK,
+        )
+
+        UpdateUiState.Checking -> UpdateUiCopy(
+            status = if (isJa) "確認中…" else "Checking for updates…",
+            showSpinner = true,
+        )
+
+        is UpdateUiState.UpToDate -> UpdateUiCopy(
+            status = if (isJa) "最新です (v${state.current})" else "Up to date (v${state.current})",
+            primaryLabel = checkForUpdates(isJa),
+            primaryAction = UpdateAction.CHECK,
+        )
+
+        is UpdateUiState.UpdateAvailable -> UpdateUiCopy(
+            status = if (isJa) {
+                "v${state.release.versionName} が利用可能"
+            } else {
+                "v${state.release.versionName} is available"
+            },
+            detail = if (isJa) "現在のバージョン: v${state.current}" else "Installed: v${state.current}",
+            primaryLabel = if (isJa) "アップデート" else "Update",
+            primaryAction = UpdateAction.UPDATE,
+            secondaryLabel = releaseLinkLabel(state.release, isJa),
+            secondaryAction = releaseLinkAction(state.release),
+        )
+
+        is UpdateUiState.Downloading -> {
+            val percent = state.progress?.let { "${(it.coerceIn(0f, 1f) * 100).roundToInt()}%" }
+            UpdateUiCopy(
+                status = when {
+                    isJa && percent != null -> "ダウンロード中… $percent"
+                    isJa -> "ダウンロード中…"
+                    percent != null -> "Downloading… $percent"
+                    else -> "Downloading…"
+                },
+                showSpinner = state.progress == null,
+                progress = state.progress,
+            )
+        }
+
+        is UpdateUiState.PermissionRequired -> UpdateUiCopy(
+            status = if (isJa) "インストールを許可してください" else "Allow installs from OpenMausBot",
+            detail = if (isJa) {
+                "設定画面で「この提供元のアプリを許可」をオンにし、戻ったら「インストールを続ける」をタップしてください。"
+            } else {
+                "Turn on \"Allow from this source\" in Settings, then come back and tap Continue installing."
+            },
+            primaryLabel = if (isJa) "インストールを続ける" else "Continue installing",
+            primaryAction = UpdateAction.INSTALL,
+        )
+
+        is UpdateUiState.InstallLaunched -> UpdateUiCopy(
+            status = if (isJa) "インストール画面を開きました" else "Opened the installer",
+            detail = if (isJa) {
+                "表示された画面でインストールを完了してください。"
+            } else {
+                "Finish installing from the screen that just opened."
+            },
+        )
+
+        is UpdateUiState.CheckFailed -> UpdateUiCopy(
+            status = if (isJa) "確認できませんでした" else "Couldn't check for updates",
+            detail = if (isJa) {
+                "ネットワーク接続を確認して、もう一度お試しください。"
+            } else {
+                "Check your connection and try again."
+            },
+            primaryLabel = if (isJa) "再試行" else "Retry",
+            primaryAction = UpdateAction.CHECK,
+            isError = true,
+        )
+
+        is UpdateUiState.DownloadFailed -> UpdateUiCopy(
+            status = if (isJa) "ダウンロードに失敗しました" else "Download failed",
+            detail = if (isJa) {
+                "通信状態を確認して、もう一度お試しください。"
+            } else {
+                "Check your connection and try again."
+            },
+            primaryLabel = if (isJa) "再試行" else "Retry",
+            primaryAction = UpdateAction.UPDATE,
+            secondaryLabel = releaseLinkLabel(state.release, isJa),
+            secondaryAction = releaseLinkAction(state.release),
+            isError = true,
+        )
+
+        is UpdateUiState.InstallFailed -> UpdateUiCopy(
+            status = if (isJa) "インストーラーを開けませんでした" else "Couldn't open the installer",
+            detail = if (isJa) {
+                "端末の設定で「提供元不明のアプリ」が許可されているか確認してください。"
+            } else {
+                "Check that this app is allowed to install unknown apps in system settings."
+            },
+            primaryLabel = if (isJa) "再試行" else "Retry",
+            primaryAction = UpdateAction.INSTALL,
+            isError = true,
+        )
+    }
+
+    private fun releaseLinkLabel(release: AppRelease, isJa: Boolean): String? =
+        if (release.htmlUrl.isBlank()) null else if (isJa) "リリースを開く" else "Open release"
+
+    private fun releaseLinkAction(release: AppRelease): UpdateAction? =
+        if (release.htmlUrl.isBlank()) null else UpdateAction.OPEN_RELEASE
+}
+
+/**
+ * The update control shown in Settings → About this app.
+ *
+ * Owns just enough state to drive one update: it checks GitHub, downloads with
+ * progress, verifies the checksum, and opens the installer (or the unknown
+ * sources settings page first). Work runs in [scope], which Compose cancels if
+ * the screen leaves composition, and all blocking work happens inside
+ * [AppUpdater] on [kotlinx.coroutines.Dispatchers.IO]. No network is touched
+ * until the person taps "アップデートを確認".
+ */
+@Composable
+internal fun AppUpdateSection(
+    versionName: String,
+    isJa: Boolean,
+    modifier: Modifier = Modifier,
+    updaterFactory: (Context, String) -> AppUpdater = { context, version ->
+        AppUpdater.create(context, version)
+    },
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    // Built on the first tap, not on composition: merely opening Settings puts
+    // this section on screen and must not construct an HTTP client or read the
+    // package manager.
+    val updater = remember(context, versionName) {
+        lazy { updaterFactory(context.applicationContext ?: context, versionName) }
+    }
+
+    fun runInstall(release: AppRelease) {
+        state = when (val outcome = updater.value.install(release)) {
+            InstallOutcome.Launched -> UpdateUiState.InstallLaunched(release)
+            InstallOutcome.PermissionRequired -> UpdateUiState.PermissionRequired(release)
+            is InstallOutcome.Failed -> UpdateUiState.InstallFailed(release, outcome.message)
+        }
+    }
+
+    fun runCheck() {
+        if (state is UpdateUiState.Checking || state is UpdateUiState.Downloading) return
+        state = UpdateUiState.Checking
+        scope.launch {
+            state = when (val result = updater.value.checkForUpdate()) {
+                is UpdateCheckResult.UpToDate -> UpdateUiState.UpToDate(result.current)
+                is UpdateCheckResult.UpdateAvailable ->
+                    UpdateUiState.UpdateAvailable(result.current, result.release)
+                is UpdateCheckResult.Failure -> UpdateUiState.CheckFailed(result.message)
+            }
+        }
+    }
+
+    fun runUpdate(release: AppRelease) {
+        if (state is UpdateUiState.Downloading) return
+        state = UpdateUiState.Downloading(release, null)
+        scope.launch {
+            val outcome = updater.value.downloadUpdate(release) { bytesRead, totalBytes ->
+                val fraction = if (totalBytes > 0) {
+                    (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    null
+                }
+                // Progress arrives from the downloader's IO dispatcher; hop back
+                // to the composition's main-thread scope before touching state.
+                scope.launch {
+                    val current = state
+                    if (current is UpdateUiState.Downloading && current.release == release) {
+                        state = UpdateUiState.Downloading(release, fraction)
+                    }
+                }
+            }
+            when (outcome) {
+                is DownloadOutcome.Success -> runInstall(release)
+                is DownloadOutcome.Failure ->
+                    state = UpdateUiState.DownloadFailed(release, outcome.message)
+            }
+        }
+    }
+
+    AppUpdateContent(
+        isJa = isJa,
+        state = state,
+        onAction = { action ->
+            when (action) {
+                UpdateAction.CHECK -> runCheck()
+                UpdateAction.UPDATE -> when (val current = state) {
+                    is UpdateUiState.UpdateAvailable -> runUpdate(current.release)
+                    is UpdateUiState.DownloadFailed -> runUpdate(current.release)
+                    else -> Unit
+                }
+                UpdateAction.INSTALL -> when (val current = state) {
+                    is UpdateUiState.PermissionRequired -> runInstall(current.release)
+                    is UpdateUiState.InstallFailed -> runInstall(current.release)
+                    else -> Unit
+                }
+                UpdateAction.OPEN_RELEASE -> when (val current = state) {
+                    is UpdateUiState.UpdateAvailable -> openReleasePage(context, current.release.htmlUrl)
+                    is UpdateUiState.DownloadFailed -> openReleasePage(context, current.release.htmlUrl)
+                    else -> Unit
+                }
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+/** The stateless drawing of one [UpdateUiState]; kept separate so it renders from a value. */
+@Composable
+internal fun AppUpdateContent(
+    isJa: Boolean,
+    state: UpdateUiState,
+    onAction: (UpdateAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val copy = UpdateUiPolicy.copy(state, isJa)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        copy.status?.let { status ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (copy.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (copy.showSpinner) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+        }
+        copy.detail?.let { detail ->
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (copy.isError) MaterialTheme.colorScheme.error else secondaryTint,
+            )
+        }
+        copy.progress?.let { progress ->
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        copy.primaryLabel?.let { label ->
+            copy.primaryAction?.let { action ->
+                SettingsButton(text = label, onClick = { onAction(action) })
+            }
+        }
+        copy.secondaryLabel?.let { label ->
+            copy.secondaryAction?.let { action ->
+                TextButton(onClick = { onAction(action) }) { Text(label) }
+            }
+        }
+    }
+}
+
+/** Opens [url] in the browser. Returns false instead of throwing when no browser exists. */
+internal fun openReleasePage(context: Context, url: String): Boolean {
+    if (url.isBlank()) return false
+    return runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+}

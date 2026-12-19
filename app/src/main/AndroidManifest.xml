@@ -20,6 +20,13 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!--
+      In-app update (issue #57). Lets this app open the package installer for an
+      APK downloaded from its GitHub Releases. The permission itself grants
+      nothing: the person must also allow "install unknown apps" for this app in
+      system settings, which update/ApkInstaller.kt opens when missing.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!--
       Pairing QR only, and asked for only when the scanner is opened. The app is
       fully usable without it: the NSD list and a typed address are the other two
       ways in (§6), so a camera the user never grants costs nothing.
@@ -257,6 +264,22 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
+        </provider>
+
+        <!--
+          In-app updates downloaded from GitHub Releases live in
+          filesDir/updates/. Not exported, and each install grants read access
+          to the one APK URI and nothing else; the package installer is handed
+          that URI with FLAG_GRANT_READ_URI_PERMISSION.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_file_paths" />
         </provider>
     </application>
 </manifest>
