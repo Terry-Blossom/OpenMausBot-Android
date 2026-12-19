@@ -222,7 +222,7 @@ internal fun RoutineEditorSheet(
                     onClick = {
                         scope.launch {
                             if (kind == RoutineSchedule.Kind.UNKNOWN) {
-                                session.actionError = RoutineRules.UNSUPPORTED_SCHEDULE_ERROR
+                                session.actionError = RoutineRules.unsupportedScheduleError(isJa)
                                 return@launch
                             }
                             saving = true

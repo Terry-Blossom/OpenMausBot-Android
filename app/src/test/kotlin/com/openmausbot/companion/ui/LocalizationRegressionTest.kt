@@ -9,10 +9,13 @@ import com.openmausbot.companion.core.ConfigStatus
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.Fleet
 import com.openmausbot.companion.core.Instance
+import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.MessageDestination
 import com.openmausbot.companion.core.ModelCatalog
 import com.openmausbot.companion.core.ModelOption
+import com.openmausbot.companion.core.OptionCard
 import com.openmausbot.companion.core.ProviderSnapshot
+import com.openmausbot.companion.core.Session
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -629,6 +632,153 @@ class LocalizationRegressionTest {
         assertBoth(tooLargeEn, tooLargeJa, "attachment too large")
         assertTrue(tooLargeJa.contains("big.png"))
         assertTrue(tooLargeJa.contains("1.0 MB"))
+    }
+
+    // ---- ChatPolicy / MessageRow helpers ----------------------------------
+
+    @Test
+    fun `chat policy header subtitle and search hit roles have Japanese arms`() {
+        assertEquals("Studio · connected", RosterLayout.headerSubtitle("Studio", Session.Status.Live))
+        assertBoth(
+            "Studio · connected",
+            RosterLayout.headerSubtitle("Studio", Session.Status.Live, isJa = true),
+            "live header subtitle",
+        )
+        assertEquals(
+            "Studio · connecting…",
+            RosterLayout.headerSubtitle("Studio", Session.Status.Connecting),
+        )
+        assertBoth(
+            "Studio · connecting…",
+            RosterLayout.headerSubtitle("Studio", Session.Status.Connecting, isJa = true),
+            "connecting header subtitle",
+        )
+        assertEquals(
+            "Studio · offline",
+            RosterLayout.headerSubtitle("Studio", Session.Status.Offline("No route to the computer")),
+        )
+        assertBoth(
+            "Studio · offline",
+            RosterLayout.headerSubtitle("Studio", Session.Status.Offline("No route to the computer"), isJa = true),
+            "offline header subtitle",
+        )
+        assertEquals("Studio · unpaired", RosterLayout.headerSubtitle("Studio", Session.Status.Unauthorized))
+        assertBoth(
+            "Studio · unpaired",
+            RosterLayout.headerSubtitle("Studio", Session.Status.Unauthorized, isJa = true),
+            "unauthorized header subtitle",
+        )
+        assertEquals("Not paired", RosterLayout.headerSubtitle("Studio", Session.Status.Unpaired))
+        assertBoth(
+            "Not paired",
+            RosterLayout.headerSubtitle("Studio", Session.Status.Unpaired, isJa = true),
+            "unpaired header subtitle",
+        )
+        assertEquals(
+            "Not paired · offline",
+            RosterLayout.headerSubtitle(null, Session.Status.Offline("No route to the computer")),
+        )
+        assertBoth(
+            "Not paired · offline",
+            RosterLayout.headerSubtitle(null, Session.Status.Offline("No route to the computer"), isJa = true),
+            "offline header subtitle without a name",
+        )
+
+        assertEquals("Your message", SearchHitRole.contentDescription(Message.Role.USER, "Scout"))
+        assertBoth(
+            "Your message",
+            SearchHitRole.contentDescription(Message.Role.USER, "Scout", isJa = true),
+            "user search-hit role",
+        )
+        assertEquals("Message from Scout", SearchHitRole.contentDescription(Message.Role.BOT, "Scout"))
+        val jaBotRole = SearchHitRole.contentDescription(Message.Role.BOT, "Scout", isJa = true)
+        assertBoth("Message from Scout", jaBotRole, "bot search-hit role")
+        assertTrue(jaBotRole.contains("Scout"), "bot search-hit role should keep the sender name: $jaBotRole")
+    }
+
+    @Test
+    fun `slash command descriptions and predictive chips have Japanese arms`() {
+        assertEquals(SlashCommands.ALL, SlashCommands.localized(SlashCommands.ALL, isJa = false))
+        val jaCommands = SlashCommands.localized(SlashCommands.ALL, isJa = true)
+        assertEquals(SlashCommands.ALL.map { it.id }, jaCommands.map { it.id })
+        assertEquals(SlashCommands.ALL.map { it.title }, jaCommands.map { it.title })
+        assertEquals(SlashCommands.ALL.map { it.effect }, jaCommands.map { it.effect })
+        jaCommands.forEachIndexed { index, command ->
+            assertBoth(SlashCommands.ALL[index].description, command.description, "slash command ${command.id}")
+        }
+        val jaRoom = SlashCommands.localized(SlashCommands.IN_ROOM, isJa = true)
+        assertEquals(SlashCommands.IN_ROOM.map { it.id }, jaRoom.map { it.id })
+        assertEquals(SlashCommands.IN_ROOM.map { it.title }, jaRoom.map { it.title })
+        jaRoom.forEach { command ->
+            assertJapanese(command.description, "room slash command ${command.id}")
+        }
+        assertEquals(
+            SlashCommands.IN_LEGACY_ROOM,
+            SlashCommands.localized(SlashCommands.IN_LEGACY_ROOM, isJa = false),
+        )
+
+        assertEquals(PredictiveChips.ALL, PredictiveChips.all(isJa = false))
+        val jaChips = PredictiveChips.all(isJa = true)
+        assertEquals(PredictiveChips.ALL.size, jaChips.size)
+        jaChips.forEachIndexed { index, chip ->
+            assertBoth(PredictiveChips.ALL[index].title, chip.title, "predictive chip $index title")
+            assertBoth(PredictiveChips.ALL[index].prompt, chip.prompt, "predictive chip $index prompt")
+            assertEquals(PredictiveChips.ALL[index].icon, chip.icon)
+        }
+    }
+
+    // ---- CallRules / RoutineRules / ModelRules effort ---------------------
+
+    @Test
+    fun `call announcements routine notes and effort labels have Japanese arms`() {
+        val permissionEn = "Scout is asking for permission. Open the chat to answer it."
+        assertEquals(permissionEn, CallRules.announcement("Scout", isPermission = true))
+        assertBoth(permissionEn, CallRules.announcement("Scout", isPermission = true, isJa = true), "permission announcement")
+        val questionEn = "Scout has a question. Open the chat to answer it."
+        assertEquals(questionEn, CallRules.announcement("Scout", isPermission = false))
+        assertBoth(questionEn, CallRules.announcement("Scout", isPermission = false, isJa = true), "question announcement")
+        assertTrue(CallRules.announcement("Scout", true, isJa = true).contains("Scout"))
+
+        val pending = Message(
+            id = "m-card",
+            role = Message.Role.BOT,
+            kind = Message.Kind.OPTIONS,
+            at = 1.0,
+            card = OptionCard("Allow?", "", listOf("Allow", "Deny"), requestId = "req-1", tool = "bash"),
+        )
+        val announcedEn = CallRules.react(
+            "Scout", emptyList(), pending, emptySet(), CallPhase.LISTENING, busy = false, speakerSpeaking = false,
+        )
+        val announcedJa = CallRules.react(
+            "Scout", emptyList(), pending, emptySet(), CallPhase.LISTENING, busy = false, speakerSpeaking = false,
+            isJa = true,
+        )
+        assertEquals(CallAction.Announce(permissionEn), announcedEn)
+        assertBoth(
+            permissionEn,
+            (announcedJa as CallAction.Announce).text,
+            "react announcement",
+        )
+
+        assertEquals(RoutineRules.WAITING_ON_YOU, RoutineRules.waitingOnYou())
+        assertBoth(RoutineRules.WAITING_ON_YOU, RoutineRules.waitingOnYou(isJa = true), "routine waiting note")
+        assertEquals(RoutineRules.UNSUPPORTED_SCHEDULE_ERROR, RoutineRules.unsupportedScheduleError())
+        assertBoth(
+            RoutineRules.UNSUPPORTED_SCHEDULE_ERROR,
+            RoutineRules.unsupportedScheduleError(isJa = true),
+            "unsupported schedule error",
+        )
+
+        assertEquals("Low", ModelRules.effortLabel("low"))
+        assertEquals("Medium", ModelRules.effortLabel("medium"))
+        assertEquals("High", ModelRules.effortLabel("high"))
+        assertEquals("X-High", ModelRules.effortLabel("xhigh"))
+        assertBoth("Low", ModelRules.effortLabel("low", isJa = true), "low effort label")
+        assertBoth("Medium", ModelRules.effortLabel("medium", isJa = true), "medium effort label")
+        assertBoth("High", ModelRules.effortLabel("high", isJa = true), "high effort label")
+        assertEquals("X-High", ModelRules.effortLabel("xhigh", isJa = true))
+        assertEquals("Medium", ModelRules.defaultEffortDisplay())
+        assertBoth("Medium", ModelRules.defaultEffortDisplay(isJa = true), "default effort display")
     }
 
     // ---- Static guards -----------------------------------------------------

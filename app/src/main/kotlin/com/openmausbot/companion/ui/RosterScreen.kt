@@ -231,8 +231,8 @@ fun RosterScreen(navigator: CompanionNavigator) {
     // recompose for it. `approvals` is handed over rather than walked again.
     val updates = remember(
         state.bots, state.rooms, state.messages, state.activeLeafIds,
-        state.pendingEdits, state.pendingQueued, state.cursor, state.streaming, approvals,
-    ) { state.updates(approvals) }
+        state.pendingEdits, state.pendingQueued, state.cursor, state.streaming, approvals, isJa,
+    ) { state.updates(approvals, isJa) }
     // The cross-bot Needs attention section rides above every roster section.
     val attention = remember(state.bots, state.pendingQueued) { state.crossBotAttention() }
 
@@ -1766,12 +1766,16 @@ private fun HomeBottomBar(
                         if (canSend) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surfaceContainerHighest,
                     )
-                    .pressable(onClick = sendQuick, enabled = canSend, onClickLabel = "Send"),
+                    .pressable(
+                        onClick = sendQuick,
+                        enabled = canSend,
+                        onClickLabel = if (isJa) "送信" else "Send",
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send",
+                    contentDescription = if (isJa) "送信" else "Send",
                     tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
@@ -1803,7 +1807,7 @@ private fun SearchHitRow(hit: SearchHit, now: Long, onClick: () -> Unit) {
             } else {
                 painterResource(R.drawable.ic_maus_mark)
             },
-            contentDescription = SearchHitRole.contentDescription(hit.role, hit.name),
+            contentDescription = SearchHitRole.contentDescription(hit.role, hit.name, isJa),
             tint = secondaryTint,
             modifier = Modifier
                 .size(26.dp)

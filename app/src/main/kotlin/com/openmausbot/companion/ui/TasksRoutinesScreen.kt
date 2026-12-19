@@ -564,7 +564,7 @@ private fun RoutineRunRow(
                 }
                 if (run.status == "waiting") {
                     Text(
-                        text = RoutineRules.WAITING_ON_YOU,
+                        text = RoutineRules.waitingOnYou(isJa),
                         style = MaterialTheme.typography.bodyMedium,
                         color = attentionTint,
                     )

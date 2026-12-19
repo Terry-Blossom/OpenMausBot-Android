@@ -103,8 +103,16 @@ object CallRules {
      * "yes" to a permission is not the kind of thing to infer from a sentence
      * that happened to contain the word.
      */
-    fun announcement(name: String, isPermission: Boolean): String =
-        "$name ${if (isPermission) "is asking for permission" else "has a question"}. Open the chat to answer it."
+    fun announcement(name: String, isPermission: Boolean, isJa: Boolean = false): String =
+        if (isJa) {
+            if (isPermission) {
+                "$name が許可を求めています。チャットを開いて回答してください。"
+            } else {
+                "$name から質問があります。チャットを開いて回答してください。"
+            }
+        } else {
+            "$name ${if (isPermission) "is asking for permission" else "has a question"}. Open the chat to answer it."
+        }
 
     /**
      * `react()` in the Swift. [fresh] are the messages that arrived since the
@@ -119,10 +127,11 @@ object CallRules {
         phase: CallPhase,
         busy: Boolean,
         speakerSpeaking: Boolean,
+        isJa: Boolean = false,
     ): CallAction {
         val request = pendingCard?.card?.requestId
         if (pendingCard != null && request != null && request !in announced && phase != CallPhase.SPEAKING) {
-            return CallAction.Announce(announcement(name, pendingCard.card?.tool != null))
+            return CallAction.Announce(announcement(name, pendingCard.card?.tool != null, isJa))
         }
         val reply = fresh.lastOrNull {
             it.role == Message.Role.BOT && it.kind == Message.Kind.TEXT && !it.text.isNullOrBlank()

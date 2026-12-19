@@ -149,6 +149,12 @@ object RoutineRules {
     fun deletedAgent(isJa: Boolean = false): String =
         if (isJa) "削除されたエージェント" else DELETED_AGENT
 
+    fun waitingOnYou(isJa: Boolean = false): String =
+        if (isJa) "このスレッドはあなたの回答を待っています。" else WAITING_ON_YOU
+
+    fun unsupportedScheduleError(isJa: Boolean = false): String =
+        if (isJa) "このルーティンを保存する前に、対応しているスケジュールを選んでください。" else UNSUPPORTED_SCHEDULE_ERROR
+
     /**
      * The routine's one-line schedule.
      *

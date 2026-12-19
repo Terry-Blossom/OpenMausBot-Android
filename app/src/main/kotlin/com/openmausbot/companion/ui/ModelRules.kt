@@ -158,10 +158,16 @@ object ModelRules {
     fun shortModelLabel(model: String): String =
         if (model.contains('/')) model.substringAfterLast('/') else model
 
-    fun effortLabel(effort: String): String = when (effort.lowercase()) {
+    fun effortLabel(effort: String, isJa: Boolean = false): String = when (effort.lowercase()) {
         "xhigh" -> "X-High"
+        "low" -> if (isJa) "低 (Low)" else "Low"
+        "medium" -> if (isJa) "中 (Medium)" else "Medium"
+        "high" -> if (isJa) "高 (High)" else "High"
         else -> effort.replaceFirstChar { it.uppercase() }
     }
+
+    /** Display label for a bot whose effort is unset: the model default. */
+    fun defaultEffortDisplay(isJa: Boolean = false): String = if (isJa) "中 (Medium)" else "Medium"
 
     /**
      * Filters available providers and their models by [query] (trimmed, case-insensitive).

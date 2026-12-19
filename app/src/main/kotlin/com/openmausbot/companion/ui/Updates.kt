@@ -36,14 +36,14 @@ internal data class ChatUpdate(
 }
 
 internal val CompanionState.updates: List<ChatUpdate>
-    get() = updates(pendingApprovals)
+    get() = updates(pendingApprovals, isJa = false)
 
 /**
  * The same derivation for a caller that already holds the pending approvals.
  * [CompanionState.pendingApprovals] walks every thread's visible transcript, and
  * the roster reads it for its own rows on the frame it draws the pill.
  */
-internal fun CompanionState.updates(pending: List<PendingApproval>): List<ChatUpdate> {
+internal fun CompanionState.updates(pending: List<PendingApproval>, isJa: Boolean = false): List<ChatUpdate> {
     val out = mutableListOf<ChatUpdate>()
     val seen = mutableSetOf<String>()
 
@@ -71,16 +71,24 @@ internal fun CompanionState.updates(pending: List<PendingApproval>): List<ChatUp
             val held = pendingQueued[conversation.threadId]?.size ?: 0
             when {
                 conversation.activity == "waiting-on-you" ->
-                    out += ChatUpdate(chat, UpdateKind.NEEDS_YOU, "Waiting on you")
+                    out += ChatUpdate(
+                        chat,
+                        UpdateKind.NEEDS_YOU,
+                        if (isJa) "返信待ち" else "Waiting on you",
+                    )
                 held > 0 ->
                     out += ChatUpdate(
                         chat, UpdateKind.WORKING,
-                        if (held == 1) "Queued — waiting for an available slot" else "$held messages queued",
+                        if (isJa) {
+                            if (held == 1) "待機中 — 空き枠を待っています" else "${held} 件のメッセージが待機中"
+                        } else {
+                            if (held == 1) "Queued — waiting for an available slot" else "$held messages queued"
+                        },
                     )
                 conversation.busy == true ->
-                    out += ChatUpdate(chat, UpdateKind.WORKING, workingLine(chat.threadId))
+                    out += ChatUpdate(chat, UpdateKind.WORKING, workingLine(chat.threadId, isJa))
                 conversation.unread ->
-                    out += ChatUpdate(chat, UpdateKind.TO_REVIEW, lastLine(chat.threadId))
+                    out += ChatUpdate(chat, UpdateKind.TO_REVIEW, lastLine(chat.threadId, isJa))
             }
         }
     }
@@ -94,16 +102,20 @@ internal fun CompanionState.updates(pending: List<PendingApproval>): List<ChatUp
                     seen += chat.conversationId
                     out += ChatUpdate(
                         chat, UpdateKind.WORKING,
-                        if (held == 1) "Queued — waiting for an available slot" else "$held messages queued",
+                        if (isJa) {
+                            if (held == 1) "待機中 — 空き枠を待っています" else "${held} 件のメッセージが待機中"
+                        } else {
+                            if (held == 1) "Queued — waiting for an available slot" else "$held messages queued"
+                        },
                     )
                 }
                 room.busyBotId != null -> {
                 seen += chat.conversationId
-                out += ChatUpdate(chat, UpdateKind.WORKING, workingLine(room.threadId))
+                out += ChatUpdate(chat, UpdateKind.WORKING, workingLine(room.threadId, isJa))
             }
             room.unread -> {
                 seen += chat.conversationId
-                out += ChatUpdate(chat, UpdateKind.TO_REVIEW, lastLine(room.threadId))
+                out += ChatUpdate(chat, UpdateKind.TO_REVIEW, lastLine(room.threadId, isJa))
             }
         }
     }
@@ -113,26 +125,26 @@ internal fun CompanionState.updates(pending: List<PendingApproval>): List<ChatUp
     return out.sortedBy(ChatUpdate::kind)
 }
 
-private fun CompanionState.workingLine(threadId: String): String {
+private fun CompanionState.workingLine(threadId: String, isJa: Boolean): String {
     val live = streaming[threadId]
     if (!live.isNullOrEmpty()) return live.takeLastCharacters(STREAM_TAIL).replace('\n', ' ')
     val last = visibleTranscript(threadId).lastOrNull()
     if (last?.kind == Message.Kind.ACTIVITY) last.tool?.let { return it.name }
-    return WORKING_LINE
+    return if (isJa) WORKING_LINE_JA else WORKING_LINE
 }
 
-private fun CompanionState.lastLine(threadId: String): String {
+private fun CompanionState.lastLine(threadId: String, isJa: Boolean): String {
     val last = visibleTranscript(threadId).lastOrNull() ?: return ""
     return when (last.kind) {
         Message.Kind.TEXT, Message.Kind.UNKNOWN -> last.text.orEmpty()
         Message.Kind.OPTIONS -> last.card?.title.orEmpty()
         Message.Kind.ACTIVITY -> last.tool?.name.orEmpty()
-        Message.Kind.SCREEN -> "Screenshot"
+        Message.Kind.SCREEN -> if (isJa) "スクリーンショット" else "Screenshot"
         Message.Kind.DIGEST -> ""
         Message.Kind.COMPACTION -> last.compaction?.chipText ?: last.text.orEmpty()
         Message.Kind.WIDGET -> last.text?.takeIf { it.isNotBlank() }
             ?: last.widget?.settled?.label?.takeIf { it.isNotBlank() }
-            ?: "Interactive card"
+            ?: if (isJa) "インタラクティブカード" else "Interactive card"
         Message.Kind.SECRET -> last.secret?.label?.takeIf { it.isNotBlank() }
             ?: last.text.orEmpty()
     }
@@ -142,6 +154,7 @@ private fun CompanionState.lastLine(threadId: String): String {
 private const val STREAM_TAIL = 120
 
 private const val WORKING_LINE = "Working…"
+private const val WORKING_LINE_JA = "作業中…"
 
 /**
  * The words the pill and the sheet put around a derivation, kept out of the

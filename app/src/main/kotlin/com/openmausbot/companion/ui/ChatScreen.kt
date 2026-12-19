@@ -486,7 +486,8 @@ private fun LoadedChat(
             if (!filePreviews.isCurrent(requestGeneration)) return@launch
             openingFileName = null
             if (fetched == null) {
-                fileOpenError = session.actionError ?: "Couldn't open that file. Try again."
+                fileOpenError = session.actionError
+                    ?: if (isJa) "そのファイルを開けませんでした。もう一度お試しください。" else "Couldn't open that file. Try again."
                 session.actionError = null
                 return@launch
             }
@@ -499,7 +500,11 @@ private fun LoadedChat(
                 throw error
             } catch (_: Throwable) {
                 if (!filePreviews.isCurrent(requestGeneration)) return@launch
-                fileOpenError = "The downloaded file couldn't be previewed."
+                fileOpenError = if (isJa) {
+                    "ダウンロードしたファイルをプレビューできませんでした。"
+                } else {
+                    "The downloaded file couldn't be previewed."
+                }
                 return@launch
             } ?: return@launch
             if (!filePreviews.isCurrent(requestGeneration)) return@launch
@@ -512,9 +517,19 @@ private fun LoadedChat(
     fun openLink(url: String, message: Message) {
         when (val target = LocalMessageLink.resolve(url)) {
             is LocalMessageLink.Web -> runCatching { uriHandler.openUri(target.url) }
-                .onFailure { fileOpenError = "This link can't be opened on this phone." }
+                .onFailure {
+                    fileOpenError = if (isJa) {
+                        "このリンクはこのスマートフォンでは開けません。"
+                    } else {
+                        "This link can't be opened on this phone."
+                    }
+                }
             is LocalMessageLink.DesktopFile -> openFile(target.path, message)
-            null -> fileOpenError = "This link can't be opened securely."
+            null -> fileOpenError = if (isJa) {
+                "このリンクは安全に開けません。"
+            } else {
+                "This link can't be opened securely."
+            }
         }
     }
 
@@ -909,7 +924,7 @@ private fun LoadedChat(
     val bot = (chat as? Chat.BotChat)?.bot
     // The computer is bot-only; a non-DM room exposes task navigation when the
     // paired desktop supplied a task list. Both answers are constants.
-    val commands = SlashCommands.forChat(chat)
+    val commands = SlashCommands.forChat(chat, isJa)
     // One handler for the one door. The name pill stopped being the second when
     // it became the way into a bot's profile, so the + now carries every action
     // there is — including both export formats.
@@ -937,7 +952,8 @@ private fun LoadedChat(
                                 ?.let(Chat::RoomChat) else null
                         }
                         if (created == null) {
-                            attachmentError = session.actionError ?: "Couldn't create this thread. Try again."
+                            attachmentError = session.actionError
+                                ?: if (isJa) "このスレッドを作成できませんでした。もう一度お試しください。" else "Couldn't create this thread. Try again."
                             session.actionError = null
                         } else onSelectTask(created.target)
                     } finally {
@@ -1045,7 +1061,8 @@ private fun LoadedChat(
                     sendingMessage = false
                 }
                 if (!sent) {
-                    attachmentError = session.actionError ?: "Couldn't send this message. Try again."
+                    attachmentError = session.actionError
+                        ?: if (isJa) "このメッセージを送信できませんでした。もう一度お試しください。" else "Couldn't send this message. Try again."
                     session.actionError = null
                     return@launch
                 }
@@ -1224,7 +1241,8 @@ private fun LoadedChat(
                             ?.sidebarTabs(queuedThreadIds = state.queuedThreadIds)
                             ?.maxByOrNull { it.createdAt }
                         if (updated == null || newest == null || newest.threadId == tab.threadId) {
-                            attachmentError = session.actionError ?: "Couldn't create a new thread."
+                            attachmentError = session.actionError
+                                ?: if (isJa) "新しいスレッドを作成できませんでした。" else "Couldn't create a new thread."
                             session.actionError = null
                             return@launch
                         }
@@ -2912,10 +2930,18 @@ private fun Composer(
         // What is in flight, in the order iOS stacks them: the send or the
         // import, then a file on its way, then whatever went wrong.
         if (inFlight) {
-            ComposerStatusLine(if (preparing) "Preparing attachments…" else "Sending…")
+            ComposerStatusLine(
+                if (preparing) {
+                    if (isJa) "添付ファイルを準備中…" else "Preparing attachments…"
+                } else {
+                    if (isJa) "送信中…" else "Sending…"
+                },
+            )
         }
         if (openingFileName != null) {
-            ComposerStatusLine("Opening $openingFileName…")
+            ComposerStatusLine(
+                if (isJa) "${openingFileName} を開いています…" else "Opening $openingFileName…",
+            )
         }
         if (attachmentError != null) {
             Row(
@@ -2935,7 +2961,7 @@ private fun Composer(
                 )
                 Text(text = attachmentError, style = MaterialTheme.typography.bodyMedium, color = AppColors.status.onWarningContainer, modifier = Modifier.weight(1f))
                 Text(
-                    text = "Dismiss",
+                    text = if (isJa) "閉じる" else "Dismiss",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
@@ -3018,7 +3044,11 @@ private fun Composer(
                 onClick = onTogglePlus,
                 modifier = Modifier.focusProperties { canFocus = false },
                 size = COMPOSER_HEIGHT,
-                contentDescription = if (plusOpen) "Close" else "More",
+                contentDescription = if (plusOpen) {
+                    if (isJa) "閉じる" else "Close"
+                } else {
+                    if (isJa) "その他" else "More"
+                },
             ) {
                 Box(
                     modifier = Modifier
@@ -3139,7 +3169,11 @@ private fun Composer(
                 onClick = onToggleDictation,
                 modifier = Modifier.focusProperties { canFocus = false },
                 size = COMPOSER_HEIGHT,
-                contentDescription = if (dictationListening) "Stop dictation" else "Start dictation",
+                contentDescription = if (dictationListening) {
+                    if (isJa) "音声入力を停止" else "Stop dictation"
+                } else {
+                    if (isJa) "音声入力を開始" else "Start dictation"
+                },
             ) {
                 Box(
                     modifier = Modifier
@@ -3204,19 +3238,21 @@ private fun Composer(
                                 .size(12.dp)
                                 .clip(RoundedCornerShape(2.5.dp))
                                 .background(MaterialTheme.colorScheme.onPrimary)
-                                .semantics { contentDescription = "Interrupt" },
+                                .semantics {
+                                    contentDescription = if (isJa) "中断" else "Interrupt"
+                                },
                         )
                     } else if (voice) {
                         Icon(
                             painter = painterResource(R.drawable.ic_voice_wave),
-                            contentDescription = "Talk to $name",
+                            contentDescription = if (isJa) "$name と話す" else "Talk to $name",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(17.dp),
                         )
                     } else {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
+                            contentDescription = if (isJa) "送信" else "Send",
                             tint = if (canSend) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
