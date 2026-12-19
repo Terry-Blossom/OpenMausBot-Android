@@ -523,8 +523,12 @@ data class PairingInvite(val connection: Connection, val credential: String) {
 }
 
 sealed class APIError(message: String, cause: Throwable? = null) : IOException(message, cause) {
-    class Status(val code: Int, val serverMessage: String? = null) :
-        APIError(serverMessage ?: defaultMessage(code))
+    class Status(
+        val code: Int,
+        val serverMessage: String? = null,
+        /** The server's stable refusal key (e.g. `serverError.emailDraft.changed`), when it sent one. */
+        val serverErrorKey: String? = null,
+    ) : APIError(serverMessage ?: defaultMessage(code))
 
     class Transport(val detail: String, cause: Throwable? = null) : APIError(detail, cause)
 

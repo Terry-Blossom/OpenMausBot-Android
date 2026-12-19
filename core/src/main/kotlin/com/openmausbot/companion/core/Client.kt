@@ -805,6 +805,69 @@ class CompanionClient(
         )
     }
 
+    /**
+     * Save an edited Gmail draft card. The card sends the whole draft together
+     * with the snapshot it started from, so the server saves nothing if Gmail
+     * changed the draft in the meantime (409 `serverError.emailDraft.changed`).
+     */
+    suspend fun saveEmailDraft(
+        threadId: String,
+        messageId: String,
+        base: EmailDraftEdit,
+        draft: EmailDraftEdit,
+    ) {
+        requireEmailDraftIds(threadId, messageId)
+        sendUnit(
+            makeRequest(
+                "POST",
+                EMAIL_DRAFT_PATH,
+                body = buildJsonObject {
+                    put("threadId", threadId)
+                    put("messageId", messageId)
+                    put("action", "save")
+                    put("base", emailDraftJson(base))
+                    put("draft", emailDraftJson(draft))
+                },
+            ),
+        )
+    }
+
+    /** Send the draft the card shows, naming the draft and the snapshot Send was pressed on. */
+    suspend fun sendEmailDraft(
+        threadId: String,
+        messageId: String,
+        draftId: String,
+        base: EmailDraftEdit,
+    ) {
+        requireEmailDraftIds(threadId, messageId)
+        sendUnit(
+            makeRequest(
+                "POST",
+                EMAIL_DRAFT_PATH,
+                body = buildJsonObject {
+                    put("threadId", threadId)
+                    put("messageId", messageId)
+                    put("action", "send")
+                    put("draftId", draftId)
+                    put("base", emailDraftJson(base))
+                },
+            ),
+        )
+    }
+
+    private fun requireEmailDraftIds(threadId: String, messageId: String) {
+        if (threadId.isBlank() || messageId.isBlank()) throw APIError.BadUrl
+    }
+
+    /** Every draft field is sent, including empty lists: the server checks the whole draft against its own. */
+    private fun emailDraftJson(edit: EmailDraftEdit): JsonObject = buildJsonObject {
+        put("to", JsonArray(edit.to.map(::JsonPrimitive)))
+        put("cc", JsonArray(edit.cc.map(::JsonPrimitive)))
+        put("bcc", JsonArray(edit.bcc.map(::JsonPrimitive)))
+        put("subject", edit.subject)
+        put("body", edit.body)
+    }
+
     suspend fun respond(
         threadId: String,
         requestId: String,
@@ -1230,10 +1293,10 @@ class CompanionClient(
 
     private fun check(response: RawResponse) {
         if (response.code in 200..299) return
-        val message = runCatching {
-            CompanionJson.decodeFromString<APIErrorBody>(response.data.toString(Charsets.UTF_8)).error
+        val body = runCatching {
+            CompanionJson.decodeFromString<APIErrorBody>(response.data.toString(Charsets.UTF_8))
         }.getOrNull()
-        throw APIError.Status(response.code, message)
+        throw APIError.Status(response.code, body?.error, body?.errorKey)
     }
 
     private data class RawResponse(val code: Int, val headers: Headers, val data: ByteArray)
