@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">अनुमोदन और प्रश्न</string>
+    <string name="notification_channel_blocking_desc">उत्तर चाहने वाले समय-संवेदी संकेत</string>
+    <string name="notification_channel_done">बॉट संदेश</string>
+    <string name="notification_channel_done_desc">जब बॉट जवाब दे या चरण पूरा करे — सामान्य संदेश की तरह ध्वनि के साथ दिखाई देता है</string>
+    <string name="notification_channel_routine">रूटीन विफलताएँ</string>
+    <string name="notification_channel_routine_desc">जब निर्धारित रूटीन विफल हो</string>
+    <string name="notification_channel_always_on">बैकग्राउंड कनेक्शन</string>
+    <string name="notification_channel_always_on_desc">OpenMausBot बैकग्राउंड में कनेक्ट रहने पर दिखता है</string>
+    <string name="always_on_notification_title">MausBot कनेक्ट है</string>
+    <string name="always_on_notification_text">ऐप बंद होने पर भी सूचनाएँ आप तक पहुँचेंगी</string>
+    <string name="shortcut_call_chief_short">चीफ़ ऑफ़ स्टाफ़ को कॉल करें</string>
+    <string name="shortcut_call_chief_long">चीफ़ ऑफ़ स्टाफ़ को कॉल करें</string>
+</resources>

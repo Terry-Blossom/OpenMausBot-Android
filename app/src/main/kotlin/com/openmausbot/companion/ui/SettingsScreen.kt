@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -872,24 +874,23 @@ private fun <T> SegmentedSelectorRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LanguageSelectorRow(
     label: String,
     selected: AppLanguage,
     onSelect: (AppLanguage) -> Unit,
 ) {
-    Row(
+    // Twenty languages wrap as pills under the label instead of overflowing a
+    // fixed Row; the settings list scrolls vertically.
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             AppLanguage.entries.forEach { lang ->
                 val isSelected = lang == selected
@@ -901,7 +902,7 @@ private fun LanguageSelectorRow(
                             else MaterialTheme.colorScheme.surfaceContainerHighest,
                         )
                         .clickable { onSelect(lang) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1060,7 +1061,9 @@ internal fun troubleshootingText(
         Session.Status.Unpaired -> "この端末はコンピューターとペアリングされていません。"
         is Session.Status.Offline -> status.message
     }
-    AppLanguage.EN -> when (status) {
+    // Every non-Japanese language uses the English troubleshooting copy for now
+    // (inline isJa strings stay JA/EN; issue #56/#50 follow-up moves them out).
+    else -> when (status) {
         Session.Status.Live -> "This computer is connected and responding normally."
         Session.Status.Connecting -> "OpenMausBot is trying the saved connection automatically."
         Session.Status.Unauthorized -> "This phone was removed from the computer. Pair it again to reconnect."

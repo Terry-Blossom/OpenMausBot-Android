@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">核准與問題</string>
+    <string name="notification_channel_blocking_desc">需要回覆的即時提示</string>
+    <string name="notification_channel_done">機器人訊息</string>
+    <string name="notification_channel_done_desc">當機器人回覆或完成回合時，像一般訊息一樣以聲音彈出通知</string>
+    <string name="notification_channel_routine">例行工作失敗</string>
+    <string name="notification_channel_routine_desc">排定的例行工作失敗時</string>
+    <string name="notification_channel_always_on">背景連線</string>
+    <string name="notification_channel_always_on_desc">OpenMausBot 在背景保持連線時顯示</string>
+    <string name="always_on_notification_title">MausBot 正在保持連線</string>
+    <string name="always_on_notification_text">即使關閉應用程式，通知也會送達</string>
+    <string name="shortcut_call_chief_short">呼叫幕僚長</string>
+    <string name="shortcut_call_chief_long">呼叫幕僚長</string>
+</resources>

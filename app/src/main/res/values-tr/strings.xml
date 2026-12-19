@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">Onaylar ve sorular</string>
+    <string name="notification_channel_blocking_desc">Yanıt gerektiren zaman kritik istemler</string>
+    <string name="notification_channel_done">Bot mesajları</string>
+    <string name="notification_channel_done_desc">Bir bot yanıtladığında veya turu bitirdiğinde — normal mesaj gibi sesli olarak belirir</string>
+    <string name="notification_channel_routine">Rutin hataları</string>
+    <string name="notification_channel_routine_desc">Zamanlanmış bir rutin başarısız olduğunda</string>
+    <string name="notification_channel_always_on">Arka plan bağlantısı</string>
+    <string name="notification_channel_always_on_desc">OpenMausBot arka planda bağlı kaldığı sürece gösterilir</string>
+    <string name="always_on_notification_title">MausBot bağlı kalmaya devam ediyor</string>
+    <string name="always_on_notification_text">Uygulama kapalıyken bile bildirimler size ulaşır</string>
+    <string name="shortcut_call_chief_short">Personel şefini ara</string>
+    <string name="shortcut_call_chief_long">Personel şefini ara</string>
+</resources>

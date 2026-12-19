@@ -82,15 +82,86 @@ enum class ChatFontSize(val wireValue: String, val fontSp: Int, val lineHeightSp
     }
 }
 
+/**
+ * The twenty major UI languages OpenMausBot ships (issue #56 / #50).
+ *
+ * [code] is the persisted BCP-47-ish tag written by [ChatPreferences.setLanguage]
+ * and the stable key used by per-language quick replies. [displayName] is the
+ * language's own autonym, shown untranslated in every picker.
+ */
 enum class AppLanguage(val code: String, val displayName: String) {
     JA("ja", "日本語"),
-    EN("en", "English");
+    EN("en", "English"),
+    ZH_HANS("zh-Hans", "简体中文"),
+    ZH_HANT("zh-Hant", "繁體中文"),
+    KO("ko", "한국어"),
+    ES("es", "Español"),
+    FR("fr", "Français"),
+    DE("de", "Deutsch"),
+    PT("pt", "Português"),
+    IT("it", "Italiano"),
+    RU("ru", "Русский"),
+    AR("ar", "العربية"),
+    HI("hi", "हिन्दी"),
+    ID("id", "Bahasa Indonesia"),
+    TR("tr", "Türkçe"),
+    VI("vi", "Tiếng Việt"),
+    TH("th", "ไทย"),
+    NL("nl", "Nederlands"),
+    PL("pl", "Polski"),
+    UK("uk", "Українська");
+
+    /** Arabic is the right-to-left language in this catalogue. */
+    val isRtl: Boolean get() = this == AR
 
     companion object {
-        fun fromCode(code: String?): AppLanguage = when (code?.lowercase()) {
-            "ja" -> JA
-            "en" -> EN
-            else -> if (Locale.getDefault().language == "ja") JA else EN
+        /**
+         * Resolve a stored or user-entered language.
+         *
+         * Accepts every [code] case-insensitively (`"zh-Hans"`, `"ZH-HANS"`,
+         * `"zh-hans"`), legacy enum `name` values (`"ZH_HANS"`), autonyms
+         * (`"Français"`), and common language tags (`"pt-BR"` -> [PT], `"zh"` ->
+         * [ZH_HANS], `"zh-TW"` -> [ZH_HANT], legacy Java `"in"` -> [ID]).
+         * Null or unrecognised input falls back to [locale]'s language when it is
+         * supported, otherwise to English — the historical default.
+         */
+        fun fromCode(code: String?, locale: Locale = Locale.getDefault()): AppLanguage =
+            fromCodeOrNull(code) ?: fromLocale(locale) ?: EN
+
+        private fun fromCodeOrNull(raw: String?): AppLanguage? {
+            val normalized = raw?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+            entries.firstOrNull { it.code.lowercase(Locale.ROOT) == normalized }?.let { return it }
+            // Preferences from builds that stored enum names ("JA", "ZH_HANS").
+            entries.firstOrNull { it.name.lowercase(Locale.ROOT) == normalized }?.let { return it }
+            entries.firstOrNull { it.displayName.lowercase(Locale.ROOT) == normalized }?.let { return it }
+            return fromLanguageTag(normalized)
+        }
+
+        private fun fromLanguageTag(tag: String): AppLanguage? {
+            val parts = tag.split('-', '_').filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return null
+            val base = parts[0]
+            if (base == "zh") {
+                val traditional = parts.drop(1).any { it == "hant" || it == "tw" || it == "hk" || it == "mo" }
+                return if (traditional) ZH_HANT else ZH_HANS
+            }
+            if (base == "id" || base == "in") return ID
+            return entries.firstOrNull { it.code.substringBefore('-').lowercase(Locale.ROOT) == base }
+        }
+
+        private fun fromLocale(locale: Locale): AppLanguage? {
+            val language = locale.language?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+            if (language == "zh") {
+                val script = locale.script?.lowercase(Locale.ROOT).orEmpty()
+                val country = locale.country?.uppercase(Locale.ROOT).orEmpty()
+                return if (script == "hant" || country == "TW" || country == "HK" || country == "MO") {
+                    ZH_HANT
+                } else {
+                    ZH_HANS
+                }
+            }
+            if (language == "in" || language == "id") return ID
+            return entries.firstOrNull { it.code.substringBefore('-').lowercase(Locale.ROOT) == language }
         }
     }
 }
@@ -266,7 +337,10 @@ class ChatPreferences(
 
         fun defaultQuickReplies(lang: AppLanguage): List<QuickReply> = when (lang) {
             AppLanguage.JA -> JAPANESE_DEFAULT_QUICK_REPLIES
-            AppLanguage.EN -> QuickReply.DEFAULTS
+            // Every non-Japanese language starts from the English defaults until
+            // a localized quick-reply set is authored; the editor saves edits
+            // under the language's own key.
+            else -> QuickReply.DEFAULTS
         }
 
         private fun quickRepliesKey(lang: AppLanguage): String = "$QUICK_REPLIES.${lang.code}"

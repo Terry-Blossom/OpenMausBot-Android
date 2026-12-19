@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">الموافقات والأسئلة</string>
+    <string name="notification_channel_blocking_desc">تنبيهات عاجلة تحتاج إلى إجابة</string>
+    <string name="notification_channel_done">رسائل الروبوتات</string>
+    <string name="notification_channel_done_desc">عندما يرد الروبوت أو ينهي دورًا — يظهر مع صوت، مثل رسالة عادية</string>
+    <string name="notification_channel_routine">أعطال الروتينات</string>
+    <string name="notification_channel_routine_desc">عندما يفشل روتين مجدول</string>
+    <string name="notification_channel_always_on">اتصال في الخلفية</string>
+    <string name="notification_channel_always_on_desc">يظهر أثناء بقاء OpenMausBot متصلًا في الخلفية</string>
+    <string name="always_on_notification_title">MausBot متصل الآن</string>
+    <string name="always_on_notification_text">ستصل الإشعارات إليك حتى مع إغلاق التطبيق</string>
+    <string name="shortcut_call_chief_short">اتصل برئيس الموظفين</string>
+    <string name="shortcut_call_chief_long">اتصل برئيس الموظفين</string>
+</resources>

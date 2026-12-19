@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">การอนุมัติและคำถาม</string>
+    <string name="notification_channel_blocking_desc">ข้อความแจ้งเตือนเร่งด่วนที่ต้องตอบ</string>
+    <string name="notification_channel_done">ข้อความจากบอท</string>
+    <string name="notification_channel_done_desc">เมื่อบอทตอบหรือจบรอบ — แสดงพร้อมเสียงเหมือนข้อความทั่วไป</string>
+    <string name="notification_channel_routine">กิจวัตรล้มเหลว</string>
+    <string name="notification_channel_routine_desc">เมื่อกิจวัตรตามกำหนดล้มเหลว</string>
+    <string name="notification_channel_always_on">การเชื่อมต่อเบื้องหลัง</string>
+    <string name="notification_channel_always_on_desc">แสดงขณะ OpenMausBot เชื่อมต่ออยู่เบื้องหลัง</string>
+    <string name="always_on_notification_title">MausBot กำลังเชื่อมต่ออยู่</string>
+    <string name="always_on_notification_text">การแจ้งเตือนจะส่งถึงคุณแม้ปิดแอป</string>
+    <string name="shortcut_call_chief_short">โทรหาหัวหน้าคณะทำงาน</string>
+    <string name="shortcut_call_chief_long">โทรหาหัวหน้าคณะทำงาน</string>
+</resources>
