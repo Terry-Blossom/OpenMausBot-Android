@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">Persetujuan dan pertanyaan</string>
+    <string name="notification_channel_blocking_desc">Peringatan mendesak yang perlu dijawab</string>
+    <string name="notification_channel_done">Pesan bot</string>
+    <string name="notification_channel_done_desc">Saat bot membalas atau menyelesaikan giliran — muncul dengan suara, seperti pesan biasa</string>
+    <string name="notification_channel_routine">Kegagalan rutinitas</string>
+    <string name="notification_channel_routine_desc">Saat rutinitas terjadwal gagal</string>
+    <string name="notification_channel_always_on">Koneksi latar belakang</string>
+    <string name="notification_channel_always_on_desc">Ditampilkan selama OpenMausBot tetap terhubung di latar belakang</string>
+    <string name="always_on_notification_title">MausBot tetap terhubung</string>
+    <string name="always_on_notification_text">Notifikasi akan sampai meski aplikasi ditutup</string>
+    <string name="shortcut_call_chief_short">Hubungi Kepala Staf</string>
+    <string name="shortcut_call_chief_long">Hubungi Kepala Staf</string>
+</resources>

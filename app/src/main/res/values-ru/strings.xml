@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">Запросы на подтверждение и вопросы</string>
+    <string name="notification_channel_blocking_desc">Срочные запросы, требующие ответа</string>
+    <string name="notification_channel_done">Сообщения ботов</string>
+    <string name="notification_channel_done_desc">Когда бот отвечает или завершает ход — всплывает со звуком, как обычное сообщение</string>
+    <string name="notification_channel_routine">Сбои рутин</string>
+    <string name="notification_channel_routine_desc">Когда запланированная рутина завершается ошибкой</string>
+    <string name="notification_channel_always_on">Фоновая связь</string>
+    <string name="notification_channel_always_on_desc">Показывается, пока OpenMausBot остаётся на связи в фоне</string>
+    <string name="always_on_notification_title">MausBot остаётся на связи</string>
+    <string name="always_on_notification_text">Уведомления придут даже при закрытом приложении</string>
+    <string name="shortcut_call_chief_short">Позвонить руководителю аппарата</string>
+    <string name="shortcut_call_chief_long">Позвонить руководителю аппарата</string>
+</resources>

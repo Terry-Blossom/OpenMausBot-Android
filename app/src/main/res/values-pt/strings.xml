@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">Aprovações e perguntas</string>
+    <string name="notification_channel_blocking_desc">Avisos urgentes que precisam de resposta</string>
+    <string name="notification_channel_done">Mensagens de bots</string>
+    <string name="notification_channel_done_desc">Quando um bot responde ou termina um turno — aparece com som, como uma mensagem normal</string>
+    <string name="notification_channel_routine">Falhas de rotinas</string>
+    <string name="notification_channel_routine_desc">Quando uma rotina agendada falha</string>
+    <string name="notification_channel_always_on">Conexão em segundo plano</string>
+    <string name="notification_channel_always_on_desc">Mostrado enquanto o OpenMausBot permanece conectado em segundo plano</string>
+    <string name="always_on_notification_title">O MausBot está conectado</string>
+    <string name="always_on_notification_text">As notificações chegam até você mesmo com o app fechado</string>
+    <string name="shortcut_call_chief_short">Ligar para o chefe de gabinete</string>
+    <string name="shortcut_call_chief_long">Ligar para o chefe de gabinete</string>
+</resources>

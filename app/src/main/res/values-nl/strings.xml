@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">Goedkeuringen en vragen</string>
+    <string name="notification_channel_blocking_desc">Tijdgevoelige meldingen die een antwoord nodig hebben</string>
+    <string name="notification_channel_done">Botberichten</string>
+    <string name="notification_channel_done_desc">Wanneer een bot antwoordt of een beurt afrondt — verschijnt met geluid, zoals een gewoon bericht</string>
+    <string name="notification_channel_routine">Routinefouten</string>
+    <string name="notification_channel_routine_desc">Wanneer een geplande routine mislukt</string>
+    <string name="notification_channel_always_on">Achtergrondverbinding</string>
+    <string name="notification_channel_always_on_desc">Getoond terwijl OpenMausBot verbonden blijft op de achtergrond</string>
+    <string name="always_on_notification_title">MausBot blijft verbonden</string>
+    <string name="always_on_notification_text">Meldingen bereiken je ook wanneer de app gesloten is</string>
+    <string name="shortcut_call_chief_short">Stafchef bellen</string>
+    <string name="shortcut_call_chief_long">Stafchef bellen</string>
+</resources>

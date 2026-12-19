@@ -101,4 +101,66 @@ class ChatPreferencesTest {
         assertEquals(false, store(name).sendOnlyWithShiftEnter.value)
     }
 
+    @Test
+    fun `every one of the twenty languages persists and restores across instances`() {
+        val name = "chat-language-twenty"
+        for (lang in AppLanguage.entries) {
+            val prefs = store(name)
+            prefs.setLanguage(lang)
+            assertEquals(lang, prefs.language.value)
+            assertEquals(lang, store(name).language.value, "$lang should restore from a fresh instance")
+            assertEquals(
+                lang.code,
+                context.getSharedPreferences(name, Context.MODE_PRIVATE)
+                    .getString("companion.prefs.language", null),
+            )
+        }
+    }
+
+    @Test
+    fun `stored language tolerates legacy enum names case variants and language tags`() {
+        val name = "chat-language-legacy"
+        val shared = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+        shared.edit().putString("companion.prefs.language", "ZH_HANS").commit()
+        assertEquals(AppLanguage.ZH_HANS, store(name).language.value)
+
+        shared.edit().putString("companion.prefs.language", "zh-hant").commit()
+        assertEquals(AppLanguage.ZH_HANT, store(name).language.value)
+
+        shared.edit().putString("companion.prefs.language", "pt-BR").commit()
+        assertEquals(AppLanguage.PT, store(name).language.value)
+
+        shared.edit().putString("companion.prefs.language", "AR").commit()
+        assertEquals(AppLanguage.AR, store(name).language.value)
+
+        shared.edit().putString("companion.prefs.language", "日本語").commit()
+        assertEquals(AppLanguage.JA, store(name).language.value)
+
+        shared.edit().putString("companion.prefs.language", "ja").commit()
+        assertEquals(AppLanguage.JA, store(name).language.value)
+
+        // Unknown values resolve the same way as an absent preference.
+        shared.edit().putString("companion.prefs.language", "not-a-language").commit()
+        assertEquals(AppLanguage.fromCode(null), store(name).language.value)
+    }
+
+    @Test
+    fun `fresh preferences resolve language from the device locale or English`() {
+        val name = "chat-language-default"
+        assertEquals(AppLanguage.fromCode(null), store(name).language.value)
+    }
+
+    @Test
+    fun `non-Japanese languages start from the English default quick replies`() {
+        for (lang in AppLanguage.entries) {
+            val expected = if (lang == AppLanguage.JA) {
+                ChatPreferences.JAPANESE_DEFAULT_QUICK_REPLIES
+            } else {
+                QuickReply.DEFAULTS
+            }
+            assertEquals(expected, ChatPreferences.defaultQuickReplies(lang), "default quick replies for $lang")
+        }
+    }
+
 }

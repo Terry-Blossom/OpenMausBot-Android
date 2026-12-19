@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MausBot</string>
+    <string name="notification_channel_blocking">Phê duyệt và câu hỏi</string>
+    <string name="notification_channel_blocking_desc">Lời nhắc gấp cần câu trả lời</string>
+    <string name="notification_channel_done">Tin nhắn bot</string>
+    <string name="notification_channel_done_desc">Khi bot trả lời hoặc hoàn tất lượt — hiện kèm âm thanh, như tin nhắn thường</string>
+    <string name="notification_channel_routine">Lỗi quy trình</string>
+    <string name="notification_channel_routine_desc">Khi quy trình đã lên lịch gặp lỗi</string>
+    <string name="notification_channel_always_on">Kết nối nền</string>
+    <string name="notification_channel_always_on_desc">Hiển thị khi OpenMausBot vẫn kết nối ở chế độ nền</string>
+    <string name="always_on_notification_title">MausBot vẫn đang kết nối</string>
+    <string name="always_on_notification_text">Thông báo sẽ đến bạn ngay cả khi đã đóng ứng dụng</string>
+    <string name="shortcut_call_chief_short">Gọi Chánh Văn Phòng</string>
+    <string name="shortcut_call_chief_long">Gọi Chánh Văn Phòng</string>
+</resources>
