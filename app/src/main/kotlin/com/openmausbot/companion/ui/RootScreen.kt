@@ -226,14 +226,23 @@ fun CompanionRoot(
     }
 
     val themeMode by LocalCompanion.current.chatPreferences.themeMode.collectAsState()
+    val skin by LocalCompanion.current.chatPreferences.skin.collectAsState()
+    val bubbleAccent by LocalCompanion.current.chatPreferences.bubbleAccent.collectAsState()
     val chatFontSize by LocalCompanion.current.chatPreferences.chatFontSize.collectAsState()
-    val darkTheme = when (themeMode) {
-        com.openmausbot.companion.storage.AppThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
-        com.openmausbot.companion.storage.AppThemeMode.LIGHT -> false
-        com.openmausbot.companion.storage.AppThemeMode.DARK -> true
-    }
+    // Default skin: the existing System/Light/Dark mode decides. A chosen
+    // skin pins its own dark/light ground and supersedes the mode (AppSkins.kt).
+    val darkTheme = AppSkins.isDark(
+        themeMode = themeMode,
+        skin = skin,
+        systemDark = androidx.compose.foundation.isSystemInDarkTheme(),
+    )
 
-    CompanionTheme(darkTheme = darkTheme, chatFontSize = chatFontSize) {
+    CompanionTheme(
+        darkTheme = darkTheme,
+        chatFontSize = chatFontSize,
+        skin = skin,
+        bubbleAccent = bubbleAccent,
+    ) {
         // One place for system insets: the app draws edge to edge, so the
         // Surface fills the whole window (its colour shows through the
         // transparent status and gesture bars) and the content inside it keeps

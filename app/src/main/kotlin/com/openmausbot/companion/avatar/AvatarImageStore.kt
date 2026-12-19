@@ -6,6 +6,7 @@ import com.openmausbot.companion.core.Bot
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -32,9 +33,14 @@ import kotlinx.coroutines.withContext
  * `allocationByteCount` and downsampled to [DEFAULT_MAX_DECODE_EDGE] — that
  * 32 MiB bitmap ceiling is not an iOS `NSCache` counterpart.
  *
- * Memory only — never writes attachment bytes, bearer tokens, or signed URLs
- * to disk (§6). [bitmapFor] must be called from a `LaunchedEffect(path)`,
- * never from a draw lambda.
+ * Since issue #49's Tier 2-6, an optional [disk] layer (Android only, app
+ * private `cacheDir`, SHA-256-keyed, bounded) sits between the in-memory
+ * bytes and the network: a previously fetched avatar can paint offline after
+ * a process restart without re-downloading from the paired computer. Neither
+ * bearer tokens nor avatar paths/URLs are written to disk ([AvatarDiskCache]),
+ * and [clear]/[clearBlocking] drop the disk alongside memory on sign-out.
+ * [bitmapFor] must be called from a `LaunchedEffect(path)`, never from a draw
+ * lambda.
  */
 class AvatarImageStore(
     private val fetch: suspend (Bot) -> ByteArray?,
@@ -43,6 +49,10 @@ class AvatarImageStore(
     maxBytes: Int = DEFAULT_MAX_BYTES,
     maxBitmapEntries: Int = DEFAULT_MAX_BITMAP_ENTRIES,
     maxBitmapBytes: Int = DEFAULT_MAX_BITMAP_BYTES,
+    /** Optional persistent cache checked after memory and before [fetch]. */
+    private val disk: AvatarDiskCache? = null,
+    /** Dispatcher for [disk] reads/writes; injectable so JVM tests stay deterministic. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val cache = BoundedCostCache<ByteArray>(
         maxEntries = maxEntries,
@@ -57,11 +67,15 @@ class AvatarImageStore(
     private val mutex = Mutex()
     private val inflight = LinkedHashMap<String, Inflight>()
     private val decodeInflight = LinkedHashMap<String, CompletableDeferred<DecodedAvatar?>>()
+    /** Serialises [disk] IO against [clear]/[clearBlocking]; always a leaf lock. */
+    private val diskLock = Any()
     @Volatile
     private var generation = 0
 
     /**
      * Cached or freshly fetched bytes for [bot]'s `avatarUrl`.
+     * Order: memory -> [disk] -> [fetch]; a network result is persisted to
+     * [disk] only if no sign-out ([clear]) raced it.
      * Null when the bot has no URL, the fetch fails, or [clear] raced the
      * in-flight request (same generation gate as iOS).
      */
@@ -89,14 +103,22 @@ class AvatarImageStore(
                 return claim.request.deferred.await()
             }
             is Claim.Lead -> {
+                var fromDisk: ByteArray? = null
                 val data = try {
-                    fetch(bot)
+                    fromDisk = readDisk(path, gen)
+                    fromDisk ?: fetch(bot)
                 } catch (error: Throwable) {
                     finish(path, claim.request, result = null, gen = gen)
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     return null
                 }
-                finish(path, claim.request, result = data, gen = gen)
+                finish(
+                    path = path,
+                    request = claim.request,
+                    result = data,
+                    gen = gen,
+                    persist = fromDisk == null && data != null,
+                )
                 coroutineContext.ensureActive()
                 return claim.request.deferred.await()
             }
@@ -180,7 +202,7 @@ class AvatarImageStore(
         }
     }
 
-    /** Drop every entry and abandon in-flight work — call on sign-out. */
+    /** Drop every entry (memory, decoded frames and [disk]) and abandon in-flight work — call on sign-out. */
     suspend fun clear() {
         val pending = mutex.withLock {
             generation += 1
@@ -194,11 +216,19 @@ class AvatarImageStore(
         }
         pending.first.forEach { it.deferred.complete(null) }
         pending.second.forEach { it.complete(null) }
+        val diskCache = disk
+        if (diskCache != null) {
+            withContext(NonCancellable + ioDispatcher) {
+                synchronized(diskLock) { diskCache.clear() }
+            }
+        }
     }
 
     /**
      * Non-suspending clear for Application observers.
      * Always bumps [generation] so a leader that finishes later discards its put.
+     * The disk cache is cleared synchronously here; callers that may run on the
+     * main thread should hop to an IO dispatcher first.
      */
     fun clearBlocking() {
         generation += 1
@@ -218,6 +248,9 @@ class AvatarImageStore(
         } else {
             cache.clear()
             bitmaps.clear()
+        }
+        disk?.let { diskCache ->
+            synchronized(diskLock) { diskCache.clear() }
         }
     }
 
@@ -251,13 +284,38 @@ class AvatarImageStore(
         request: Inflight,
         result: ByteArray?,
         gen: Int,
+        persist: Boolean = false,
     ) {
         withContext(NonCancellable) {
-            mutex.withLock {
+            val stored = mutex.withLock {
                 if (inflight[path]?.id == request.id) inflight.remove(path)
                 val keep = gen == generation
                 if (keep && result != null) cache.putIfAbsent(path, result)
                 request.deferred.complete(if (keep) result else null)
+                keep
+            }
+            // Only a network result (persist=true) is written to disk, so a
+            // disk-sourced hit is never rewritten. writeDisk re-checks the
+            // generation under diskLock: a sign-out that raced us wins.
+            if (persist && stored && result != null) {
+                val diskCache = disk
+                if (diskCache != null) {
+                    withContext(ioDispatcher) {
+                        synchronized(diskLock) {
+                            if (gen == generation) diskCache.write(path, result)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Disk is checked before the network, under the same generation gate as memory. */
+    private suspend fun readDisk(path: String, gen: Int): ByteArray? {
+        val diskCache = disk ?: return null
+        return withContext(ioDispatcher) {
+            synchronized(diskLock) {
+                if (gen == generation) diskCache.read(path) else null
             }
         }
     }

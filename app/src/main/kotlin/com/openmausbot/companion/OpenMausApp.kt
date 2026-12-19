@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.openmausbot.companion.audio.VoicePreviewPlayer
 import com.openmausbot.companion.audio.VoiceNotePlayer
+import com.openmausbot.companion.avatar.AvatarDiskCache
 import com.openmausbot.companion.avatar.AvatarImageStore
 import com.openmausbot.companion.connector.DeviceToolDispatcher
 import com.openmausbot.companion.connector.PhoneJobCoordinator
@@ -29,6 +30,7 @@ import com.openmausbot.companion.storage.KeystoreTokenStore
 import com.openmausbot.companion.ui.FilePreviews
 import com.openmausbot.companion.ui.MessageBitmapCache
 import com.openmausbot.companion.ui.UiPreferences
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Application entry: owns the long-lived [Session] and wires
@@ -148,7 +151,15 @@ class OpenMausApp : Application() {
         )
         phoneJobCoordinator.start()
         phoneJobCoordinator.observeLifecycle(ProcessLifecycleOwner.get().lifecycle)
-        avatars = AvatarImageStore(fetch = session::avatarData)
+        // Issue #49 Tier 2-6: authenticated avatar attachments are cached in
+        // memory and (bounded, SHA-256-keyed, app-private cacheDir) on disk so
+        // a previously seen avatar paints before/without the network. PC has
+        // no server-rendered object-avatar image route, so `avatarUrl` is the
+        // only remote-image source and the 2D mascot stays the fallback.
+        avatars = AvatarImageStore(
+            fetch = session::avatarData,
+            disk = AvatarDiskCache(File(cacheDir, "avatars")),
+        )
         voicePreview = VoicePreviewPlayer(this)
         voiceNotes = VoiceNotePlayer(this)
 
@@ -160,7 +171,9 @@ class OpenMausApp : Application() {
                 .distinctUntilChanged()
                 .collect { unpaired ->
                     if (unpaired) {
-                        avatars.clearBlocking()
+                        // Disk deletion is IO; keep it off the main dispatcher
+                        // (appScope is Main.immediate).
+                        withContext(Dispatchers.IO) { avatars.clearBlocking() }
                         MessageBitmapCache.clear()
                     }
                 }

@@ -43,6 +43,16 @@ import com.openmausbot.companion.core.Chat
  * fetch that did not answer, bytes that would not decode — lands on the same
  * deterministic mascot, because an agent's identity must never become an empty
  * placeholder.
+ *
+ * Issue #49 Tier 2-6 note: PC's 3D SDF object avatars are rendered client-side
+ * (`packages/phone-protocol/src/open-bot-avatar/`) and its server stores only
+ * the uploaded/generated raster at `avatarUrl` (`docs/avatar-storage.md`,
+ * `server/avatar-image.ts`). There is no server-rendered object-avatar image
+ * endpoint in the PC repo or an extra field in Android's [Bot] model, so this
+ * composable prioritises the one real remote image — the `avatarUrl`
+ * attachment, cached in memory + disk by AvatarImageStore/AvatarDiskCache — and
+ * falls back to the 33 2D silhouettes (including `obj-*` bodies) whenever the
+ * [BotAvatarRules.source] policy says the remote image cannot paint.
  */
 @Composable
 internal fun BotAvatar(
@@ -67,16 +77,22 @@ internal fun BotAvatar(
     // means a recycled row never paints the previous agent's face for a frame.
     val identity = remember(path, crop) { BotAvatarRules.identity(path, crop) }
     var image by remember(identity) { mutableStateOf<Bitmap?>(null) }
-    var failed by remember(identity) { mutableStateOf(false) }
+    var loadState by remember(identity) { mutableStateOf(AvatarLoadState.IDLE) }
 
     LaunchedEffect(identity) {
-        if (crop == AvatarCrop.MASCOT || path == null) return@LaunchedEffect
+        if (crop == AvatarCrop.MASCOT || path.isNullOrBlank()) {
+            loadState = AvatarLoadState.IDLE
+            return@LaunchedEffect
+        }
+        // Loading paints the existing silhouette, never a blank or stale face.
+        loadState = AvatarLoadState.LOADING
         val decoded = store.bitmapFor(bot)
         if (decoded == null) {
-            failed = true
+            loadState = AvatarLoadState.FAILED
             return@LaunchedEffect
         }
         image = decoded
+        loadState = AvatarLoadState.LOADED
     }
 
     // `BotAvatarView` puts its accessibility outside the image/mascot branch, so
@@ -89,7 +105,7 @@ internal fun BotAvatar(
     }
 
     val painted = image
-    if (painted != null && AvatarImageRules.usesImage(crop, path, failed)) {
+    if (BotAvatarRules.source(crop, path, loadState) == AvatarSource.REMOTE_IMAGE && painted != null) {
         val bitmap = remember(painted) { painted.asImageBitmap() }
         Image(
             bitmap = bitmap,
@@ -188,7 +204,34 @@ internal fun ChatAvatar(
     }
 }
 
+/** Where [BotAvatar]'s image fetch currently is for the remembered identity. */
+internal enum class AvatarLoadState { IDLE, LOADING, LOADED, FAILED }
+
+/** Which renderer paints the avatar: the cached remote image or the 2D mascot. */
+internal enum class AvatarSource { REMOTE_IMAGE, SILHOUETTE }
+
 internal object BotAvatarRules {
+    /**
+     * Issue #49 Tier 2-6 source-selection policy, pinned as a pure function so
+     * every loading/error/missing path is testable without a network or a
+     * Compose runtime.
+     *
+     * The only remote image the wire model exposes is the authenticated
+     * `avatarUrl` attachment (uploaded or AI-generated raster). PC's 3D object
+     * bodies are rendered on the client and there is no server-rendered object
+     * avatar endpoint to fetch, so a bot with an `obj-*` body but no
+     * `avatarUrl` stays on the 2D silhouette catalog. The remote image wins only
+     * when the crop allows a stored image, a non-blank URL exists, and its fetch
+     * + decode completed ([AvatarLoadState.LOADED]); loading and every failure
+     * fall back to the deterministic silhouette.
+     */
+    fun source(crop: AvatarCrop, avatarUrl: String?, state: AvatarLoadState): AvatarSource = when {
+        crop == AvatarCrop.MASCOT -> AvatarSource.SILHOUETTE
+        avatarUrl.isNullOrBlank() -> AvatarSource.SILHOUETTE
+        state == AvatarLoadState.LOADED -> AvatarSource.REMOTE_IMAGE
+        else -> AvatarSource.SILHOUETTE
+    }
+
     /**
      * What `BotAvatarView` keys `.task(id:)` on: the attachment and the crop
      * together, joined the same way, so changing either restarts the fetch and

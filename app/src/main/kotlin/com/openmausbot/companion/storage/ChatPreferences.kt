@@ -22,6 +22,55 @@ enum class AppThemeMode(val wireValue: String) {
     }
 }
 
+/**
+ * A colour preset from the PC app's skin catalog (`src/lib/skins.ts`).
+ *
+ * Only four of the fifteen PC skins ship on Android — the representative
+ * quartet named in issue #49. [DEFAULT] is the pre-existing neutral
+ * System/Light/Dark look and keeps the old theme selector authoritative; any
+ * other value pins its own dark/light ground and overrides the theme mode.
+ * Stored as its PC id so the values line up with the desktop's `omb-skin`.
+ */
+enum class AppSkin(
+    val wireValue: String,
+    val displayName: String,
+    val tagline: String,
+) {
+    DEFAULT("default", "Default", "Follows the theme."),
+    MIDNIGHT("midnight", "Midnight", "The original. Cool and dark."),
+    DAYLIGHT("daylight", "Daylight", "Midnight in reverse. Near-white, ink-black bubbles."),
+    GRAPHITE("graphite", "Graphite", "Quiet charcoal and softened steel blue."),
+    LINEN("linen", "Linen", "Clean daylight with a restrained navy accent.");
+
+    companion object {
+        fun fromWire(value: String?): AppSkin =
+            entries.firstOrNull { it.wireValue == value?.lowercase() } ?: DEFAULT
+    }
+}
+
+/**
+ * The accent hue for the person's own message bubble (PC's user-bubble colour
+ * preference), limited to a handful of named choices. [DEFAULT] keeps the
+ * skin's own `bubble-user` pair — neutral ink on the stock look — so an
+ * untouched install renders exactly as it did before this setting existed.
+ */
+enum class BubbleAccent(
+    val wireValue: String,
+    val displayName: String,
+) {
+    DEFAULT("default", "Default"),
+    BLUE("blue", "Blue"),
+    GREEN("green", "Green"),
+    PURPLE("purple", "Purple"),
+    ORANGE("orange", "Orange"),
+    PINK("pink", "Pink");
+
+    companion object {
+        fun fromWire(value: String?): BubbleAccent =
+            entries.firstOrNull { it.wireValue == value?.lowercase() } ?: DEFAULT
+    }
+}
+
 enum class ChatFontSize(val wireValue: String, val fontSp: Int, val lineHeightSp: Int) {
     SMALL("small", 13, 20),
     MEDIUM("medium", 15, 22),
@@ -73,6 +122,12 @@ class ChatPreferences(
     private val _themeMode = MutableStateFlow(AppThemeMode.fromWire(prefs.getString(THEME_MODE, null)))
     val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
+    private val _skin = MutableStateFlow(AppSkin.fromWire(prefs.getString(SKIN, null)))
+    val skin: StateFlow<AppSkin> = _skin.asStateFlow()
+
+    private val _bubbleAccent = MutableStateFlow(BubbleAccent.fromWire(prefs.getString(BUBBLE_ACCENT, null)))
+    val bubbleAccent: StateFlow<BubbleAccent> = _bubbleAccent.asStateFlow()
+
     private val _chatFontSize = MutableStateFlow(ChatFontSize.fromWire(prefs.getString(CHAT_FONT_SIZE, null)))
     val chatFontSize: StateFlow<ChatFontSize> = _chatFontSize.asStateFlow()
 
@@ -107,6 +162,18 @@ class ChatPreferences(
         if (_themeMode.value == mode && prefs.contains(THEME_MODE)) return
         prefs.edit().putString(THEME_MODE, mode.wireValue).apply()
         _themeMode.value = mode
+    }
+
+    fun setSkin(skin: AppSkin) {
+        if (_skin.value == skin && prefs.contains(SKIN)) return
+        prefs.edit().putString(SKIN, skin.wireValue).apply()
+        _skin.value = skin
+    }
+
+    fun setBubbleAccent(accent: BubbleAccent) {
+        if (_bubbleAccent.value == accent && prefs.contains(BUBBLE_ACCENT)) return
+        prefs.edit().putString(BUBBLE_ACCENT, accent.wireValue).apply()
+        _bubbleAccent.value = accent
     }
 
     fun setChatFontSize(size: ChatFontSize) {
@@ -185,6 +252,8 @@ class ChatPreferences(
         private const val QUICK_REPLIES = "companion.prefs.quickReplies"
         private const val LANGUAGE = "companion.prefs.language"
         private const val THEME_MODE = "companion.prefs.themeMode"
+        private const val SKIN = "companion.prefs.skin"
+        private const val BUBBLE_ACCENT = "companion.prefs.bubbleAccent"
         private const val CHAT_FONT_SIZE = "companion.prefs.chatFontSize"
         private const val SEND_ONLY_WITH_SHIFT_ENTER = "companion.prefs.sendOnlyWithShiftEnter"
 
