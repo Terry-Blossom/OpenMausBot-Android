@@ -66,9 +66,9 @@ internal fun BotThreadTree(
     onManage: () -> Unit,
     onOpen: (Chat) -> Unit,
     queuedThreadIds: Set<String> = emptySet(),
+    isJa: Boolean = false,
 ) {
     val searching = query.isNotBlank()
-    val isJa = LocalAppStrings.current.isJa
     val isExpanded = searching || expanded
     val now = rememberSnoozeNow(bot.tasks.orEmpty())
     val groups = bot.threadGroups(

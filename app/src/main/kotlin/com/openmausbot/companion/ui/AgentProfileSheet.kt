@@ -903,9 +903,9 @@ internal fun VoiceSection(
     config: ConfigStatus?,
     switching: Boolean = false,
     onSwitchEngine: (VoiceProvider) -> Unit = {},
+    isJa: Boolean = false,
     canSpeak: @Composable () -> Unit,
 ) {
-    val isJa = LocalAppStrings.current.isJa
     val copy = ProfileRules.voiceCopy(config, isJa)
     FormSection(header = if (isJa) "音声" else "Voice", footer = copy.footer) {
         ChoicePicker(
