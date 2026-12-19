@@ -120,19 +120,35 @@ object SharePolicy {
 
     fun tooManyItems(providerCount: Int): Boolean = providerCount > MAXIMUM_ITEMS
 
-    fun instructionValidationMessage(instruction: String): String? =
+    fun instructionValidationMessage(instruction: String, isJa: Boolean = false): String? =
         if (instruction.length > MAXIMUM_INSTRUCTION_CHARACTERS) {
-            "Keep the optional instruction under 20,000 characters."
+            if (isJa) {
+                "任意の指示は 20,000 文字以内にしてください。"
+            } else {
+                "Keep the optional instruction under 20,000 characters."
+            }
         } else {
             null
         }
 
-    fun imageCompatibilityMessage(preview: SharePreview, destination: ShareDestination?): String? {
+    fun imageCompatibilityMessage(
+        preview: SharePreview,
+        destination: ShareDestination?,
+        isJa: Boolean = false,
+    ): String? {
         if (preview.imageCount == 0 || destination == null || destination.supportsImages) return null
         return if (destination.kind == ShareDestination.Kind.CHANNEL) {
-            "Every bot that may answer in this channel must use a model that supports images."
+            if (isJa) {
+                "このチャンネルで応答できるすべてのボットが、画像に対応したモデルを使用している必要があります。"
+            } else {
+                "Every bot that may answer in this channel must use a model that supports images."
+            }
         } else {
-            "${destination.name}'s current model doesn't support images. Choose another bot or share without the image."
+            if (isJa) {
+                "${destination.name} の現在のモデルは画像に対応していません。別のボットを選ぶか、画像なしで共有してください。"
+            } else {
+                "${destination.name}'s current model doesn't support images. Choose another bot or share without the image."
+            }
         }
     }
 
@@ -147,33 +163,43 @@ object SharePolicy {
         imageCompatibilityMessage(preview, destination) == null &&
         instructionValidationMessage(instruction) == null
 
-    fun computers(connections: List<Connection>, selected: Connection?): List<ShareComputer> =
+    fun computers(
+        connections: List<Connection>,
+        selected: Connection?,
+        isJa: Boolean = false,
+    ): List<ShareComputer> =
         connections.map { connection ->
             ShareComputer(
                 id = connection.id,
                 name = connection.name,
-                routeLabel = routeLabel(if (connection.id == selected?.id) selected else connection),
+                routeLabel = routeLabel(if (connection.id == selected?.id) selected else connection, isJa),
             )
         }
 
-    fun routeLabel(connection: Connection): String {
+    fun routeLabel(connection: Connection, isJa: Boolean = false): String {
         // Until a client actually works this session, iOS shows "Automatic".
-        val kind = connection.activeEndpoint?.kind ?: return "Automatic"
+        val kind = connection.activeEndpoint?.kind ?: return if (isJa) "自動" else "Automatic"
         return when (kind) {
-            CompanionEndpointKind.HOSTED -> "Secure HTTPS"
+            CompanionEndpointKind.HOSTED -> if (isJa) "安全な HTTPS" else "Secure HTTPS"
             CompanionEndpointKind.TAILNET -> "Tailscale"
-            CompanionEndpointKind.LAN, CompanionEndpointKind.BONJOUR -> "Local network"
+            CompanionEndpointKind.LAN, CompanionEndpointKind.BONJOUR ->
+                if (isJa) "ローカルネットワーク" else "Local network"
         }
     }
 
-    fun destinations(fleet: Fleet, imageCapableInstances: Set<String>): List<ShareDestination> {
+    fun destinations(
+        fleet: Fleet,
+        imageCapableInstances: Set<String>,
+        isJa: Boolean = false,
+    ): List<ShareDestination> {
         val botById = fleet.bots.associateBy(Bot::id)
         val bots = fleet.bots.filter { it.hidden != true }.map { bot ->
             val task = bot.tasks?.firstOrNull { it.threadId == bot.threadId }?.title
             ShareDestination(
                 id = "bot:${bot.id}",
                 name = bot.name,
-                subtitle = task?.let { "Bot · $it" } ?: "Bot",
+                subtitle = task?.let { if (isJa) "ボット · $it" else "Bot · $it" }
+                    ?: if (isJa) "ボット" else "Bot",
                 kind = ShareDestination.Kind.BOT,
                 latestActivity = bot.messages?.maxOfOrNull { it.at } ?: bot.createdAt,
                 supportsImages = bot.modelSelection.instanceId in imageCapableInstances,
@@ -185,7 +211,8 @@ object SharePolicy {
             ShareDestination(
                 id = "channel:${room.id}",
                 name = room.name,
-                subtitle = task?.let { "Channel · $it" } ?: "Channel",
+                subtitle = task?.let { if (isJa) "チャンネル · $it" else "Channel · $it" }
+                    ?: if (isJa) "チャンネル" else "Channel",
                 kind = ShareDestination.Kind.CHANNEL,
                 latestActivity = room.messages?.maxOfOrNull { it.at } ?: room.createdAt,
                 supportsImages = roomSupportsImages(room, botById, imageCapableInstances),
@@ -227,12 +254,12 @@ object SharePolicy {
 
     fun destinationKey(connectionId: String): String = "share.last-destination.$connectionId"
 
-    fun friendlyMessage(error: Throwable, computerName: String?): String {
+    fun friendlyMessage(error: Throwable, computerName: String?, isJa: Boolean = false): String {
         when (error) {
-            is ShareLoadException -> return error.message ?: generic()
+            is ShareLoadException -> return error.message ?: generic(isJa)
         }
         val api = generateSequence(error) { it.cause }.filterIsInstance<APIError>().firstOrNull()
-        if (api?.isUnauthorized == true) return pairingExpired()
+        if (api?.isUnauthorized == true) return pairingExpired(isJa)
         // withPairedShareClient's three human Transport strings arrive as
         // APIError.Transport (core is out of scope). Pass those through at the
         // border instead of collapsing them into the generic offline line.
@@ -240,10 +267,16 @@ object SharePolicy {
             return api.detail
         }
         if (api != null && isAmbiguousTransport(api)) {
-            return computerName?.let(::offline) ?: "Couldn't reach your computer. Keep OpenMausBot open and Phone access on, then try again."
+            return computerName?.let { offline(it, isJa) }
+                ?: if (isJa) {
+                    "コンピューターに接続できませんでした。OpenMausBot を開いたまま、" +
+                        "スマートフォンアクセスを有効にして、もう一度お試しください。"
+                } else {
+                    "Couldn't reach your computer. Keep OpenMausBot open and Phone access on, then try again."
+                }
         }
         // Mirror ShareViewModel: raw exception text never reaches the sheet.
-        return generic()
+        return generic(isJa)
     }
 
     private fun isKnownShareTransport(detail: String): Boolean =
@@ -260,49 +293,113 @@ object SharePolicy {
         APIError.BadUrl -> false
     }
 
-    fun notPaired(): String =
-        "Open the OpenMausBot app once after updating. If this phone still isn't connected, pair it before sharing."
-
-    fun noDestinations(): String =
-        "There aren't any bots or channels to send this to yet. Create one on your computer first."
-
-    fun imageSupportUnavailable(): String =
-        "Update OpenMausBot on this computer before sharing images."
-
-    fun offline(name: String): String =
-        "Couldn't reach $name. Keep OpenMausBot open and Phone access on, then try again."
-
-    fun nothingSupported(): String =
-        "There isn't any text, link, image, or supported document to send."
-
-    fun tooManyItems(): String = "Send up to 4 items at a time."
-
-    fun tooMuchText(): String = "That text is too large to share. Send a shorter selection."
-
-    fun tooLarge(name: String, limitMb: Int): String = "$name is larger than $limitMb MB."
-
-    fun unsupportedDocument(name: String): String =
-        "$name isn't a supported document. Try PDF, text, Word, Excel, or PowerPoint."
-
-    fun unreadable(name: String): String =
-        "OpenMausBot couldn't read $name. Try exporting it to Files first."
-
-    fun sendTimedOut(): String = "Sending took too long. Check your connection and try again."
-
-    fun generic(): String = "OpenMausBot couldn't send this. Please try again."
-
-    fun pairingExpired(): String =
-        "This phone's pairing has expired. Open OpenMausBot and pair it again."
-
-    fun ignoredCaption(count: Int): String = if (count == 1) {
-        "1 unsupported item was left out."
+    fun notPaired(isJa: Boolean = false): String = if (isJa) {
+        "更新後に OpenMausBot アプリを一度開いてください。それでもこのスマートフォンが" +
+            "接続されない場合は、共有する前にペアリングしてください。"
     } else {
-        "$count unsupported items were left out."
+        "Open the OpenMausBot app once after updating. If this phone still isn't connected, pair it before sharing."
     }
 
-    fun previewChip(preview: SharePreview): List<String> = buildList {
-        if (preview.linkCount > 0) add(if (preview.linkCount == 1) "Link" else "${preview.linkCount} links")
-        if (preview.textCount > 0) add(if (preview.textCount == 1) "Text" else "${preview.textCount} text items")
+    fun noDestinations(isJa: Boolean = false): String = if (isJa) {
+        "送信できるボットやチャンネルがまだありません。先にコンピューター側で作成してください。"
+    } else {
+        "There aren't any bots or channels to send this to yet. Create one on your computer first."
+    }
+
+    fun imageSupportUnavailable(isJa: Boolean = false): String = if (isJa) {
+        "画像を共有するには、コンピューター側の OpenMausBot を更新してください。"
+    } else {
+        "Update OpenMausBot on this computer before sharing images."
+    }
+
+    fun offline(name: String, isJa: Boolean = false): String = if (isJa) {
+        "$name に接続できませんでした。OpenMausBot を開いたまま、スマートフォンアクセスを" +
+            "有効にして、もう一度お試しください。"
+    } else {
+        "Couldn't reach $name. Keep OpenMausBot open and Phone access on, then try again."
+    }
+
+    fun nothingSupported(isJa: Boolean = false): String = if (isJa) {
+        "送信できるテキスト、リンク、画像、または対応ドキュメントがありません。"
+    } else {
+        "There isn't any text, link, image, or supported document to send."
+    }
+
+    fun tooManyItems(isJa: Boolean = false): String =
+        if (isJa) "一度に送信できるのは 4 件までです。" else "Send up to 4 items at a time."
+
+    fun tooMuchText(isJa: Boolean = false): String = if (isJa) {
+        "テキストが大きすぎて共有できません。短い範囲を選択して送信してください。"
+    } else {
+        "That text is too large to share. Send a shorter selection."
+    }
+
+    fun tooLarge(name: String, limitMb: Int, isJa: Boolean = false): String =
+        if (isJa) "$name は ${limitMb} MB を超えています。" else "$name is larger than $limitMb MB."
+
+    fun unsupportedDocument(name: String, isJa: Boolean = false): String = if (isJa) {
+        "$name は対応していないドキュメントです。PDF、テキスト、Word、Excel、PowerPoint を" +
+            "お試しください。"
+    } else {
+        "$name isn't a supported document. Try PDF, text, Word, Excel, or PowerPoint."
+    }
+
+    fun unreadable(name: String, isJa: Boolean = false): String = if (isJa) {
+        "OpenMausBot は $name を読み取れませんでした。先にファイルアプリへ書き出してお試しください。"
+    } else {
+        "OpenMausBot couldn't read $name. Try exporting it to Files first."
+    }
+
+    fun sendTimedOut(isJa: Boolean = false): String = if (isJa) {
+        "送信に時間がかかりすぎました。接続を確認して、もう一度お試しください。"
+    } else {
+        "Sending took too long. Check your connection and try again."
+    }
+
+    fun generic(isJa: Boolean = false): String =
+        if (isJa) "OpenMausBot はこれを送信できませんでした。もう一度お試しください。"
+        else "OpenMausBot couldn't send this. Please try again."
+
+    fun pairingExpired(isJa: Boolean = false): String = if (isJa) {
+        "このスマートフォンのペアリングの有効期限が切れています。OpenMausBot を開いて、" +
+            "もう一度ペアリングしてください。"
+    } else {
+        "This phone's pairing has expired. Open OpenMausBot and pair it again."
+    }
+
+    fun ignoredCaption(count: Int, isJa: Boolean = false): String = if (isJa) {
+        if (count == 1) {
+            "対応していない 1 件のアイテムを除きました。"
+        } else {
+            "対応していない ${count} 件のアイテムを除きました。"
+        }
+    } else {
+        if (count == 1) {
+            "1 unsupported item was left out."
+        } else {
+            "$count unsupported items were left out."
+        }
+    }
+
+    fun previewChip(preview: SharePreview, isJa: Boolean = false): List<String> = buildList {
+        if (preview.linkCount > 0) {
+            add(
+                if (preview.linkCount == 1) {
+                    if (isJa) "リンク" else "Link"
+                } else {
+                    if (isJa) "${preview.linkCount} 件のリンク" else "${preview.linkCount} links"
+                },
+            )
+        }
+        if (preview.textCount > 0) {
+            add(
+                if (preview.textCount == 1) {
+                    if (isJa) "テキスト" else "Text"
+                } else {
+                    if (isJa) "${preview.textCount} 件のテキスト" else "${preview.textCount} text items"
+                },
+            )
+        }
         addAll(preview.attachmentNames)
     }
 }

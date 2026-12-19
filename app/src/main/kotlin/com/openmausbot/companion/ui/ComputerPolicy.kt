@@ -21,6 +21,27 @@ object ComputerPolicy {
             "Phone settings."
     const val OPEN_DESKTOP = "Open live cloud desktop"
 
+    const val IDLE_EXPLANATION_JA = "このボットのコンピューターは、作業中のみキャプチャされます。"
+    const val CONFIRM_TITLE_JA = "ライブのクラウドデスクトップを開きますか？"
+    const val CONFIRM_MESSAGE_JA =
+        "このスマートフォンからクラウドコンピューターを完全に操作できるようになります。" +
+            "中にサインインしているものもすべて含まれます。"
+    const val VNC_NOTE_JA =
+        "インタラクティブな VNC セッションです。コンピューターの「設定 → デバイス」で、" +
+            "このスマートフォンのアクセスを有効にする必要があります。"
+    const val OPEN_DESKTOP_JA = "ライブのクラウドデスクトップを開く"
+
+    fun idleExplanation(isJa: Boolean = false): String =
+        if (isJa) IDLE_EXPLANATION_JA else IDLE_EXPLANATION
+
+    fun confirmTitle(isJa: Boolean = false): String = if (isJa) CONFIRM_TITLE_JA else CONFIRM_TITLE
+
+    fun confirmMessage(isJa: Boolean = false): String = if (isJa) CONFIRM_MESSAGE_JA else CONFIRM_MESSAGE
+
+    fun vncNote(isJa: Boolean = false): String = if (isJa) VNC_NOTE_JA else VNC_NOTE
+
+    fun openDesktop(isJa: Boolean = false): String = if (isJa) OPEN_DESKTOP_JA else OPEN_DESKTOP
+
     /**
      * A VPS-backed bot is `"cloud"` too, but the server refuses to mint an
      * interactive desktop for it — no button beats a dead one. An older harness
@@ -36,10 +57,19 @@ object ComputerPolicy {
      * picture is however it was left" — worth saying, because a still frame looks
      * identical either way.
      */
-    fun statusLabel(bot: Bot): String = if (bot.busy == true) "Preview" else "Idle"
+    fun statusLabel(bot: Bot, isJa: Boolean = false): String =
+        if (bot.busy == true) {
+            if (isJa) "プレビュー" else "Preview"
+        } else {
+            if (isJa) "待機中" else "Idle"
+        }
 
-    fun waitingHeadline(bot: Bot): String =
-        if (bot.busy == true) "Waiting for a frame…" else "Nothing to show yet"
+    fun waitingHeadline(bot: Bot, isJa: Boolean = false): String =
+        if (bot.busy == true) {
+            if (isJa) "フレームを待っています…" else "Waiting for a frame…"
+        } else {
+            if (isJa) "まだ表示するものがありません" else "Nothing to show yet"
+        }
 
     /** An idle bot is not being screenshotted at all, so say so. */
     fun explainsIdle(bot: Bot): Boolean = bot.busy != true

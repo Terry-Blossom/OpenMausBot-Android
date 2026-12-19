@@ -383,16 +383,17 @@ fun TaskSheet(
         // underneath closes the dialog.
         val task = snoozeTarget((current as? Chat.BotChat)?.bot, threadId) ?: return@let
         val working = TaskRules.isWorking(task)
+        val isJa = LocalAppStrings.current.isJa
         AlertDialog(
             onDismissRequest = { if (!saving) pendingSnooze = null },
-            title = { Text(if (LocalAppStrings.current.isJa) "「${TaskRules.title(task)}」をスヌーズ" else "Snooze ${TaskRules.title(task)}") },
+            title = { Text(if (isJa) "「${TaskRules.title(task)}」をスヌーズ" else "Snooze ${TaskRules.title(task)}") },
             text = {
                 Column {
                     error?.let {
                         Text(it, color = MaterialTheme.colorScheme.error)
                     }
                     if (working) {
-                        Text(if (LocalAppStrings.current.isJa) "スヌーズする前にこのスレッドを停止してください。" else "Stop this thread before snoozing it.", color = secondaryTint)
+                        Text(if (isJa) "スヌーズする前にこのスレッドを停止してください。" else "Stop this thread before snoozing it.", color = secondaryTint)
                     } else {
                         SnoozeRules.presets.forEach { preset ->
                             TextButton(
@@ -414,7 +415,7 @@ fun TaskSheet(
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text(preset.label) }
+                            ) { Text(preset.localizedLabel(isJa)) }
                         }
                         if (task.isSnoozed(now)) {
                             TextButton(
@@ -432,7 +433,7 @@ fun TaskSheet(
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text(SnoozeRules.STOP_SNOOZING) }
+                            ) { Text(SnoozeRules.stopSnoozing(isJa)) }
                         }
                     }
                 }

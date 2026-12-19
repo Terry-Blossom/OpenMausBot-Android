@@ -8,9 +8,10 @@ enum class ShareFormat(
     val label: String,
     val extension: String,
     val mime: String,
+    val labelJa: String,
 ) {
-    MARKDOWN("markdown", "Share as Markdown", "md", "text/markdown"),
-    JSON("json", "Share as JSON", "json", "application/json"),
+    MARKDOWN("markdown", "Share as Markdown", "md", "text/markdown", "Markdown として共有"),
+    JSON("json", "Share as JSON", "json", "application/json", "JSON として共有"),
 }
 
 /**
@@ -54,5 +55,10 @@ object SharePayload {
     }
 
     /** What the chooser is titled — the filename reads better than a MIME type. */
-    fun chooserTitle(format: ShareFormat): String = format.label
+    fun chooserTitle(format: ShareFormat, isJa: Boolean = false): String =
+        if (isJa) format.labelJa else format.label
+
+    /** The format's own name in the phone's language. */
+    fun formatLabel(format: ShareFormat, isJa: Boolean = false): String =
+        if (isJa) format.labelJa else format.label
 }

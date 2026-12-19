@@ -694,7 +694,7 @@ internal fun AgentProfileSheet(
                 if (pickingEffort) {
                     val savedSelection = openedTask.modelSelection
                     val currentInstance = instances.firstOrNull { it.instanceId == savedSelection.instanceId }
-                    val effortNote = if (modelsLoaded) ModelRules.note(openedTask.busy, currentInstance) else null
+                    val effortNote = if (modelsLoaded) ModelRules.note(openedTask.busy, currentInstance, isJa) else null
                     val options = mutableListOf<Pair<String?, String>>().apply {
                         ModelRules.effortLevels(currentInstance).forEach { level ->
                             val label = if (isJa) when (level) {
@@ -707,7 +707,7 @@ internal fun AgentProfileSheet(
                             }
                             add(level to label)
                         }
-                        add(null to if (isJa) "デフォルト" else ModelRules.DEFAULT_EFFORT_LABEL)
+                        add(null to ModelRules.defaultEffortLabel(isJa))
                     }
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { pickingEffort = false },
@@ -905,11 +905,12 @@ internal fun VoiceSection(
     onSwitchEngine: (VoiceProvider) -> Unit = {},
     canSpeak: @Composable () -> Unit,
 ) {
-    val copy = ProfileRules.voiceCopy(config)
-    FormSection(header = "Voice", footer = copy.footer) {
+    val isJa = LocalAppStrings.current.isJa
+    val copy = ProfileRules.voiceCopy(config, isJa)
+    FormSection(header = if (isJa) "音声" else "Voice", footer = copy.footer) {
         ChoicePicker(
-            label = "Voice engine",
-            choices = ProfileRules.providerChoices(),
+            label = if (isJa) "音声エンジン" else "Voice engine",
+            choices = ProfileRules.providerChoices(isJa),
             selected = (config?.voiceProvider ?: VoiceProvider.ELEVENLABS).wire,
             onSelect = { next -> onSwitchEngine(VoiceProvider.fromWire(next)) },
             enabled = !switching,

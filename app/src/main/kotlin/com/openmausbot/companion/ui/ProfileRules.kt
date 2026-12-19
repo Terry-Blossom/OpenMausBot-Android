@@ -62,6 +62,10 @@ object ProfileRules {
         "PNG, JPEG, GIF, or WebP, up to 10 MB. Images are stored on your paired computer " +
             "and loaded with this phone's pairing token."
 
+    const val AVATAR_FOOTER_JA: String =
+        "PNG、JPEG、GIF、WebP（最大 10 MB）。画像はペアリング済みのコンピューターに保存され、" +
+            "このスマートフォンのペアリングトークンで読み込まれます。"
+
     private const val GENERATE_READY_FOOTER: String =
         "Generation uses the shared image provider configured on your computer. No provider " +
             "key is sent to or stored on this phone."
@@ -69,6 +73,14 @@ object ProfileRules {
     private const val GENERATE_BLOCKED_FOOTER: String =
         "To generate images, configure the shared image provider in OpenMausBot on your " +
             "computer. Provider keys cannot be added from a phone."
+
+    private const val GENERATE_READY_FOOTER_JA: String =
+        "画像の生成には、コンピューターに設定された共有の画像プロバイダーを使用します。" +
+            "プロバイダーキーがこのスマートフォンに送信・保存されることはありません。"
+
+    private const val GENERATE_BLOCKED_FOOTER_JA: String =
+        "画像を生成するには、コンピューターの OpenMausBot で共有の画像プロバイダーを" +
+            "設定してください。プロバイダーキーはスマートフォンからは追加できません。"
 
     // The ElevenLabs copy below is what iOS ships and is correct under that
     // engine, so it stays byte-identical. Each string that names the engine or
@@ -153,6 +165,50 @@ object ProfileRules {
     const val PREVIEW_REFUSED: String =
         "Pick an agent voice or configure a workspace default on your computer first."
 
+    // Japanese counterparts of every private arm above. The switch functions
+    // below pick between the English and Japanese sentence for the same state,
+    // so the two languages cannot drift to different states.
+
+    private const val TTS_UNCONFIGURED_JA: String = "ElevenLabs が設定されていません"
+    private const val SYSTEM_TTS_UNCONFIGURED_JA: String = "コンピューターの内蔵音声を利用できません"
+    private const val VOICE_UNCONFIGURED_FOOTER_JA: String =
+        "コンピューター上のこのエージェントのプロフィールで共有の ElevenLabs キーを追加してください。" +
+            "キーがこのスマートフォンに返されることはありません。"
+    private const val SYSTEM_VOICE_UNCONFIGURED_FOOTER_JA: String =
+        "コンピューターの内蔵音声にはキーは不要ですが、利用できる音声がないと報告されています。" +
+            "コンピューターの OpenMausBot で音声エンジンを切り替えると読み上げを再開できます。"
+    private const val VOICE_NO_DEFAULT_FOOTER_JA: String =
+        "ワークスペースのデフォルト音声が選択されていません。上でエージェント専用の音声を選択して" +
+            "ください。合成には引き続きコンピューター上の共有 ElevenLabs キーを使用します。"
+    private const val FISH_TTS_UNCONFIGURED_JA: String = "Fish Audio が設定されていません"
+    private const val FISH_VOICE_UNCONFIGURED_FOOTER_JA: String =
+        "コンピューターの OpenMausBot で共有の Fish Audio API キーを追加してください。" +
+            "キーがこのスマートフォンに返されることはありません。"
+    private const val FISH_VOICE_NO_DEFAULT_FOOTER_JA: String =
+        "ワークスペースのデフォルト音声が選択されていません。上でエージェント専用の音声を選択して" +
+            "ください。合成には引き続きコンピューター上の Fish Audio を使用します。"
+    private const val SYSTEM_VOICE_NO_DEFAULT_FOOTER_JA: String =
+        "ワークスペースのデフォルト音声が選択されていません。上でエージェント専用の音声を選択して" +
+            "ください。合成には引き続きコンピューターの内蔵音声を使用します。"
+    private const val CHATTERBOX_TTS_UNCONFIGURED_JA: String = "Chatterbox サーバーに接続されていません"
+    private const val CHATTERBOX_VOICE_UNCONFIGURED_FOOTER_JA: String =
+        "読み上げを再開するには、コンピューターの OpenMausBot で Chatterbox サーバーの" +
+            "アドレスを追加してください。"
+    private const val CHATTERBOX_VOICE_NO_DEFAULT_FOOTER_JA: String =
+        "ワークスペースのデフォルト音声が選択されていません。上でエージェント専用の音声を選択して" +
+            "ください。合成には引き続きお使いの Chatterbox サーバーを使用します。"
+    private const val VOICE_READY_FOOTER_JA: String =
+        "音声の選択はこのエージェントに属します。「ワークスペースのデフォルト」はコンピューターで" +
+            "選択された共有音声を使用します。"
+    private const val PICK_A_VOICE_JA: String =
+        "読み上げを有効にする前に、このエージェントの音声を選択してください。"
+    const val PREVIEW_REFUSED_JA: String =
+        "先にエージェントの音声を選択するか、コンピューターでワークスペースのデフォルトを設定してください。"
+
+    fun avatarFooter(isJa: Boolean = false): String = if (isJa) AVATAR_FOOTER_JA else AVATAR_FOOTER
+
+    fun previewRefused(isJa: Boolean = false): String = if (isJa) PREVIEW_REFUSED_JA else PREVIEW_REFUSED
+
     /**
      * Only the fields the sheet owns and the user changed.
      *
@@ -201,8 +257,12 @@ object ProfileRules {
 
     fun generatePrompt(raw: String): String = raw.trim().take(GENERATE_PROMPT_LIMIT)
 
-    fun generateFooter(config: ConfigStatus?): String =
-        if (imageGenerationReady(config)) GENERATE_READY_FOOTER else GENERATE_BLOCKED_FOOTER
+    fun generateFooter(config: ConfigStatus?, isJa: Boolean = false): String =
+        if (imageGenerationReady(config)) {
+            if (isJa) GENERATE_READY_FOOTER_JA else GENERATE_READY_FOOTER
+        } else {
+            if (isJa) GENERATE_BLOCKED_FOOTER_JA else GENERATE_BLOCKED_FOOTER
+        }
 
     /** `config?.canSpeak(agentVoice:) == true` — false while the status is unknown. */
     fun selectedVoiceCanSpeak(config: ConfigStatus?, voice: String): Boolean =
@@ -232,28 +292,57 @@ object ProfileRules {
     private fun provider(config: ConfigStatus?): VoiceProvider =
         config?.voiceProvider ?: VoiceProvider.ELEVENLABS
 
-    private fun ttsUnconfiguredLabel(config: ConfigStatus?): String = when (provider(config)) {
-        VoiceProvider.ELEVENLABS -> TTS_UNCONFIGURED
-        VoiceProvider.FISH -> FISH_TTS_UNCONFIGURED
-        VoiceProvider.SYSTEM -> SYSTEM_TTS_UNCONFIGURED
-        VoiceProvider.CHATTERBOX -> CHATTERBOX_TTS_UNCONFIGURED
-    }
+    private fun ttsUnconfiguredLabel(config: ConfigStatus?, isJa: Boolean = false): String =
+        if (!isJa) {
+            when (provider(config)) {
+                VoiceProvider.ELEVENLABS -> TTS_UNCONFIGURED
+                VoiceProvider.FISH -> FISH_TTS_UNCONFIGURED
+                VoiceProvider.SYSTEM -> SYSTEM_TTS_UNCONFIGURED
+                VoiceProvider.CHATTERBOX -> CHATTERBOX_TTS_UNCONFIGURED
+            }
+        } else {
+            when (provider(config)) {
+                VoiceProvider.ELEVENLABS -> TTS_UNCONFIGURED_JA
+                VoiceProvider.FISH -> FISH_TTS_UNCONFIGURED_JA
+                VoiceProvider.SYSTEM -> SYSTEM_TTS_UNCONFIGURED_JA
+                VoiceProvider.CHATTERBOX -> CHATTERBOX_TTS_UNCONFIGURED_JA
+            }
+        }
 
-    private fun voiceFooter(config: ConfigStatus?): String = when {
-        !voiceConfigured(config) -> when (provider(config)) {
-            VoiceProvider.ELEVENLABS -> VOICE_UNCONFIGURED_FOOTER
-            VoiceProvider.FISH -> FISH_VOICE_UNCONFIGURED_FOOTER
-            VoiceProvider.SYSTEM -> SYSTEM_VOICE_UNCONFIGURED_FOOTER
-            VoiceProvider.CHATTERBOX -> CHATTERBOX_VOICE_UNCONFIGURED_FOOTER
+    private fun voiceFooter(config: ConfigStatus?, isJa: Boolean = false): String =
+        if (!isJa) {
+            when {
+                !voiceConfigured(config) -> when (provider(config)) {
+                    VoiceProvider.ELEVENLABS -> VOICE_UNCONFIGURED_FOOTER
+                    VoiceProvider.FISH -> FISH_VOICE_UNCONFIGURED_FOOTER
+                    VoiceProvider.SYSTEM -> SYSTEM_VOICE_UNCONFIGURED_FOOTER
+                    VoiceProvider.CHATTERBOX -> CHATTERBOX_VOICE_UNCONFIGURED_FOOTER
+                }
+                config?.hasWorkspaceDefaultVoice != true -> when (provider(config)) {
+                    VoiceProvider.ELEVENLABS -> VOICE_NO_DEFAULT_FOOTER
+                    VoiceProvider.FISH -> FISH_VOICE_NO_DEFAULT_FOOTER
+                    VoiceProvider.SYSTEM -> SYSTEM_VOICE_NO_DEFAULT_FOOTER
+                    VoiceProvider.CHATTERBOX -> CHATTERBOX_VOICE_NO_DEFAULT_FOOTER
+                }
+                else -> VOICE_READY_FOOTER
+            }
+        } else {
+            when {
+                !voiceConfigured(config) -> when (provider(config)) {
+                    VoiceProvider.ELEVENLABS -> VOICE_UNCONFIGURED_FOOTER_JA
+                    VoiceProvider.FISH -> FISH_VOICE_UNCONFIGURED_FOOTER_JA
+                    VoiceProvider.SYSTEM -> SYSTEM_VOICE_UNCONFIGURED_FOOTER_JA
+                    VoiceProvider.CHATTERBOX -> CHATTERBOX_VOICE_UNCONFIGURED_FOOTER_JA
+                }
+                config?.hasWorkspaceDefaultVoice != true -> when (provider(config)) {
+                    VoiceProvider.ELEVENLABS -> VOICE_NO_DEFAULT_FOOTER_JA
+                    VoiceProvider.FISH -> FISH_VOICE_NO_DEFAULT_FOOTER_JA
+                    VoiceProvider.SYSTEM -> SYSTEM_VOICE_NO_DEFAULT_FOOTER_JA
+                    VoiceProvider.CHATTERBOX -> CHATTERBOX_VOICE_NO_DEFAULT_FOOTER_JA
+                }
+                else -> VOICE_READY_FOOTER_JA
+            }
         }
-        config?.hasWorkspaceDefaultVoice != true -> when (provider(config)) {
-            VoiceProvider.ELEVENLABS -> VOICE_NO_DEFAULT_FOOTER
-            VoiceProvider.FISH -> FISH_VOICE_NO_DEFAULT_FOOTER
-            VoiceProvider.SYSTEM -> SYSTEM_VOICE_NO_DEFAULT_FOOTER
-            VoiceProvider.CHATTERBOX -> CHATTERBOX_VOICE_NO_DEFAULT_FOOTER
-        }
-        else -> VOICE_READY_FOOTER
-    }
 
     /**
      * Everything the voice section says, decided once.
@@ -277,9 +366,9 @@ object ProfileRules {
         val unconfiguredNotice: String?,
     )
 
-    fun voiceCopy(config: ConfigStatus?): VoiceCopy = VoiceCopy(
-        footer = voiceFooter(config),
-        unconfiguredNotice = if (voiceConfigured(config)) null else ttsUnconfiguredLabel(config),
+    fun voiceCopy(config: ConfigStatus?, isJa: Boolean = false): VoiceCopy = VoiceCopy(
+        footer = voiceFooter(config, isJa),
+        unconfiguredNotice = if (voiceConfigured(config)) null else ttsUnconfiguredLabel(config, isJa),
     )
 
     /**
@@ -294,23 +383,47 @@ object ProfileRules {
      * appear only once it was needless. Returning `String?` makes that swap a
      * type error rather than a silent inversion.
      */
-    fun pickAVoiceHint(config: ConfigStatus?, voice: String): String? =
-        if (config?.hasWorkspaceDefaultVoice != true && voice.isEmpty()) PICK_A_VOICE else null
+    fun pickAVoiceHint(config: ConfigStatus?, voice: String, isJa: Boolean = false): String? =
+        if (config?.hasWorkspaceDefaultVoice != true && voice.isEmpty()) {
+            if (isJa) PICK_A_VOICE_JA else PICK_A_VOICE
+        } else {
+            null
+        }
 
     /**
      * The picker's rows, in the Swift's order: the empty tag first — usable only
      * when a workspace default actually exists — then the agent's current voice
      * if the list does not carry it, then the listed voices.
      */
-    fun voiceChoices(config: ConfigStatus?, voices: List<Voice>, voice: String): List<VoiceChoice> {
+    fun voiceChoices(
+        config: ConfigStatus?,
+        voices: List<Voice>,
+        voice: String,
+        isJa: Boolean = false,
+    ): List<VoiceChoice> {
         val out = mutableListOf<VoiceChoice>()
         out += if (config?.hasWorkspaceDefaultVoice == true) {
-            VoiceChoice(id = "", label = "Workspace default", detail = null, enabled = true)
+            VoiceChoice(
+                id = "",
+                label = if (isJa) "ワークスペースのデフォルト" else "Workspace default",
+                detail = null,
+                enabled = true,
+            )
         } else {
-            VoiceChoice(id = "", label = "Choose an agent voice", detail = null, enabled = false)
+            VoiceChoice(
+                id = "",
+                label = if (isJa) "エージェントの音声を選択" else "Choose an agent voice",
+                detail = null,
+                enabled = false,
+            )
         }
         if (voice.isNotEmpty() && voices.none { it.id == voice }) {
-            out += VoiceChoice(id = voice, label = "Current agent voice", detail = null, enabled = true)
+            out += VoiceChoice(
+                id = voice,
+                label = if (isJa) "現在のエージェント音声" else "Current agent voice",
+                detail = null,
+                enabled = true,
+            )
         }
         voices.forEach { out += VoiceChoice(id = it.id, label = it.label, detail = it.description, enabled = true) }
         return out
@@ -323,11 +436,21 @@ object ProfileRules {
      * host's platform, so it offers every engine the API defines and lets the
      * status explain one that cannot run there.
      */
-    fun providerChoices(): List<VoiceChoice> = listOf(
+    fun providerChoices(isJa: Boolean = false): List<VoiceChoice> = listOf(
         VoiceChoice(VoiceProvider.ELEVENLABS.wire, "ElevenLabs", null, enabled = true),
         VoiceChoice(VoiceProvider.FISH.wire, "Fish Audio", null, enabled = true),
-        VoiceChoice(VoiceProvider.SYSTEM.wire, "Built-in Mac voices", null, enabled = true),
-        VoiceChoice(VoiceProvider.CHATTERBOX.wire, "Chatterbox (local)", null, enabled = true),
+        VoiceChoice(
+            VoiceProvider.SYSTEM.wire,
+            if (isJa) "Mac 内蔵音声" else "Built-in Mac voices",
+            null,
+            enabled = true,
+        ),
+        VoiceChoice(
+            VoiceProvider.CHATTERBOX.wire,
+            if (isJa) "Chatterbox（ローカル）" else "Chatterbox (local)",
+            null,
+            enabled = true,
+        ),
     )
 
     /**
@@ -351,10 +474,19 @@ object ProfileRules {
         return cleared to baseline.copy(voice = "")
     }
 
-    fun cropLabel(crop: AvatarCrop): String = when (crop) {
-        AvatarCrop.MASCOT -> "Mascot"
-        AvatarCrop.CIRCLE -> "Circle"
-        AvatarCrop.ROUNDED -> "Rounded"
-        AvatarCrop.SQUARE -> "Square"
+    fun cropLabel(crop: AvatarCrop, isJa: Boolean = false): String = if (!isJa) {
+        when (crop) {
+            AvatarCrop.MASCOT -> "Mascot"
+            AvatarCrop.CIRCLE -> "Circle"
+            AvatarCrop.ROUNDED -> "Rounded"
+            AvatarCrop.SQUARE -> "Square"
+        }
+    } else {
+        when (crop) {
+            AvatarCrop.MASCOT -> "マスコット"
+            AvatarCrop.CIRCLE -> "円"
+            AvatarCrop.ROUNDED -> "角丸"
+            AvatarCrop.SQUARE -> "正方形"
+        }
     }
 }

@@ -68,6 +68,7 @@ internal fun BotThreadTree(
     queuedThreadIds: Set<String> = emptySet(),
 ) {
     val searching = query.isNotBlank()
+    val isJa = LocalAppStrings.current.isJa
     val isExpanded = searching || expanded
     val now = rememberSnoozeNow(bot.tasks.orEmpty())
     val groups = bot.threadGroups(
@@ -88,8 +89,12 @@ internal fun BotThreadTree(
                     .weight(1f)
                     .testTag("threads-toggle.${bot.id}")
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "${bot.name}'s threads"
-                        stateDescription = "${if (isExpanded) "Expanded" else "Collapsed"}, $count threads"
+                        contentDescription = if (isJa) "${bot.name} のスレッド" else "${bot.name}'s threads"
+                        stateDescription = if (isJa) {
+                            "${if (isExpanded) "展開済み" else "折りたたみ済み"}、$count スレッド"
+                        } else {
+                            "${if (isExpanded) "Expanded" else "Collapsed"}, $count threads"
+                        }
                     }
                     .clickable(enabled = !searching, role = Role.Button, onClick = onToggle)
                     .heightIn(min = 48.dp),
@@ -97,7 +102,7 @@ internal fun BotThreadTree(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 DisclosureIcon(isExpanded)
-                Text("Threads", style = MaterialTheme.typography.labelLarge, color = secondaryTint)
+                Text(if (isJa) "スレッド" else "Threads", style = MaterialTheme.typography.labelLarge, color = secondaryTint)
                 Text(count.toString(), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
             }
             if (isExpanded) {
@@ -105,14 +110,22 @@ internal fun BotThreadTree(
                     onClick = onCreate,
                     enabled = !creating,
                     size = 48.dp,
-                    contentDescription = "New thread with ${bot.name}",
+                    contentDescription = if (isJa) {
+                        "${bot.name} との新しいスレッド"
+                    } else {
+                        "New thread with ${bot.name}"
+                    },
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, tint = secondaryTint)
                 }
                 TouchTarget(
                     onClick = onManage,
                     size = 48.dp,
-                    contentDescription = "Manage ${bot.name}'s threads",
+                    contentDescription = if (isJa) {
+                        "${bot.name} のスレッドを管理"
+                    } else {
+                        "Manage ${bot.name}'s threads"
+                    },
                 ) {
                     Icon(Icons.Filled.MoreVert, contentDescription = null, tint = secondaryTint)
                 }
@@ -122,7 +135,7 @@ internal fun BotThreadTree(
             groups.forEach { group ->
                 val folder = group.project
                 if (group.kind == ThreadGroupKind.HELPER || group.kind == ThreadGroupKind.ARCHIVED) {
-                    CollapsedThreadGroup(group, searching, bot, now, queuedThreadIds, onOpen)
+                    CollapsedThreadGroup(group, searching, isJa, bot, now, queuedThreadIds, onOpen)
                 } else if (folder == null) {
                     ThreadLinks(group.tasks, bot, now, queuedThreadIds, onOpen)
                 } else {
@@ -133,8 +146,12 @@ internal fun BotThreadTree(
                             .fillMaxWidth()
                             .testTag("thread-folder.$key")
                             .semantics(mergeDescendants = true) {
-                                contentDescription = "${folder.name} folder"
-                                stateDescription = if (folderExpanded) "Expanded" else "Collapsed"
+                                contentDescription = if (isJa) "${folder.name} フォルダ" else "${folder.name} folder"
+                                stateDescription = if (isJa) {
+                                    if (folderExpanded) "展開済み" else "折りたたみ済み"
+                                } else {
+                                    if (folderExpanded) "Expanded" else "Collapsed"
+                                }
                             }
                             .clickable(enabled = !searching, role = Role.Button) { onToggleFolder(key) }
                             .heightIn(min = 48.dp),
@@ -165,6 +182,7 @@ internal fun BotThreadTree(
 private fun CollapsedThreadGroup(
     group: BotThreadGroup,
     searching: Boolean,
+    isJa: Boolean,
     bot: Bot,
     now: Long,
     queuedThreadIds: Set<String>,
@@ -173,8 +191,8 @@ private fun CollapsedThreadGroup(
     var opened by remember(group.id) { mutableStateOf(false) }
     val shown = searching || opened
     val label = when (group.kind) {
-        ThreadGroupKind.HELPER -> "Helpers"
-        else -> "Archived"
+        ThreadGroupKind.HELPER -> if (isJa) "ヘルパー" else "Helpers"
+        else -> if (isJa) "アーカイブ" else "Archived"
     }
     Row(
         modifier = Modifier
@@ -182,7 +200,11 @@ private fun CollapsedThreadGroup(
             .testTag("thread-group.${group.id}")
             .semantics(mergeDescendants = true) {
                 contentDescription = label
-                stateDescription = if (shown) "Expanded" else "Collapsed"
+                stateDescription = if (isJa) {
+                    if (shown) "展開済み" else "折りたたみ済み"
+                } else {
+                    if (shown) "Expanded" else "Collapsed"
+                }
             }
             .clickable(enabled = !searching, role = Role.Button) { opened = !opened }
             .heightIn(min = 48.dp),
