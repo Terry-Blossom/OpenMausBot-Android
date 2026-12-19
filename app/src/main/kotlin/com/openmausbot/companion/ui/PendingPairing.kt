@@ -322,6 +322,7 @@ internal data class PairingConfirmation(
     val address: String,
     val usesHttps: Boolean,
     val step: Step,
+    val allowCustomServerTransport: Boolean = false,
 ) {
     sealed interface Step {
         /** A scan whose one-time credential is still in this process: one tap pairs. */
@@ -339,6 +340,14 @@ internal data class PairingConfirmation(
             is Step.Confirm -> if (usesHttps) PairingCopy.CONFIRM_HTTPS else PairingCopy.CONFIRM_SCAN
             Step.EnterCode -> PairingCopy.ENTER_CODE
             Step.Rescan -> PairingCopy.RESCAN
+        }
+
+    /** Shown whenever the user explicitly opted into a custom / non-HTTPS server transport. */
+    val customTransportWarning: String?
+        get() = if (step != Step.Rescan && allowCustomServerTransport && !usesHttps) {
+            PairingCopy.CUSTOM_TRANSPORT_WARNING
+        } else {
+            null
         }
 
     companion object {
@@ -360,6 +369,7 @@ internal data class PairingConfirmation(
                     pending.needsRescan(secrets) -> Step.Rescan
                     else -> pending.credential(secrets)?.let(Step::Confirm) ?: Step.EnterCode
                 },
+                allowCustomServerTransport = connection.allowCustomServerTransport,
             )
         }
     }
@@ -393,6 +403,16 @@ internal object PairingCopy {
 
     /** Both the desktop companion and headless server show pairing codes. */
     const val ENTER_CODE: String = "Enter the pairing code shown on your computer or server:"
+
+    /** Shown whenever the user opts into allowing arbitrary URLs/IPs (including HTTP). */
+    const val CUSTOM_TRANSPORT_WARNING: String =
+        "Warning: Custom URLs and unencrypted HTTP are not verified or encrypted by this app. " +
+            "You are responsible for ensuring this address and network (such as WireGuard, " +
+            "NetBird, or a trusted LAN) are safe."
+
+    const val CUSTOM_TRANSPORT_WARNING_JA: String =
+        "注意: 任意の URL や暗号化されていない HTTP は、このアプリでは検証・暗号化されません。" +
+            "接続先アドレスおよびネットワーク（WireGuard、NetBird、信頼できる LAN 等）の安全性はユーザー自身の責任で確認してください。"
 
     /**
      * No iOS counterpart: SwiftUI's `@State` dies with the process, so iOS never

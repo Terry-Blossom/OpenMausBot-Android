@@ -29,6 +29,12 @@ data class Connection(
     val allowedLocalRouteURLs: Set<String>? = null,
     val serverEnvironmentId: String? = null,
     val serverScopes: List<String>? = null,
+    /**
+     * Explicit user opt-in allowing non-local HTTP or custom VPN/IP origins (such as NetBird
+     * CGNAT addresses or self-managed domains) when pairing and talking to a server.
+     * Defaults to false so untrusted cleartext remote servers stay blocked unless authorized.
+     */
+    val allowCustomServerTransport: Boolean = false,
 ) {
     val pairedWithServer: Boolean get() = serverEnvironmentId != null
 
@@ -124,7 +130,10 @@ data class Connection(
     }
 
     /** A hand-entered route is fresh consent and replaces, rather than widens, the old policy. */
-    fun resettingRoutePolicy(selected: CompanionEndpoint): Connection {
+    fun resettingRoutePolicy(
+        selected: CompanionEndpoint,
+        allowCustomServerTransport: Boolean = false,
+    ): Connection {
         val previousEndpoints = orderedEndpoints
         val kinds = setOf(selected.kind, CompanionEndpointKind.HOSTED)
         val localURLs = if (selected.securityClass == CompanionEndpointSecurityClass.EXPLICIT_LOCAL) {
@@ -132,12 +141,16 @@ data class Connection(
         } else {
             emptySet()
         }
-        val policy = copy(
+        val basePolicy = copy(
             host = selected.host,
             port = selected.port,
             activeEndpoint = selected,
             allowedRouteKinds = kinds,
             allowedLocalRouteURLs = localURLs,
+            allowCustomServerTransport = false,
+        )
+        val policy = basePolicy.copy(
+            allowCustomServerTransport = allowCustomServerTransport && !basePolicy.serverTransportAllowed,
         )
         return policy.copy(
             endpoints = (listOf(selected) + policy.endpointsAllowedByRoutePolicy(previousEndpoints)
@@ -354,9 +367,9 @@ data class PairingInvite(val connection: Connection, val credential: String) {
     companion object {
         private const val MAX_ENDPOINTS = 8
 
-        fun parse(url: URI): PairingInvite? {
+        fun parse(url: URI, allowCustomServerTransport: Boolean = false): PairingInvite? {
             if (url.scheme.equals("https", true) || url.scheme.equals("http", true)) {
-                return parseServerLink(url)
+                return parseServerLink(url, allowCustomServerTransport)
             }
             if (!url.scheme.equals("openmausbot", ignoreCase = true) ||
                 !url.host.equals("pair", ignoreCase = true)
@@ -408,7 +421,8 @@ data class PairingInvite(val connection: Connection, val credential: String) {
             return PairingInvite(connection.establishingRoutePolicyFromInvite(), credential)
         }
 
-        fun parse(url: String): PairingInvite? = runCatching { URI(url) }.getOrNull()?.let(::parse)
+        fun parse(url: String, allowCustomServerTransport: Boolean = false): PairingInvite? =
+            runCatching { URI(url) }.getOrNull()?.let { parse(it, allowCustomServerTransport) }
 
         /** The server's twelve-symbol code is distinct from companion codes and QR tokens. */
         fun normalizedServerCode(raw: String): String? = raw.uppercase(java.util.Locale.ROOT)
@@ -418,7 +432,10 @@ data class PairingInvite(val connection: Connection, val credential: String) {
         fun isPairingCode(raw: String): Boolean =
             (raw.length == 6 && raw.all { it in '0'..'9' }) || normalizedServerCode(raw) != null
 
-        private fun parseServerLink(url: URI): PairingInvite? {
+        private fun parseServerLink(
+            url: URI,
+            allowCustomServerTransport: Boolean = false,
+        ): PairingInvite? {
             if (url.host.isNullOrEmpty() || url.rawUserInfo != null || url.rawPath != "/pair" ||
                 url.rawQuery != null
             ) return null
@@ -432,8 +449,14 @@ data class PairingInvite(val connection: Connection, val credential: String) {
                 if (values.put(name, value) != null) return null
             }
             val code = normalizedServerCode(values["code"] ?: return null) ?: return null
-            val connection = Connection.parse("${url.scheme}://${url.rawAuthority}") ?: return null
-            if (!connection.serverTransportAllowed) return null
+            val base = Connection.parse("${url.scheme}://${url.rawAuthority}") ?: return null
+            val needsCustom = !base.serverTransportAllowed
+            if (needsCustom && !allowCustomServerTransport) return null
+            val connection = if (needsCustom) {
+                base.copy(allowCustomServerTransport = true)
+            } else {
+                base
+            }
             return PairingInvite(connection.establishingRoutePolicyFromInvite(), code)
         }
 

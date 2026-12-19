@@ -35,6 +35,7 @@ class ServerPairingScreenTest {
 
     @Before
     fun start() {
+        UiPreferences.resetForTesting()
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -61,6 +62,7 @@ class ServerPairingScreenTest {
     @After
     fun stop() {
         scene.session.disconnect()
+        UiPreferences.resetForTesting()
         server.shutdown()
     }
 
@@ -121,6 +123,52 @@ class ServerPairingScreenTest {
     fun rateLimitRetainsTypedCodeAndAttemptId() {
         failureStatus = 429
         retryAfterRateLimit(manual = true)
+    }
+
+    @Test
+    fun manualEntryAcceptsFullPairingUrlAndPairsWithOneTapConfirmation() {
+        compose.onNodeWithText("Other ways to connect").performClick()
+        compose.onAllNodes(hasSetTextAction())[0]
+            .performTextInput(server.url("/pair#code=abcd-efgh-jklm").toString())
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Pair with this computer").assertIsDisplayed().performClick()
+        awaitPairing()
+    }
+
+    @Test
+    fun customUrlCheckboxGatesRemoteHttpPairingLinkAndShowsResponsibilityWarning() {
+        val remoteHttpLink = "http://100.92.40.98:5199/pair#code=ABCD-EFGH-JKLM"
+        compose.onNodeWithText("Other ways to connect").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput(remoteHttpLink)
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText(
+            "HTTP is blocked for remote addresses by default. Use https://, or check \"Allow any custom URL or IP\" above if you trust this network.",
+        ).assertIsDisplayed()
+
+        compose.onNodeWithText("Allow any custom URL or IP (including unencrypted HTTP)")
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithText(PairingCopy.CUSTOM_TRANSPORT_WARNING).assertIsDisplayed()
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Pair with this computer").assertIsDisplayed()
+        compose.onNodeWithText(PairingCopy.CUSTOM_TRANSPORT_WARNING).assertIsDisplayed()
+
+        // Returning from confirmation clears the pasted credential from the manual input (§6).
+        compose.onNodeWithText("Choose a different computer").performScrollTo().performClick()
+        compose.onAllNodesWithText(remoteHttpLink).assertCountEquals(0)
+    }
+
+    @Test
+    fun diagnosticDetailSanitizesControlCharsAndClearsOnCancel() {
+        assertEquals("connection refused", sanitizeDiagnosticDetail("  connection\n\trefused\u0007\u202E  "))
+        failFirstPair = true
+        acceptScan()
+        compose.onNodeWithText("Pair with this computer").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("temporarily unavailable").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Choose a different computer").performScrollTo().performClick()
+        compose.onAllNodesWithText("temporarily unavailable").assertCountEquals(0)
     }
 
     private fun retryAfterRateLimit(manual: Boolean) {

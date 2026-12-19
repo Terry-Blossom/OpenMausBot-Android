@@ -40,4 +40,47 @@ class ServerPairingTest {
         )) assertNull(PairingInvite.parse(bad), bad)
         assertNotNull(PairingInvite.parse("openmausbot://pair?address=192.168.1.9:8810&code=123456"))
     }
+
+    @Test
+    fun customServerTransportOptInAcceptsArbitraryHttpServerLinksAndStillRejectsMalformedOnes() {
+        for (origin in listOf(
+            "http://100.92.40.98:5199",
+            "http://node.netbird.cloud:5199",
+            "http://public.example:8799",
+        )) {
+            assertNull(PairingInvite.parse("$origin/pair#code=ABCD-EFGH-JKLM"), "default must reject $origin")
+            val invite = assertNotNull(
+                PairingInvite.parse("$origin/pair#code=abcd-efgh-jklm", allowCustomServerTransport = true),
+                "opt-in must accept $origin",
+            )
+            assertEquals("ABCDEFGHJKLM", invite.credential)
+            assertEquals(origin, invite.connection.activeEndpoint?.url)
+            assertEquals(true, invite.connection.allowCustomServerTransport)
+            assertEquals(listOf(origin), invite.connection.automaticEndpoints.map { it.url })
+        }
+
+        for (bad in listOf(
+            "ftp://100.92.40.98:5199/pair#code=ABCDEFGHJKLM",
+            "http://user:pass@100.92.40.98:5199/pair#code=ABCDEFGHJKLM",
+            "http://100.92.40.98:5199/pair#code=SHORT",
+            "http://100.92.40.98:5199/other#code=ABCDEFGHJKLM",
+        )) {
+            assertNull(PairingInvite.parse(bad, allowCustomServerTransport = true), bad)
+        }
+    }
+
+    @Test
+    fun customServerTransportOptInDoesNotOverStampDefaultSafeOrCompanionLinks() {
+        for (safe in listOf(
+            "https://mini.example:8443/pair#code=ABCD-EFGH-JKLM",
+            "http://192.168.1.20:8799/pair#code=ABCD-EFGH-JKLM",
+            "http://mini.tail.ts.net:8799/pair#code=ABCD-EFGH-JKLM",
+            "openmausbot://pair?address=192.168.1.9:8810&code=123456",
+        )) {
+            val invite = assertNotNull(PairingInvite.parse(safe, allowCustomServerTransport = true), safe)
+            assertEquals(false, invite.connection.allowCustomServerTransport, "should not stamp $safe")
+        }
+        // Invalid IPv4 octet must be rejected without triggering DNS when opt-in is off.
+        assertNull(PairingInvite.parse("http://192.168.1.999:8799/pair#code=ABCD-EFGH-JKLM"))
+    }
 }

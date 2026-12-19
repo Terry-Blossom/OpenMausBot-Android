@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -117,6 +118,9 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
     val haptics = rememberHaptics()
+    val context = LocalContext.current
+    LaunchedEffect(context) { UiPreferences.init(context) }
+    val allowCustomServerTransport by UiPreferences.allowCustomServerTransport.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     fun matches(vararg keywords: String): Boolean {
@@ -127,6 +131,7 @@ fun SettingsScreen(
 
     var editingAddress by remember { mutableStateOf(false) }
     var addressText by remember { mutableStateOf("") }
+    var editAllowCustomUrl by remember { mutableStateOf(false) }
     var addressError by remember { mutableStateOf<String?>(null) }
     var showingFullAddress by remember { mutableStateOf(false) }
     var addressCopied by remember { mutableStateOf(false) }
@@ -219,6 +224,7 @@ fun SettingsScreen(
                     // keeps the pairing and its token (§7).
                     SettingsButton(strings.editAddress) {
                         addressText = address
+                        editAllowCustomUrl = bound.allowCustomServerTransport || allowCustomServerTransport
                         addressError = null
                         editingAddress = true
                     }
@@ -326,9 +332,59 @@ fun SettingsScreen(
                 }
             }
 
+            if (matches("custom", "url", "ip", "http", "qr", "security", "transport", "netbird", "wireguard", "server", "allow", "vpn", "remote", "unencrypted", "接続", "任意", "カスタム", "許可", "手動", "サーバー", "暗号化")) {
+                val isJa = language == AppLanguage.JA
+                SettingsSection(if (isJa) "カスタム接続" else "Custom connections") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = MIN_TOUCH_TARGET)
+                            .clip(RoundedCornerShape(10.dp))
+                            .toggleable(
+                                value = allowCustomServerTransport,
+                                role = Role.Switch,
+                                onValueChange = { enabled ->
+                                    UiPreferences.setAllowCustomServerTransport(context, enabled)
+                                },
+                            )
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                if (isJa) {
+                                    "任意の URL / IP を許可（QR・手動入力）"
+                                } else {
+                                    "Allow custom server URLs & IPs"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                if (isJa) {
+                                    "HTTPS 以外の URL・IP（NetBird / WireGuard 等）や QR コードでの接続を許可します。接続先とネットワークの安全性はユーザー自身の責任で確認してください。"
+                                } else {
+                                    "Allows non-HTTPS remote URLs, IPs, and QR codes (e.g. NetBird/WireGuard). You are responsible for ensuring the address and network are trusted."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = secondaryTint,
+                            )
+                        }
+                        Switch(
+                            checked = allowCustomServerTransport,
+                            onCheckedChange = null,
+                        )
+                    }
+                    if (allowCustomServerTransport) {
+                        CustomTransportWarningBanner(isJa = isJa)
+                    }
+                }
+            }
+
             if (matches(strings.chatAndDisplay, strings.activityDetail, strings.quickReplies, strings.showProviderIcons, strings.sendOnlyWithShiftEnter, "chat", "provider", "shift", "enter", "送信")) {
-                val ctx = LocalContext.current
-                LaunchedEffect(ctx) { UiPreferences.init(ctx) }
                 val showProviderIcons by UiPreferences.showProviderIcons.collectAsState()
                 val themeMode by environment.chatPreferences.themeMode.collectAsState()
                 val chatFontSize by environment.chatPreferences.chatFontSize.collectAsState()
@@ -378,7 +434,7 @@ fun SettingsScreen(
                         )
                         Switch(
                             checked = showProviderIcons,
-                            onCheckedChange = { UiPreferences.setShowProviderIcons(ctx, it) },
+                            onCheckedChange = { UiPreferences.setShowProviderIcons(context, it) },
                         )
                     }
                     Row(
@@ -514,11 +570,15 @@ fun SettingsScreen(
 
     if (editingAddress) {
         val isJa = language == AppLanguage.JA
+        val isServerConnection = connection?.pairedWithServer == true
         AlertDialog(
             onDismissRequest = { editingAddress = false },
             title = { Text(strings.editAddress) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
                         if (isJa) "ペアリング済みのコンピューターの新しいアドレスを入力してください。" else SettingsPolicy.EDIT_ADDRESS_MESSAGE,
                         style = MaterialTheme.typography.bodyMedium,
@@ -529,12 +589,30 @@ fun SettingsScreen(
                             addressText = it
                             addressError = null
                         },
-                        placeholder = { Text("https://mac.example or 192.168.1.42:8810") },
+                        placeholder = {
+                            Text(
+                                if (isJa) {
+                                    "https://mac.example または 192.168.1.42:8810"
+                                } else {
+                                    "https://mac.example or 192.168.1.42:8810"
+                                },
+                            )
+                        },
                         singleLine = true,
                         isError = addressError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (isServerConnection) {
+                        CustomTransportOptInRow(
+                            isJa = isJa,
+                            checked = editAllowCustomUrl,
+                            onCheckedChange = {
+                                editAllowCustomUrl = it
+                                addressError = null
+                            },
+                        )
+                    }
                     addressError?.let {
                         Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     }
@@ -543,10 +621,25 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (session.updateAddress(addressText)) {
-                            editingAddress = false
-                        } else {
-                            addressError = if (isJa) "有効なアドレスを入力してください。" else AddressEdit.INVALID
+                        when (
+                            session.updateAddressResult(
+                                addressText,
+                                allowCustomServerTransport = isServerConnection && editAllowCustomUrl,
+                            )
+                        ) {
+                            Session.AddressUpdateResult.UPDATED -> editingAddress = false
+                            Session.AddressUpdateResult.REMOTE_HTTP_BLOCKED -> {
+                                addressError = if (isJa) {
+                                    "リモートアドレスでの HTTP はデフォルトでブロックされています。https:// を使うか、上の「任意の URL / IP を許可する」にチェックを入れてください。"
+                                } else {
+                                    "HTTP is blocked for remote addresses by default. Use https://, or check \"Allow any custom URL or IP\" above if you trust this network."
+                                }
+                            }
+                            Session.AddressUpdateResult.INVALID_ADDRESS,
+                            Session.AddressUpdateResult.NO_ACTIVE_CONNECTION,
+                            -> {
+                                addressError = if (isJa) "有効なアドレスを入力してください。" else AddressEdit.INVALID
+                            }
                         }
                     },
                 ) { Text(strings.save) }

@@ -183,6 +183,68 @@ class ServerSessionPairingTest {
         val old = CompanionJson.decodeFromString<Connection>("""{"name":"Mac","host":"192.168.1.9","port":8810}""")
         assertFalse(old.pairedWithServer)
         assertNull(old.serverScopes)
+        assertFalse(old.allowCustomServerTransport)
+    }
+
+    @Test
+    fun customServerTransportOptInPairsPersistsAndAllowsRequestsAndAddressUpdates() = runBlocking<Unit> {
+        val custom = assertNotNull(Connection.parse("http://100.92.40.98:5199"))
+            .copy(allowCustomServerTransport = true)
+        Fixture { request ->
+            when (request.url.encodedPath) {
+                "/api/bots" -> 200 to """{"bots":[],"groups":[]}"""
+                else -> null
+            }
+        }.use { f ->
+            f.session.pair(custom, "ABCDEFGHJKLM", "custom-attempt-1")
+            val saved = assertNotNull(f.store.saved)
+            assertTrue(saved.allowCustomServerTransport)
+            val roundTripped = CompanionJson.decodeFromString<Connection>(CompanionJson.encodeToString(saved))
+            assertTrue(roundTripped.allowCustomServerTransport)
+
+            // Subsequent authenticated requests honor the persisted per-connection opt-in.
+            CompanionClient(roundTripped, "omb_sess_fixture", f.http).fleet()
+            assertTrue(f.requests.any { it.url.encodedPath == "/api/bots" })
+
+            // Editing a server address to another non-local HTTP host requires explicit opt-in again.
+            assertEquals(
+                Session.AddressUpdateResult.INVALID_ADDRESS,
+                f.session.updateAddressResult("my_server:5199", allowCustomServerTransport = false),
+            )
+            assertEquals(
+                Session.AddressUpdateResult.REMOTE_HTTP_BLOCKED,
+                f.session.updateAddressResult("http://node.netbird.cloud:5199", allowCustomServerTransport = false),
+            )
+            assertFalse(f.session.updateAddressAndAwait("http://node.netbird.cloud:5199", allowCustomServerTransport = false))
+            assertTrue(f.session.updateAddressAndAwait("http://node.netbird.cloud:5199", allowCustomServerTransport = true))
+            val edited = assertNotNull(f.store.saved)
+            assertEquals("http://node.netbird.cloud:5199", edited.activeEndpoint?.url)
+            assertTrue(edited.allowCustomServerTransport)
+
+            // Upgrading to HTTPS clears allowCustomServerTransport even if the opt-in box was still checked.
+            assertTrue(f.session.updateAddressAndAwait("https://maus.example:8443", allowCustomServerTransport = true))
+            val upgraded = assertNotNull(f.store.saved)
+            assertEquals("https://maus.example:8443", upgraded.activeEndpoint?.url)
+            assertFalse(upgraded.allowCustomServerTransport)
+        }
+    }
+
+    @Test
+    fun customServerTransportStillEnforcesEnvironmentIdentityCheckAndDoesNotLeakAcrossConnections() = runBlocking<Unit> {
+        val custom = assertNotNull(Connection.parse("http://100.92.40.98:5199"))
+            .copy(serverEnvironmentId = "old-env", allowCustomServerTransport = true)
+        val defaultOther = assertNotNull(Connection.parse("http://public.example:8799"))
+            .copy(serverEnvironmentId = "other-env", allowCustomServerTransport = false)
+        Fixture(saved = custom, extraSaved = defaultOther).use { f ->
+            // Replaced server at custom HTTP endpoint is still rejected before sending bearer.
+            assertFailsWith<APIError.Status> { CompanionClient(custom, "saved-bearer", f.http).fleet() }
+            assertEquals(1, f.requests.size)
+            assertNull(f.requests.single().header("Authorization"))
+
+            // Sibling connection without opt-in remains strictly blocked.
+            assertFailsWith<APIError.Transport> { CompanionClient(defaultOther, "other-bearer", f.http).fleet() }
+            assertEquals(1, f.requests.size)
+        }
     }
 
     private class Fixture(
