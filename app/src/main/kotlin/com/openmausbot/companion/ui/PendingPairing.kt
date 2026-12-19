@@ -342,12 +342,23 @@ internal data class PairingConfirmation(
             Step.Rescan -> PairingCopy.RESCAN
         }
 
+    /** [notice] in the phone's language; English (the default) is byte-identical to [notice]. */
+    fun localizedNotice(isJa: Boolean = false): String = PairingCopy.notice(usesHttps, step, isJa)
+
     /** Shown whenever the user explicitly opted into a custom / non-HTTPS server transport. */
     val customTransportWarning: String?
         get() = if (step != Step.Rescan && allowCustomServerTransport && !usesHttps) {
             PairingCopy.CUSTOM_TRANSPORT_WARNING
         } else {
             null
+        }
+
+    /** [customTransportWarning] in the phone's language; null when there is no warning to show. */
+    fun localizedCustomTransportWarning(isJa: Boolean = false): String? =
+        if (customTransportWarning == null) {
+            null
+        } else {
+            if (isJa) PairingCopy.CUSTOM_TRANSPORT_WARNING_JA else PairingCopy.CUSTOM_TRANSPORT_WARNING
         }
 
     companion object {
@@ -423,4 +434,41 @@ internal object PairingCopy {
         "This app restarted before the pairing finished. That one-time code is " +
             "never reused, because it may already have been redeemed. Start pairing " +
             "again on your computer and scan the new QR code."
+
+    // Japanese counterparts. Each says the same thing as the English above: the
+    // pairing authenticates the phone to the computer, and what it does not
+    // encrypt is still said out loud.
+
+    const val CONFIRM_HTTPS_JA: String =
+        "今スキャンした QR コードのコンピューターである場合のみ続行してください。" +
+            "確認すると、認証済みの HTTPS コンパニオン接続が確立されます。"
+
+    const val CONFIRM_SCAN_JA: String =
+        "今スキャンした QR コードのコンピューターである場合のみ続行してください。" +
+            "確認すると、認証済みのコンパニオン接続が確立されます。信頼できる " +
+            "Wi-Fi ネットワークまたは Tailnet を使用してください。OpenMausBot は " +
+            "ローカル Wi-Fi 通信を暗号化しません。"
+
+    const val ENTER_CODE_JA: String = "PC またはサーバーに表示されているペアリングコードを入力してください："
+
+    const val RESCAN_JA: String =
+        "ペアリングが完了する前にアプリが再起動しました。このワンタイムコードは、" +
+            "すでに使用済みになっている可能性があるため再利用されません。" +
+            "コンピューター側でもう一度ペアリングを開始し、新しい QR コードをスキャンしてください。"
+
+    /** Wording is chosen by the same rule as [PairingConfirmation.localizedNotice]. */
+    fun notice(usesHttps: Boolean, step: PairingConfirmation.Step, isJa: Boolean = false): String {
+        if (!isJa) {
+            return when (step) {
+                is PairingConfirmation.Step.Confirm -> if (usesHttps) CONFIRM_HTTPS else CONFIRM_SCAN
+                PairingConfirmation.Step.EnterCode -> ENTER_CODE
+                PairingConfirmation.Step.Rescan -> RESCAN
+            }
+        }
+        return when (step) {
+            is PairingConfirmation.Step.Confirm -> if (usesHttps) CONFIRM_HTTPS_JA else CONFIRM_SCAN_JA
+            PairingConfirmation.Step.EnterCode -> ENTER_CODE_JA
+            PairingConfirmation.Step.Rescan -> RESCAN_JA
+        }
+    }
 }

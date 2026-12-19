@@ -259,7 +259,8 @@ fun PairingScreen(onCancel: () -> Unit) {
                 secrets.clear(selectedHandle)
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val primary = session.actionError ?: error.message ?: "Pairing failed."
+                val primary = session.actionError ?: error.message
+                    ?: if (isJa) "ペアリングに失敗しました。" else "Pairing failed."
                 val detail = (error as? ServerPairingRetryError)
                     ?.cause
                     ?.message
@@ -785,19 +786,7 @@ private fun CodeSection(
             Spacer(Modifier.weight(1f))
             Text(confirmation.address, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
         }
-        val localizedNotice = if (!isJa) {
-            confirmation.notice
-        } else {
-            when (confirmation.step) {
-                is PairingConfirmation.Step.Confirm ->
-                    "今スキャンした QR コードのコンピューターである場合のみ続行してください。信頼できる Wi-Fi ネットワークまたは Tailnet を使用してください。"
-                PairingConfirmation.Step.EnterCode ->
-                    "PC またはサーバーに表示されているペアリングコードを入力してください："
-                PairingConfirmation.Step.Rescan ->
-                    "アプリが再起動されたため、もう一度 QR コードをスキャンしてください。"
-            }
-        }
-        Text(localizedNotice, style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+        Text(confirmation.localizedNotice(isJa), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
         if (confirmation.customTransportWarning != null) {
             CustomTransportWarningBanner(isJa = isJa)
         }

@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.filterNotNull
 @Composable
 fun QrScannerScreen(onCancel: () -> Unit, validate: (String) -> String?) {
     val environment = LocalCompanion.current
+    val isJa = LocalAppStrings.current.isJa
     val access by environment.camera.access.collectAsState()
     var validationError by remember { mutableStateOf<String?>(null) }
     var cameraFailure by remember { mutableStateOf<String?>(null) }
@@ -75,7 +76,7 @@ fun QrScannerScreen(onCancel: () -> Unit, validate: (String) -> String?) {
                 Text(LocalAppStrings.current.cancel)
             }
             Text(
-                text = "Scan QR Code",
+                text = if (isJa) "QR コードをスキャン" else "Scan QR Code",
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -83,19 +84,30 @@ fun QrScannerScreen(onCancel: () -> Unit, validate: (String) -> String?) {
 
         when {
             cameraFailure != null -> EmptyState(
-                title = "Scanner unavailable",
+                title = if (isJa) "スキャナーを利用できません" else "Scanner unavailable",
                 description = cameraFailure!!,
             )
 
             access == CameraAccess.UNKNOWN -> EmptyState(
-                title = "Requesting camera access…",
-                description = "Allow camera access to scan the pairing QR code shown by OpenMausBot.",
+                title = if (isJa) "カメラへのアクセスを要求中…" else "Requesting camera access…",
+                description = if (isJa) {
+                    "OpenMausBot に表示されるペアリング QR コードをスキャンするには、" +
+                        "カメラへのアクセスを許可してください。"
+                } else {
+                    "Allow camera access to scan the pairing QR code shown by OpenMausBot."
+                },
             )
 
             access == CameraAccess.DENIED -> EmptyState(
-                title = "Camera access needed",
-                description = "Allow camera access to scan the pairing QR code shown by " +
-                    "OpenMausBot, or go back and enter the address and code by hand.",
+                title = if (isJa) "カメラへのアクセスが必要です" else "Camera access needed",
+                description = if (isJa) {
+                    "OpenMausBot に表示されるペアリング QR コードをスキャンするには、" +
+                        "カメラへのアクセスを許可してください。許可しない場合は戻って " +
+                        "アドレスとコードを手動で入力することもできます。"
+                } else {
+                    "Allow camera access to scan the pairing QR code shown by " +
+                        "OpenMausBot, or go back and enter the address and code by hand."
+                },
             ) {
                 Button(onClick = environment.openAppSettings) { Text(if (LocalAppStrings.current.isJa) "設定を開く" else "Open Settings") }
             }
@@ -118,6 +130,7 @@ private fun ScannerSurface(
     onCameraFailure: (String) -> Unit,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isJa = LocalAppStrings.current.isJa
     // A camera reports the same QR on many consecutive frames. One payload is
     // latched at a time; a rejected one re-arms after the message has had time
     // to be read.
@@ -179,10 +192,10 @@ private fun ScannerSurface(
                                     Log.w("PairingScanner", "could not bind the camera", error)
                                 },
                             )
-                            if (!started) onCameraFailure(CAMERA_UNAVAILABLE)
+                            if (!started) onCameraFailure(cameraUnavailable(isJa))
                         } catch (error: Exception) {
                             Log.w("PairingScanner", "camera unavailable", error)
-                            onCameraFailure(CAMERA_UNAVAILABLE)
+                            onCameraFailure(cameraUnavailable(isJa))
                         }
                     },
                     ContextCompat.getMainExecutor(viewContext),
@@ -192,7 +205,11 @@ private fun ScannerSurface(
         )
 
         Text(
-            text = validationError ?: "Point the camera at the QR code on your computer",
+            text = validationError ?: if (isJa) {
+                "コンピューターに表示された QR コードにカメラを向けてください"
+            } else {
+                "Point the camera at the QR code on your computer"
+            },
             style = MaterialTheme.typography.titleSmall,
             textAlign = TextAlign.Center,
             color = if (validationError == null) {
@@ -267,9 +284,13 @@ internal fun <A> CameraLifecycle.startAnalyzing(
     }
 }
 
-private const val CAMERA_UNAVAILABLE =
+private fun cameraUnavailable(isJa: Boolean): String = if (isJa) {
+    "このスマートフォンのカメラを起動できませんでした。カメラアプリで QR コードを読み取るか、" +
+        "アドレスとコードを手動で入力してください。"
+} else {
     "This phone's camera could not be started. Use its Camera app to read the QR code, " +
         "or enter the address and code by hand."
+}
 
 
 private fun bindCamera(
