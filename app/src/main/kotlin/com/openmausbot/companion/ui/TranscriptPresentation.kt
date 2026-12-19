@@ -71,6 +71,8 @@ fun AssistantTurnChip(
     pendingEdit: PendingEdit? = null,
 ) {
     val haptics = rememberHaptics()
+    val strings = LocalAppStrings.current
+    val isJa = strings.isJa
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET)
@@ -78,7 +80,13 @@ fun AssistantTurnChip(
                     onToggle()
                     haptics.play(TactileAction.TOGGLE_ACTIVITY_RUN)
                 }
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                .semantics {
+                    stateDescription = if (isJa) {
+                        if (expanded) "展開済み" else "折りたたみ済み"
+                    } else {
+                        if (expanded) "Expanded" else "Collapsed"
+                    }
+                },
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(
@@ -87,9 +95,6 @@ fun AssistantTurnChip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val strings = LocalAppStrings.current
-                val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
-                    com.openmausbot.companion.storage.AppLanguage.JA
                 Icon(Icons.Filled.Check, contentDescription = null, tint = secondaryTint, modifier = Modifier.size(14.dp))
                 Text(turn.label(isJa), style = MaterialTheme.typography.labelLarge)
                 Text(if (expanded) strings.hideLabel else strings.showLabel, style = MaterialTheme.typography.bodySmall, color = secondaryTint)
@@ -130,8 +135,9 @@ fun AssistantTurnChip(
 @Composable
 fun WebhookMessageBody(content: WebhookMessageContent, selectable: Boolean = false) {
     var expanded by remember(content) { mutableStateOf(false) }
+    val isJa = LocalAppStrings.current.isJa
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Webhook task", style = MaterialTheme.typography.labelMedium, color = BubbleColor.mineText)
+        Text(if (isJa) "Webhook タスク" else "Webhook task", style = MaterialTheme.typography.labelMedium, color = BubbleColor.mineText)
         if (selectable) {
             SelectionContainer {
                 Text(content.task, style = MaterialTheme.typography.bodyLarge, color = BubbleColor.mineText)
@@ -143,10 +149,21 @@ fun WebhookMessageBody(content: WebhookMessageContent, selectable: Boolean = fal
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH_TARGET)
                     .clickable(role = Role.Button) { expanded = !expanded }
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                    .semantics {
+                        stateDescription = if (isJa) {
+                            if (expanded) "展開済み" else "折りたたみ済み"
+                        } else {
+                            if (expanded) "Expanded" else "Collapsed"
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Event payload", style = MaterialTheme.typography.bodyMedium, color = BubbleColor.mineText, modifier = Modifier.weight(1f))
+                Text(
+                    if (isJa) "イベントのペイロード" else "Event payload",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = BubbleColor.mineText,
+                    modifier = Modifier.weight(1f),
+                )
                 Icon(
                     if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                     contentDescription = null, tint = BubbleColor.mineText,

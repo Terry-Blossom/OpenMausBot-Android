@@ -1940,8 +1940,8 @@ private fun LoadedChat(
                 filePreview = null
                 scope.launch(Dispatchers.IO) { filePreviews.dismiss(item) }
             },
-            onShare = { filePreviews.share(item) },
-            onOpen = { filePreviews.openWithSystem(item) },
+            onShare = { filePreviews.share(item, isJa) },
+            onOpen = { filePreviews.openWithSystem(item, isJa) },
         )
     }
 }

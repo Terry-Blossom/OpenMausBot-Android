@@ -180,9 +180,17 @@ fun DiffCard(card: TranscriptCard.Diff, modifier: Modifier = Modifier, isJa: Boo
 
                 if (card.isTruncated) {
                     val label = if (showingAll) {
-                        "Show first ${TranscriptCard.Diff.PREVIEW_LINES} lines"
+                        if (isJa) {
+                            "最初の ${TranscriptCard.Diff.PREVIEW_LINES} 行を表示"
+                        } else {
+                            "Show first ${TranscriptCard.Diff.PREVIEW_LINES} lines"
+                        }
                     } else {
-                        "Show all ${card.lines.size} lines"
+                        if (isJa) {
+                            "全 ${card.lines.size} 行を表示"
+                        } else {
+                            "Show all ${card.lines.size} lines"
+                        }
                     }
                     TextButton(
                         onClick = {
@@ -193,8 +201,11 @@ fun DiffCard(card: TranscriptCard.Diff, modifier: Modifier = Modifier, isJa: Boo
                         // iOS's hint is folded into the name: the reader must not
                         // be left thinking Copy Diff copies the preview.
                         modifier = Modifier.semantics {
-                            contentDescription =
+                            contentDescription = if (isJa) {
+                                "$label。コピーされる差分には常にすべての行が含まれます"
+                            } else {
                                 "$label. The copied diff always includes every line"
+                            }
                         },
                     ) {
                         Text(label, style = MaterialTheme.typography.bodyMedium)
