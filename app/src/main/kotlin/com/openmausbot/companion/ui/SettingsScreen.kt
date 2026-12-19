@@ -73,6 +73,7 @@ import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.SseDiagnostics
 import com.openmausbot.companion.storage.AppLanguage
+import com.openmausbot.companion.storage.AppSkin
 import com.openmausbot.companion.storage.AppThemeMode
 import com.openmausbot.companion.storage.ChatFontSize
 import com.openmausbot.companion.storage.ConnectorToolKind
@@ -384,9 +385,11 @@ fun SettingsScreen(
                 }
             }
 
-            if (matches(strings.chatAndDisplay, strings.activityDetail, strings.quickReplies, strings.showProviderIcons, strings.sendOnlyWithShiftEnter, "chat", "provider", "shift", "enter", "送信")) {
+            if (matches(strings.chatAndDisplay, strings.activityDetail, strings.quickReplies, strings.showProviderIcons, strings.sendOnlyWithShiftEnter, "chat", "provider", "shift", "enter", "theme", "skin", "bubble", "accent", "送信", "テーマ", "スキン", "吹き出し")) {
                 val showProviderIcons by UiPreferences.showProviderIcons.collectAsState()
                 val themeMode by environment.chatPreferences.themeMode.collectAsState()
+                val skin by environment.chatPreferences.skin.collectAsState()
+                val bubbleAccent by environment.chatPreferences.bubbleAccent.collectAsState()
                 val chatFontSize by environment.chatPreferences.chatFontSize.collectAsState()
                 val isJa = language == AppLanguage.JA
                 SettingsSection(strings.chatAndDisplay) {
@@ -402,6 +405,29 @@ fun SettingsScreen(
                             }
                         },
                         onSelect = { environment.chatPreferences.setThemeMode(it) },
+                    )
+                    if (skin != AppSkin.DEFAULT) {
+                        Text(
+                            text = if (isJa) {
+                                "スキンを選ぶとテーマより優先されます。"
+                            } else {
+                                "A chosen skin overrides the theme."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = secondaryTint,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    SkinSelectorRow(
+                        skin = skin,
+                        isJa = isJa,
+                        onSelect = { environment.chatPreferences.setSkin(it) },
+                    )
+                    BubbleAccentSelectorRow(
+                        selected = bubbleAccent,
+                        skin = skin,
+                        isJa = isJa,
+                        onSelect = { environment.chatPreferences.setBubbleAccent(it) },
                     )
                     SegmentedSelectorRow(
                         label = if (isJa) "文字サイズ" else "Text size",

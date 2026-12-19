@@ -18,6 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDirection
 import com.openmausbot.companion.R
+import com.openmausbot.companion.storage.AppSkin
+import com.openmausbot.companion.storage.BubbleAccent
 import com.openmausbot.companion.storage.ChatFontSize
 
 /*
@@ -41,7 +43,7 @@ import com.openmausbot.companion.storage.ChatFontSize
  *
  * surfaceTint matches the surface, so Material's tonal elevation adds no tint.
  */
-private val NeutralDarkColors = darkColorScheme(
+internal val NeutralDarkColors = darkColorScheme(
     primary = Color(0xFFFFFFFF),
     onPrimary = Color(0xFF000000),
     primaryContainer = Color(0xFF2C2C2E),
@@ -81,7 +83,7 @@ private val NeutralDarkColors = darkColorScheme(
 )
 
 /** Light palette matching the PC left-sidebar panel (`#F5F5F5`) and white cards. */
-private val NeutralLightColors = lightColorScheme(
+internal val NeutralLightColors = lightColorScheme(
     primary = Color(0xFF1C1C1C),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFE9E9E9),
@@ -151,7 +153,7 @@ data class StatusColors(
     val bubbleTheirs: Color,
 )
 
-private val LightStatusColors = StatusColors(
+internal val LightStatusColors = StatusColors(
     success = Color(0xFF007A44),
     onSuccess = Color(0xFFFFFFFF),
     successContainer = Color(0xFFDDF5E3),
@@ -173,7 +175,7 @@ private val LightStatusColors = StatusColors(
     bubbleTheirs = Color(0xFFEFEFEF),
 )
 
-private val DarkStatusColors = StatusColors(
+internal val DarkStatusColors = StatusColors(
     success = Color(0xFF38D591),
     onSuccess = Color(0xFF000000),
     successContainer = Color(0xFF123D1E),
@@ -300,14 +302,37 @@ private val ContentDirectedTypography: Typography = Typography().run {
 fun CompanionTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     chatFontSize: ChatFontSize = ChatFontSize.MEDIUM,
+    /**
+     * A PC-derived skin preset (AppSkins.kt). [AppSkin.DEFAULT] keeps the
+     * neutral scheme selected by [darkTheme]; any other value pins its own
+     * light/dark ground and supersedes the System/Light/Dark theme mode.
+     */
+    skin: AppSkin = AppSkin.DEFAULT,
+    /**
+     * Tints the person's own message bubbles with an accent hue over the
+     * resolved ground (BubbleAccents). [BubbleAccent.DEFAULT] keeps the skin's
+     * or neutral theme's `bubbleMine`/`bubbleMineText` pair untouched.
+     */
+    bubbleAccent: BubbleAccent = BubbleAccent.DEFAULT,
     content: @Composable () -> Unit,
 ) {
+    val effectiveDark = AppSkins.resolveDark(darkTheme, skin)
+    val scheme = AppSkins.colorScheme(skin, effectiveDark)
+    val status = AppSkins.statusColors(skin, effectiveDark).let { base ->
+        BubbleAccents.apply(
+            status = base,
+            accent = bubbleAccent,
+            background = scheme.background,
+            ink = scheme.onSurface,
+            dark = effectiveDark,
+        )
+    }
     CompositionLocalProvider(
-        LocalStatusColors provides if (darkTheme) DarkStatusColors else LightStatusColors,
+        LocalStatusColors provides status,
         LocalChatFontSize provides chatFontSize,
     ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) NeutralDarkColors else NeutralLightColors,
+            colorScheme = scheme,
             typography = ContentDirectedTypography,
             content = content,
         )
