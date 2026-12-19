@@ -142,6 +142,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
     val showProviderIcons by UiPreferences.showProviderIcons.collectAsState()
     val state by session.state.collectAsState()
     val connection by session.connection.collectAsState()
+    val connections by session.connections.collectAsState()
     val status by session.status.collectAsState()
     // The same preference the transcript folds by, from the same store: a reader
     // who turned activity off must not still read tool names here.
@@ -243,6 +244,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
     val unsectionedBots = remember(state.bots) { state.unsectionedBots }
     var searchFilter by rememberSaveable { mutableStateOf(SearchFilter.ALL) }
     var plusMenuOpen by remember { mutableStateOf(false) }
+    var showingComputerSwitcher by remember { mutableStateOf(false) }
 
     BackHandler(
         enabled = bar.searchOpen || showingUpdates || showingNewGroup || showingNewSection || managingThreads != null || plusMenuOpen,
@@ -608,6 +610,29 @@ fun RosterScreen(navigator: CompanionNavigator) {
                             )
                         }
                     }
+                    item(key = "tools-files") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { navigator.push(Destination.Files) }
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_attach_file),
+                                contentDescription = null,
+                                tint = secondaryTint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = strings.filesLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 } else {
                     val showsMessages = searchFilter == SearchFilter.ALL || searchFilter == SearchFilter.MESSAGES
                     if (showsMessages && hits.isNotEmpty()) {
@@ -684,6 +709,14 @@ fun RosterScreen(navigator: CompanionNavigator) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (!bar.searchOpen) {
+                    ComputerSwitcherChip(
+                        connection = connection,
+                        connections = connections,
+                        status = status,
+                        onClick = { showingComputerSwitcher = true },
+                    )
+                }
                 TopSearchPill(
                     bar = bar,
                     onBar = { bar = it },
@@ -825,6 +858,18 @@ fun RosterScreen(navigator: CompanionNavigator) {
             },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+        if (showingComputerSwitcher) {
+            ComputerSwitcherSheet(
+                connections = connections,
+                active = connection,
+                status = status,
+                onDismiss = { showingComputerSwitcher = false },
+                onOpenSettings = {
+                    showingComputerSwitcher = false
+                    navigator.push(Destination.Settings)
+                },
+            )
+        }
     }
 
     contextMenuBot?.let { bot ->

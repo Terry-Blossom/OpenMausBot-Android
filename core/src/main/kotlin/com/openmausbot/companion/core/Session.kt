@@ -1590,6 +1590,7 @@ class Session(
         path: String,
         reportError: Boolean = true,
         cacheResult: Boolean = false,
+        entry: String? = null,
     ): DownloadedFile? {
         val activeClient = client ?: run {
             if (reportError) _actionError.value = "This computer is offline."
@@ -1600,10 +1601,10 @@ class Session(
         return try {
             val id = connectionId ?: throw APIError.Transport("This computer is offline.")
             val download = attachmentDownloads.getOrLoad(
-                AttachmentDownloadKey(id, threadId, messageId, path),
+                AttachmentDownloadKey(id, threadId, messageId, path, entry),
                 retainResult = cacheResult,
             ) {
-                activeClient.downloadFile(threadId, messageId, path)
+                activeClient.downloadFile(threadId, messageId, path, entry)
             }
             afterAttachmentDownload()
             currentCoroutineContext().ensureActive()
@@ -1612,6 +1613,46 @@ class Session(
             // the completion race must still never surface old-computer bytes.
             if (_connection.value?.id != id) return null
             download
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: APIError) {
+            if (error.isUnauthorized) {
+                gate.withLock {
+                    if (connectionId != null && _connection.value?.id == connectionId) {
+                        _status.value = Status.Unauthorized
+                    }
+                }
+            }
+            if (reportError) _actionError.value = error.message
+            null
+        } catch (error: Throwable) {
+            if (reportError) _actionError.value = error.message
+            null
+        }
+    }
+
+    /**
+     * List the files in a folder a stored message links, through the same
+     * message-scoped route as [downloadFile]. Null when the path is a file
+     * rather than a folder, or when the computer is offline or refuses it.
+     */
+    suspend fun listMessageFolder(
+        threadId: String,
+        messageId: String,
+        path: String,
+        reportError: Boolean = true,
+    ): MessageFolderListing? {
+        val activeClient = client ?: run {
+            if (reportError) _actionError.value = "This computer is offline."
+            return null
+        }
+        val connectionId = _connection.value?.id
+        if (reportError) _actionError.value = null
+        return try {
+            val id = connectionId ?: throw APIError.Transport("This computer is offline.")
+            val listing = activeClient.listMessageFolder(threadId, messageId, path)
+            if (_connection.value?.id != id) return null
+            listing
         } catch (error: CancellationException) {
             throw error
         } catch (error: APIError) {
