@@ -274,6 +274,11 @@ data class Message(
     val from: Sender? = null,
     /** Present when another bot in the workspace authored this `role == "user"` line. */
     val peerAsk: PeerAsk? = null,
+    /**
+     * The teammate hand-off state the computer tracks on this peer request
+     * row (desktop `handoffLine`). Absent on older computers and non-hand-off rows.
+     */
+    val handoff: HandoffStatus? = null,
     val reactions: List<Reaction>? = null,
     val comm: CommChip? = null,
     val hasImage: Boolean? = null,
@@ -303,6 +308,8 @@ data class Message(
     /** Set when the message or its turn was aborted/cancelled mid-flight. */
     val aborted: Boolean? = null,
     val cancelled: Boolean? = null,
+    /** Done-when criteria a teammate hand-off sent row carries alongside [handoff]. */
+    val doneWhen: String? = null,
 ) {
     @Serializable(with = MessageKindSerializer::class)
     enum class Kind { TEXT, OPTIONS, ACTIVITY, SCREEN, DIGEST, COMPACTION, WIDGET, SECRET, UNKNOWN }
@@ -441,6 +448,12 @@ object ResilientMessageListSerializer : KSerializer<List<Message>> {
         val peerAsk = obj["peerAsk"]?.let { peerEl ->
             runCatching { json.decodeFromJsonElement(PeerAsk.serializer(), peerEl) }.getOrNull()
         }
+        // Hand-off state is presentation metadata: a malformed line is dropped,
+        // never the message (nor its peer envelope above).
+        val handoff = obj["handoff"]?.let { handoffEl ->
+            runCatching { json.decodeFromJsonElement(HandoffStatus.serializer(), handoffEl) }.getOrNull()
+        }
+        val doneWhen = (obj["doneWhen"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         return Message(
             id = id,
             role = role,
@@ -450,6 +463,8 @@ object ResilientMessageListSerializer : KSerializer<List<Message>> {
             parentId = parentId,
             from = from,
             peerAsk = peerAsk,
+            handoff = handoff,
+            doneWhen = doneWhen,
         )
     }
 }
@@ -670,6 +685,8 @@ data class Bot(
     val mainThreadId: String? = null,
     /** The last message the person read in the open thread. */
     val lastReadMessageId: String? = null,
+    /** Current desktops send this spelling on the bot (and task); [waitingOnTeammate] is the older one. */
+    val waitingForTeammates: Boolean? = null,
 )
 
 /** Project only task-local controls; the original fleet record stays profile-global. */
@@ -677,17 +694,19 @@ fun Bot.forTask(requestedThreadId: String): Bot? {
     val task = tasks?.firstOrNull { it.threadId == requestedThreadId }
     if (task == null) return takeIf { threadId == requestedThreadId }
     val selected = threadId == requestedThreadId
+    val waiting = when {
+        task.waitingForTeammates == true || task.waitingOnTeammate == true -> true
+        task.waitingForTeammates == null && task.waitingOnTeammate == null ->
+            if (selected) waitingOnTeammate ?: waitingForTeammates else null
+        else -> false
+    }
     return copy(
         threadId = requestedThreadId,
         modelSelection = task.modelSelection ?: modelSelection,
         busy = task.busy ?: if (selected) busy else false,
         activity = task.activity ?: if (selected) activity else null,
-        waitingOnTeammate = when {
-            task.waitingForTeammates == true || task.waitingOnTeammate == true -> true
-            task.waitingForTeammates == null && task.waitingOnTeammate == null ->
-                if (selected) waitingOnTeammate else null
-            else -> false
-        },
+        waitingOnTeammate = waiting,
+        waitingForTeammates = waiting,
         unread = task.unread ?: if (selected) unread else false,
         lastReadMessageId = task.lastReadMessageId ?: if (selected) lastReadMessageId else null,
         approvalMode = task.approvalMode ?: task.autoApprove?.let { if (it) "auto" else "ask" } ?: approvalMode,

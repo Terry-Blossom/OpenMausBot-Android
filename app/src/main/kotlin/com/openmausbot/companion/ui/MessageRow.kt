@@ -365,6 +365,11 @@ fun MessageRow(
                 openThread = openThread,
                 textSelectable = selectingThis,
             )
+            // The desktop tracks a teammate hand-off on its peer request row:
+            // show its state (claimed/working/waiting on X/done/failed) there.
+            message.handoff?.let { handoff ->
+                HandoffStatusBadge(handoff = handoff)
+            }
             if (selectingThis) {
                 TextButton(onClick = onEndSelecting) {
                     Text(if (LocalAppStrings.current.isJa) "完了" else "Done")

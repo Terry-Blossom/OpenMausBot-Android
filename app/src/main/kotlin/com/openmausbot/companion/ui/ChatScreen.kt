@@ -147,6 +147,7 @@ import com.openmausbot.companion.core.ModelSelection
 import com.openmausbot.companion.core.PendingMessageAttachment
 import com.openmausbot.companion.core.QueuedSend
 import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.TeammateWorkingPolicy
 import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.TranscriptRow
 import com.openmausbot.companion.core.canonicalMainThreadId
@@ -606,6 +607,11 @@ private fun LoadedChat(
     val workingDetails = remember(rawTranscript, state.threadStatuses[threadId], isJa) {
         WorkingSteps.build(rawTranscript, state.threadStatuses[threadId], maxSteps = 12, isJa = isJa)
     }
+    // Issue #53 parity with PC ChatView: `teammatesWorking` shows in the header
+    // only while this chat is not busy, and the bottom teammate block shows for
+    // `waitingForTeammates` or an in-flight peer hand-off on the transcript.
+    val teammatesWorkingStatus = TeammateWorkingPolicy.showsHeaderStatus(chat)
+    val teammatePopup = remember(chat, rawTranscript) { TeammateWorkingPolicy.popup(chat, rawTranscript) }
     val hasMore = state.hasMore[threadId] == true
     var loadingOlder by remember(threadId) { mutableStateOf(false) }
     var olderError by remember(threadId) { mutableStateOf<String?>(null) }
@@ -1575,15 +1581,26 @@ private fun LoadedChat(
 
                 // Quiet while the stream is healthy; one tap to reconnect when
                 // it is not. Sits under the floating header, over the transcript.
-                ConnectionStatusBanner(
+                // The desktop's `chat.teammatesWorking` (this bot's own turn is
+                // done and it waits on a teammate) shares the slot: stacking
+                // them keeps a reconnect bar from covering the status chip.
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(
                             top = (if (bot != null && botTabs.isNotEmpty()) 106.dp else 58.dp) +
                                 if (findOpen) FIND_BAR_CLEARANCE else 0.dp,
                         )
-                        .widthIn(max = contentMaxWidth),
-                )
+                        .widthIn(max = contentMaxWidth)
+                        .zIndex(1.5f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ConnectionStatusBanner(modifier = Modifier.fillMaxWidth())
+                    if (!showRoomFeed && teammatesWorkingStatus) {
+                        TeammatesWorkingChip(isJa = isJa)
+                    }
+                }
 
                 if (findOpen && !showRoomFeed) {
                     ChatFindBar(
@@ -1637,6 +1654,19 @@ private fun LoadedChat(
                 ?: roomChat?.room?.busyBotId?.let { state.bot(it) }
             val onInterruptAction: (() -> Unit)? = interruptTarget?.let { target ->
                 { scope.launch { session.interrupt(target) } }
+            }
+            // The teammate-to-teammate popup block sits directly above the
+            // composer, in the same flow as the working pill so the two never
+            // cover each other or the transcript.
+            teammatePopup?.let { popup ->
+                TeammateWorkingPill(
+                    state = popup,
+                    isJa = isJa,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = contentMaxWidth)
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                )
             }
             if (WorkingPopupPolicy.shouldShow(chat.busy, workingDetails)) {
                 WorkingPopupPill(
