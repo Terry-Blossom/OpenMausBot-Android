@@ -35,6 +35,7 @@ class ServerPairingScreenTest {
 
     @Before
     fun start() {
+        UiPreferences.resetForTesting()
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -61,6 +62,7 @@ class ServerPairingScreenTest {
     @After
     fun stop() {
         scene.session.disconnect()
+        UiPreferences.resetForTesting()
         server.shutdown()
     }
 
@@ -150,6 +152,23 @@ class ServerPairingScreenTest {
         compose.onNodeWithText("Continue").performScrollTo().performClick()
         compose.onNodeWithText("Pair with this computer").assertIsDisplayed()
         compose.onNodeWithText(PairingCopy.CUSTOM_TRANSPORT_WARNING).assertIsDisplayed()
+
+        // Returning from confirmation clears the pasted credential from the manual input (§6).
+        compose.onNodeWithText("Choose a different computer").performScrollTo().performClick()
+        compose.onAllNodesWithText(remoteHttpLink).assertCountEquals(0)
+    }
+
+    @Test
+    fun diagnosticDetailSanitizesControlCharsAndClearsOnCancel() {
+        assertEquals("connection refused", sanitizeDiagnosticDetail("  connection\n\trefused\u0007\u202E  "))
+        failFirstPair = true
+        acceptScan()
+        compose.onNodeWithText("Pair with this computer").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("temporarily unavailable").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Choose a different computer").performScrollTo().performClick()
+        compose.onAllNodesWithText("temporarily unavailable").assertCountEquals(0)
     }
 
     private fun retryAfterRateLimit(manual: Boolean) {

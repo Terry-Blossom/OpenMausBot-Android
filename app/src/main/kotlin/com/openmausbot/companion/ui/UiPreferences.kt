@@ -51,13 +51,22 @@ internal object UiPreferences {
     @Volatile
     private var initialized = false
 
+    @Synchronized
     fun init(context: Context) {
         if (initialized) return
-        initialized = true
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _showProviderIcons.value = prefs.getBoolean(KEY_SHOW_PROVIDER_ICONS, true)
         _callSpeakerOn.value = prefs.getBoolean(KEY_CALL_SPEAKER_ON, false)
         _allowCustomServerTransport.value = prefs.getBoolean(KEY_ALLOW_CUSTOM_SERVER_TRANSPORT, false)
+        initialized = true
+    }
+
+    @Synchronized
+    internal fun resetForTesting() {
+        initialized = false
+        _showProviderIcons.value = true
+        _callSpeakerOn.value = false
+        _allowCustomServerTransport.value = false
     }
 
     fun setShowProviderIcons(context: Context, enabled: Boolean) {

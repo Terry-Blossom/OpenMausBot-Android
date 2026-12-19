@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import com.openmausbot.companion.ui.PairingHandoff
 import com.openmausbot.companion.ui.PairingLink
-import com.openmausbot.companion.ui.UiPreferences
 
 /**
  * The only door `openmausbot://pair?…&token=omb_pair_…` may come through.
@@ -61,12 +60,7 @@ class PairingLinkActivity : Activity() {
             markFinishing = ::finish,
             // Session decides whether the invite may be accepted at all — an
             // already-paired phone rejects it (§6).
-            deliver = { url ->
-                (application as OpenMausApp).session.receivePairingURL(
-                    url,
-                    allowCustomServerTransport = UiPreferences.allowCustomServerTransport.value,
-                )
-            },
+            deliver = { url -> (application as OpenMausApp).session.receivePairingURL(url) },
         )
     }
 }

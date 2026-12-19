@@ -1,7 +1,6 @@
 package com.openmausbot.companion.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,9 +8,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -47,12 +48,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.PairingInvite
 import com.openmausbot.companion.core.PairingRouteError
 import com.openmausbot.companion.core.ServerPairingRetryError
+import com.openmausbot.companion.core.requiresCustomServerTransport
 import com.openmausbot.companion.discovery.DiscoveredService
 import com.openmausbot.companion.discovery.DiscoveryState
 import com.openmausbot.companion.discovery.toConnection
@@ -95,12 +98,16 @@ fun PairingScreen(onCancel: () -> Unit) {
     val secrets = PairingSecrets
     LaunchedEffect(context) { UiPreferences.init(context) }
     val allowCustomInSettings by UiPreferences.allowCustomServerTransport.collectAsState()
+    val language by environment.chatPreferences.language.collectAsState()
+    val isJa = language == AppLanguage.JA
 
-    var manualAddress by rememberSaveable { mutableStateOf("") }
-    var allowCustomUrl by rememberSaveable { mutableStateOf(allowCustomInSettings) }
-    LaunchedEffect(allowCustomInSettings) {
-        if (allowCustomInSettings) allowCustomUrl = true
-    }
+    // Kept in process memory only (not `rememberSaveable`), because users may paste full
+    // pairing URLs containing one-time credentials that must never enter savedInstanceState (§6).
+    var manualAddress by remember { mutableStateOf("") }
+    // Persist only an explicit per-screen checkbox override so Settings changes in either
+    // direction take effect while an explicit user uncheck survives rotation.
+    var allowCustomUrlOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val allowCustomUrl = allowCustomUrlOverride ?: allowCustomInSettings
     // Saved instance state holds the computer and a handle, never a secret. A
     // rotation keeps the same process, so PairingSecrets still has the scanned
     // credential and the typed digits; a restore after the system killed the app
@@ -126,8 +133,7 @@ fun PairingScreen(onCancel: () -> Unit) {
     // attempt is in flight is the secret store's answer, not this flag's —
     // `PairingSecrets` is the one object that can refuse to replace the slot.
     var pairing by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    var failureDetail by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<PairingFailure?>(null) }
     var showingScanner by remember { mutableStateOf(false) }
     // "Looking…" forever is not an answer. After a few seconds with nothing
     // found, say the thing that is almost always true.
@@ -158,7 +164,6 @@ fun PairingScreen(onCancel: () -> Unit) {
         pending = opened
         code = ""
         failure = null
-        failureDetail = null
     }
 
     val invite by session.pairingInvite.collectAsState()
@@ -184,7 +189,7 @@ fun PairingScreen(onCancel: () -> Unit) {
     val actionError by session.actionErrorFlow.collectAsState()
     LaunchedEffect(actionError) {
         val message = actionError ?: return@LaunchedEffect
-        failure = message
+        failure = PairingFailure(message)
         session.actionError = null
     }
 
@@ -208,9 +213,17 @@ fun PairingScreen(onCancel: () -> Unit) {
                     if (!allowCustomInSettings &&
                         PairingInvite.parse(payload, allowCustomServerTransport = true) != null
                     ) {
-                        "This pairing QR uses a custom non-HTTPS address. Enable \"Allow custom server URLs & IPs\" in Settings first if you trust this network."
+                        if (isJa) {
+                            "このペアリング QR はカスタム非 HTTPS アドレスを使用しています。信頼できるネットワークの場合は、先に「設定 → カスタム接続 → 任意の URL / IP を許可（QR・手動入力）」を有効にしてください。"
+                        } else {
+                            "This pairing QR uses a custom non-HTTPS address. Enable \"Allow custom server URLs & IPs\" in Settings first if you trust this network."
+                        }
                     } else {
-                        "That isn't an OpenMausBot pairing QR code."
+                        if (isJa) {
+                            "OpenMausBot のペアリング QR コードではありません。"
+                        } else {
+                            "That isn't an OpenMausBot pairing QR code."
+                        }
                     }
                 } else {
                     // Session decides whether this invite may be accepted at all
@@ -237,7 +250,6 @@ fun PairingScreen(onCancel: () -> Unit) {
         if (!secrets.beginAttempt(selectedHandle)) return
         pairing = true
         failure = null
-        failureDetail = null
         scope.launch {
             try {
                 session.pair(connection, credential, pairRequestId)
@@ -247,12 +259,13 @@ fun PairingScreen(onCancel: () -> Unit) {
                 secrets.clear(selectedHandle)
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                failure = session.actionError ?: error.message ?: "Pairing failed."
-                failureDetail = (error as? ServerPairingRetryError)
+                val primary = session.actionError ?: error.message ?: "Pairing failed."
+                val detail = (error as? ServerPairingRetryError)
                     ?.cause
                     ?.message
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() && it != failure }
+                    ?.let(::sanitizeDiagnosticDetail)
+                    ?.takeIf { it != primary }
+                failure = PairingFailure(primary, detail)
                 session.actionError = null
                 when (pairingFailureDisposition(error, cameFromScanner)) {
                     PairingFailureDisposition.RETAIN_ATTEMPT -> {
@@ -296,8 +309,6 @@ fun PairingScreen(onCancel: () -> Unit) {
             .padding(horizontal = 20.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        val language by environment.chatPreferences.language.collectAsState()
-        val isJa = language == AppLanguage.JA
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -366,12 +377,14 @@ fun PairingScreen(onCancel: () -> Unit) {
                         failure = null
                         val connection = service.toConnection()
                         if (connection == null) {
-                            failure = if (isJa) {
-                                "そのコンピューターからアドレスが返されませんでした。PC 側の「設定 → デバイス」に表示されているアドレスを入力してください。"
-                            } else {
-                                "That computer did not answer with an address. " +
-                                    "Enter the address shown in Phone settings instead."
-                            }
+                            failure = PairingFailure(
+                                if (isJa) {
+                                    "そのコンピューターからアドレスが返されませんでした。PC 側の「設定 → デバイス」に表示されているアドレスを入力してください。"
+                                } else {
+                                    "That computer did not answer with an address. " +
+                                        "Enter the address shown in Phone settings instead."
+                                },
+                            )
                         } else {
                             openPending(connection, fromScan = false)
                         }
@@ -398,43 +411,47 @@ fun PairingScreen(onCancel: () -> Unit) {
                     onAddressChange = {
                         manualAddress = it
                         failure = null
-                        failureDetail = null
                     },
                     allowCustomUrl = allowCustomUrl,
                     onAllowCustomUrlChange = { checked ->
-                        allowCustomUrl = checked
+                        allowCustomUrlOverride = checked
                         failure = null
-                        failureDetail = null
                     },
                     onContinue = {
                         haptics.play(HapticCue.SELECT)
                         failure = null
-                        failureDetail = null
                         val trimmed = manualAddress.trim()
                         val invite = PairingInvite.parse(
                             trimmed,
                             allowCustomServerTransport = allowCustomUrl,
                         )
                         if (invite != null) {
-                            openPending(
-                                connection = invite.connection,
-                                fromScan = true,
-                                credential = invite.credential,
+                            // Clear immediately so the credential does not linger in the field
+                            // and route through Session so spent-credential checks and inviteLock
+                            // apply identically to QR scans and deep links (§6).
+                            manualAddress = ""
+                            session.receivePairingURL(
+                                trimmed,
+                                allowCustomServerTransport = allowCustomUrl,
                             )
                         } else if (!allowCustomUrl &&
                             PairingInvite.parse(trimmed, allowCustomServerTransport = true) != null
                         ) {
-                            failure = if (isJa) {
-                                "リモートアドレスでの HTTP はデフォルトでブロックされています。https:// を使うか、信頼できるネットワークの場合は上の「任意の URL / IP を許可する」にチェックを入れてください。"
-                            } else {
-                                "HTTP is blocked for remote addresses by default. Use https://, or check \"Allow any custom URL or IP\" above if you trust this network."
-                            }
+                            failure = PairingFailure(
+                                if (isJa) {
+                                    "リモートアドレスでの HTTP はデフォルトでブロックされています。https:// を使うか、信頼できるネットワークの場合は上の「任意の URL / IP を許可する」にチェックを入れてください。"
+                                } else {
+                                    "HTTP is blocked for remote addresses by default. Use https://, or check \"Allow any custom URL or IP\" above if you trust this network."
+                                },
+                            )
                         } else {
                             val connection = Connection.parse(trimmed)
                             if (connection == null) {
-                                failure = AddressEdit.INVALID
+                                failure = PairingFailure(
+                                    if (isJa) "有効なアドレスを入力してください。" else AddressEdit.INVALID,
+                                )
                             } else {
-                                val configured = if (allowCustomUrl) {
+                                val configured = if (allowCustomUrl && connection.requiresCustomServerTransport) {
                                     connection.copy(allowCustomServerTransport = true)
                                 } else {
                                     connection
@@ -447,15 +464,21 @@ fun PairingScreen(onCancel: () -> Unit) {
             }
         }
 
-        failure?.let {
+        failure?.let { currentFailure ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                failureDetail?.let { detail ->
+                Text(
+                    text = currentFailure.message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                currentFailure.detail?.let { detail ->
                     Text(
                         text = detail,
                         color = secondaryTint,
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -665,6 +688,27 @@ private fun ManualSection(
     }
 }
 
+private data class PairingFailure(
+    val message: String,
+    val detail: String? = null,
+)
+
+/** Strip control/bidi characters, collapse whitespace, and cap diagnostic detail length. */
+internal fun sanitizeDiagnosticDetail(raw: String): String? = raw
+    .map { ch ->
+        when {
+            ch == '\n' || ch == '\r' || ch == '\t' -> ' '
+            ch.isISOControl() || Character.getType(ch) == Character.FORMAT.toInt() -> null
+            else -> ch
+        }
+    }
+    .filterNotNull()
+    .joinToString("")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+    .take(200)
+    .takeIf { it.isNotEmpty() }
+
 @Composable
 internal fun CustomTransportOptInRow(
     isJa: Boolean,
@@ -675,11 +719,16 @@ internal fun CustomTransportOptInRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = MIN_TOUCH_TARGET)
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(role = Role.Checkbox) { onCheckedChange(!checked) }
-                .padding(vertical = 4.dp),
+                .toggleable(
+                    value = checked,
+                    role = Role.Checkbox,
+                    onValueChange = onCheckedChange,
+                )
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Checkbox(
                 checked = checked,

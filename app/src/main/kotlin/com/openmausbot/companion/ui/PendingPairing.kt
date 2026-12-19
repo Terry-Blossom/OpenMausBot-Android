@@ -344,7 +344,11 @@ internal data class PairingConfirmation(
 
     /** Shown whenever the user explicitly opted into a custom / non-HTTPS server transport. */
     val customTransportWarning: String?
-        get() = if (allowCustomServerTransport && !usesHttps) PairingCopy.CUSTOM_TRANSPORT_WARNING else null
+        get() = if (step != Step.Rescan && allowCustomServerTransport && !usesHttps) {
+            PairingCopy.CUSTOM_TRANSPORT_WARNING
+        } else {
+            null
+        }
 
     companion object {
         fun of(

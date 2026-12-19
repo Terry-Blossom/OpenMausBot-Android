@@ -68,4 +68,19 @@ class ServerPairingTest {
             assertNull(PairingInvite.parse(bad, allowCustomServerTransport = true), bad)
         }
     }
+
+    @Test
+    fun customServerTransportOptInDoesNotOverStampDefaultSafeOrCompanionLinks() {
+        for (safe in listOf(
+            "https://mini.example:8443/pair#code=ABCD-EFGH-JKLM",
+            "http://192.168.1.20:8799/pair#code=ABCD-EFGH-JKLM",
+            "http://mini.tail.ts.net:8799/pair#code=ABCD-EFGH-JKLM",
+            "openmausbot://pair?address=192.168.1.9:8810&code=123456",
+        )) {
+            val invite = assertNotNull(PairingInvite.parse(safe, allowCustomServerTransport = true), safe)
+            assertEquals(false, invite.connection.allowCustomServerTransport, "should not stamp $safe")
+        }
+        // Invalid IPv4 octet must be rejected without triggering DNS when opt-in is off.
+        assertNull(PairingInvite.parse("http://192.168.1.999:8799/pair#code=ABCD-EFGH-JKLM"))
+    }
 }

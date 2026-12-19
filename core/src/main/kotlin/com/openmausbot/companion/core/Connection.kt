@@ -141,13 +141,16 @@ data class Connection(
         } else {
             emptySet()
         }
-        val policy = copy(
+        val basePolicy = copy(
             host = selected.host,
             port = selected.port,
             activeEndpoint = selected,
             allowedRouteKinds = kinds,
             allowedLocalRouteURLs = localURLs,
-            allowCustomServerTransport = allowCustomServerTransport,
+            allowCustomServerTransport = false,
+        )
+        val policy = basePolicy.copy(
+            allowCustomServerTransport = allowCustomServerTransport && !basePolicy.serverTransportAllowed,
         )
         return policy.copy(
             endpoints = (listOf(selected) + policy.endpointsAllowedByRoutePolicy(previousEndpoints)
@@ -415,10 +418,6 @@ data class PairingInvite(val connection: Connection, val credential: String) {
                 connection = connection.copy(endpoints = endpoints).dialing(endpoints.first())
             }
 
-            if (allowCustomServerTransport) {
-                connection = connection.copy(allowCustomServerTransport = true)
-            }
-
             return PairingInvite(connection.establishingRoutePolicyFromInvite(), credential)
         }
 
@@ -450,10 +449,14 @@ data class PairingInvite(val connection: Connection, val credential: String) {
                 if (values.put(name, value) != null) return null
             }
             val code = normalizedServerCode(values["code"] ?: return null) ?: return null
-            val connection = Connection.parse("${url.scheme}://${url.rawAuthority}")
-                ?.copy(allowCustomServerTransport = allowCustomServerTransport)
-                ?: return null
-            if (!connection.serverTransportAllowed) return null
+            val base = Connection.parse("${url.scheme}://${url.rawAuthority}") ?: return null
+            val needsCustom = !base.serverTransportAllowed
+            if (needsCustom && !allowCustomServerTransport) return null
+            val connection = if (needsCustom) {
+                base.copy(allowCustomServerTransport = true)
+            } else {
+                base
+            }
             return PairingInvite(connection.establishingRoutePolicyFromInvite(), code)
         }
 
