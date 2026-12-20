@@ -257,6 +257,12 @@ dependencies {
     implementation("androidx.camera:camera-view:1.5.0")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
 
+    // Wear OS connection-info auto-sync (Data Layer). The phone publishes the
+    // active connection to the Wear companion, which shares the same
+    // applicationId and signing key; see docs/WEAR_SYNC.md. Keep rules for
+    // com.google.android.gms.** already live in proguard-rules.pro.
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.2.21")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testImplementation("junit:junit:4.13.2")

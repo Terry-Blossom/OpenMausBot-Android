@@ -13,6 +13,7 @@ import com.openmausbot.companion.connector.DeviceToolDispatcher
 import com.openmausbot.companion.connector.PhoneJobCoordinator
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.SseDiagnostics
+import com.openmausbot.companion.core.TokenStore
 import com.openmausbot.companion.discovery.NsdDiscovery
 import com.openmausbot.companion.lifecycle.AlwaysOnConnectionService
 import com.openmausbot.companion.lifecycle.AlwaysOnConnectionState
@@ -30,12 +31,15 @@ import com.openmausbot.companion.storage.KeystoreTokenStore
 import com.openmausbot.companion.ui.FilePreviews
 import com.openmausbot.companion.ui.MessageBitmapCache
 import com.openmausbot.companion.ui.UiPreferences
+import com.openmausbot.companion.wear.WearConnectionPublisher
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -53,6 +57,19 @@ class OpenMausApp : Application() {
 
     lateinit var session: Session
         private set
+
+    /**
+     * The one token store shared by [Session] and the Wear OS sync service, so
+     * a watch request reads the exact token the active connection was paired
+     * with instead of opening a second encrypted store.
+     */
+    internal lateinit var tokenStore: TokenStore
+        private set
+
+    /** Phone-side publisher for the Wear OS connection-info DataItem. */
+    internal lateinit var wearConnectionPublisher: WearConnectionPublisher
+        private set
+
     lateinit var notifications: LocalNotificationPoster
         private set
     lateinit var discovery: NsdDiscovery
@@ -118,16 +135,19 @@ class OpenMausApp : Application() {
                 ?.takeIf { it.isNotBlank() }
                 ?: android.os.Build.MODEL
         }
+        val tokens = KeystoreTokenStore(this)
+        tokenStore = tokens
         session = Session(
             scope = appScope,
             connectionStore = DataStoreConnectionStore(this),
-            tokenStore = KeystoreTokenStore(this),
+            tokenStore = tokens,
             onboardingStore = onboarding,
             deviceNameProvider = deviceNameProvider,
             notificationSink = notifications,
             networkAvailable = networkAvailable,
             deviceToolHandler = deviceToolDispatcher::dispatch,
         )
+        wearConnectionPublisher = WearConnectionPublisher(this)
         phoneJobCoordinator = PhoneJobCoordinator.forSession(
             scope = appScope,
             session = session,
@@ -200,6 +220,42 @@ class OpenMausApp : Application() {
             session.connection.collect { connection ->
                 if (alwaysOn.enabled.value && connection != null) {
                     AlwaysOnConnectionService.start(this@OpenMausApp)
+                }
+            }
+        }
+
+        // Wear OS connection-info sync. Waiting for the launch-time restore
+        // avoids a transient null connection clearing a paired watch's item.
+        // A null connection or an Unpaired session clears the phone-published
+        // DataItem; otherwise the shared token store supplies the token and
+        // the publisher skips writes when the content fingerprint is unchanged.
+        appScope.launch {
+            try {
+                session.awaitRestored()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Restore reports its own failures; nothing is syncable yet.
+            }
+            combine(session.connection, session.status) { connection, status ->
+                connection to (status is Session.Status.Unpaired)
+            }.collect { (connection, unpaired) ->
+                try {
+                    if (connection == null || unpaired) {
+                        wearConnectionPublisher.clear()
+                    } else {
+                        when (val stored = tokenStore.read(connection.id)) {
+                            is TokenStore.ReadResult.Found ->
+                                wearConnectionPublisher.publish(connection, stored.token)
+                            TokenStore.ReadResult.Missing,
+                            is TokenStore.ReadResult.Unavailable,
+                            -> Unit
+                        }
+                    }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    // Keep the collector alive; a later session change retries.
                 }
             }
         }
