@@ -1,12 +1,28 @@
 package com.openmausbot.companion.ui
 
+import android.net.nsd.NsdManager
+import com.openmausbot.companion.audio.VoiceNoteController
+import com.openmausbot.companion.audio.VoiceNoteErrorCode
+import com.openmausbot.companion.audio.VoiceNotePlaybackError
+import com.openmausbot.companion.audio.VoicePreviewController
+import com.openmausbot.companion.audio.VoicePreviewErrorCode
+import com.openmausbot.companion.avatar.AvatarImageErrorCode
+import com.openmausbot.companion.avatar.AvatarImageRules
+import com.openmausbot.companion.avatar.PreparedAvatar
+import com.openmausbot.companion.browser.CloudDesktopBrowserErrorCode
 import com.openmausbot.companion.core.APIError
+import com.openmausbot.companion.core.ActivityDetail
+import com.openmausbot.companion.core.AttachmentPolicy
+import com.openmausbot.companion.core.AttachmentPolicyErrorCode
+import com.openmausbot.companion.core.AttachmentPolicyException
 import com.openmausbot.companion.core.AvatarCrop
 import com.openmausbot.companion.core.CompanionEndpoint
 import com.openmausbot.companion.core.CompanionEndpointKind
 import com.openmausbot.companion.core.ConfigFlag
 import com.openmausbot.companion.core.ConfigStatus
 import com.openmausbot.companion.core.Connection
+import com.openmausbot.companion.core.ConnectionAdvice
+import com.openmausbot.companion.core.ConnectionFailure
 import com.openmausbot.companion.core.Fleet
 import com.openmausbot.companion.core.Instance
 import com.openmausbot.companion.core.Message
@@ -14,11 +30,27 @@ import com.openmausbot.companion.core.MessageDestination
 import com.openmausbot.companion.core.ModelCatalog
 import com.openmausbot.companion.core.ModelOption
 import com.openmausbot.companion.core.OptionCard
+import com.openmausbot.companion.core.PendingMessageAttachment
 import com.openmausbot.companion.core.ProviderSnapshot
+import com.openmausbot.companion.core.QuickReply
 import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.TokenStore
+import com.openmausbot.companion.core.UserErrorCode
+import com.openmausbot.companion.core.localizeCoreMessage
+import com.openmausbot.companion.dictation.DictationErrorCode
+import com.openmausbot.companion.dictation.SpeechDictation
+import com.openmausbot.companion.discovery.DiscoveryErrorCode
+import com.openmausbot.companion.discovery.DiscoveryRetry
+import com.openmausbot.companion.discovery.DiscoveryState
+import com.openmausbot.companion.sharing.TranscriptShareErrorCode
+import com.openmausbot.companion.sharing.TranscriptShareFailure
+import com.openmausbot.companion.storage.KeystoreErrorCode
+import com.openmausbot.companion.storage.TokenStoreException
+import com.openmausbot.companion.storage.localizedKeystoreError
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -831,6 +863,234 @@ class LocalizationRegressionTest {
                     "$name still contains an unguarded literal (missing isJa branch?): $literal",
                 )
             }
+        }
+    }
+
+    // ---- Batch D: non-UI :app typed error codes ----------------------------
+
+    @Test
+    fun `non-UI app error codes preserve English defaults and return Japanese`() {
+        // NsdDiscovery
+        assertEquals(DiscoveryRetry.RETRYING, DiscoveryRetry.retrying(false))
+        assertBoth(DiscoveryRetry.RETRYING, DiscoveryRetry.retrying(true), "discovery retry")
+        assertEquals(DiscoveryErrorCode.INTERNAL_ERROR, DiscoveryErrorCode.fromErrorCode(NsdManager.FAILURE_INTERNAL_ERROR))
+        assertEquals(DiscoveryErrorCode.MAX_LIMIT_EXHAUSTED, DiscoveryErrorCode.fromErrorCode(NsdManager.FAILURE_MAX_LIMIT))
+        assertEquals(DiscoveryErrorCode.PERMISSION_DENIED, DiscoveryErrorCode.fromErrorCode(NsdManager.FAILURE_ALREADY_ACTIVE))
+        for (code in DiscoveryErrorCode.entries) {
+            assertBoth(code.message(false), code.message(true), "discovery $code")
+            assertEquals(code, DiscoveryErrorCode.fromMessage(code.message(false)))
+            assertEquals(code.message(true), DiscoveryErrorCode.localize(code.message(false), isJa = true))
+        }
+        val active = DiscoveryState.Active(
+            browsing = false,
+            found = emptyList(),
+            failure = DiscoveryErrorCode.PERMISSION_DENIED.message(false),
+            failureCode = DiscoveryErrorCode.PERMISSION_DENIED,
+        )
+        assertEquals(DiscoveryErrorCode.PERMISSION_DENIED.message(false), active.localizedFailure(false))
+        assertEquals(DiscoveryErrorCode.PERMISSION_DENIED.message(true), active.localizedFailure(true))
+        val customDiscovery = DiscoveryState.Active(browsing = false, found = emptyList(), failure = "custom detail")
+        assertEquals("custom detail", customDiscovery.localizedFailure(true))
+
+        // SpeechDictation
+        assertEquals(SpeechDictation.MIC_DENIED_MESSAGE, DictationErrorCode.MIC_DENIED.message(false))
+        assertEquals(SpeechDictation.NO_RECOGNIZER_MESSAGE, DictationErrorCode.NO_RECOGNIZER.message(false))
+        assertEquals(SpeechDictation.START_FAILED_MESSAGE, DictationErrorCode.START_FAILED.message(false))
+        assertEquals(SpeechDictation.TRANSCRIBE_FAILED_MESSAGE, DictationErrorCode.TRANSCRIBE_FAILED.message(false))
+        for (code in DictationErrorCode.entries) {
+            assertBoth(code.message(false), code.message(true), "dictation $code")
+            assertEquals(code, DictationErrorCode.fromMessage(code.message(false)))
+            assertEquals(code.message(true), DictationErrorCode.localize(code.message(false), isJa = true))
+        }
+        assertEquals("other", DictationErrorCode.localize("other", isJa = true))
+
+        // KeystoreTokenStore
+        for (code in KeystoreErrorCode.entries) {
+            assertBoth(code.message(false), code.message(true), "keystore $code")
+        }
+        val unavailable = TokenStore.ReadResult.Unavailable(
+            locked = true,
+            message = KeystoreErrorCode.SECURE_STORAGE_UNAVAILABLE.message(false),
+            errorCode = UserErrorCode.TOKEN_STORE_UNAVAILABLE,
+        )
+        assertEquals(KeystoreErrorCode.SECURE_STORAGE_UNAVAILABLE.message(false), localizedKeystoreError(unavailable, false))
+        assertEquals(KeystoreErrorCode.SECURE_STORAGE_LOCKED.message(true), localizedKeystoreError(unavailable, true))
+        assertEquals(UserErrorCode.TOKEN_STORE_UNAVAILABLE.message(true), unavailable.localizedMessage(true))
+        val writeFailure = TokenStoreException(
+            locked = false,
+            cause = IllegalStateException(KeystoreErrorCode.TOKEN_WRITE_FAILED.message(false)),
+        )
+        assertEquals(KeystoreErrorCode.TOKEN_WRITE_FAILED, writeFailure.errorCode)
+        assertEquals("The device token write did not land.", writeFailure.localizedMessage(false))
+        assertJapanese(writeFailure.localizedMessage(true), "token write failure")
+        val customStore = TokenStore.ReadResult.Unavailable(locked = true, message = "keystore is locked")
+        assertEquals("keystore is locked", localizedKeystoreError(customStore, true))
+
+        // TranscriptSharing
+        val prepareEn = TranscriptShareErrorCode.PREPARE_FAILED.message(false)
+        assertEquals("Could not prepare the transcript for sharing.", prepareEn)
+        assertBoth(prepareEn, TranscriptShareErrorCode.localize(prepareEn, isJa = true), "transcript prepare")
+        val shareEn = TranscriptShareErrorCode.SHARE_FAILED.format("IOException", isJa = false)
+        assertEquals("Could not share the transcript: IOException", shareEn)
+        val shareJa = TranscriptShareErrorCode.localize(shareEn, isJa = true)
+        assertBoth(shareEn, shareJa, "transcript share")
+        assertTrue(shareJa.contains("IOException"), "detail must survive translation: $shareJa")
+        assertEquals(
+            TranscriptShareErrorCode.SHARE_FAILED.format("boom", isJa = true),
+            TranscriptShareFailure(TranscriptShareErrorCode.SHARE_FAILED, "boom").message(true),
+        )
+
+        // AvatarImageRules
+        assertEquals(AvatarImageRules.TYPE_ERROR, AvatarImageErrorCode.INVALID_TYPE.message(false))
+        assertEquals(AvatarImageRules.SIZE_ERROR, AvatarImageErrorCode.TOO_LARGE.message(false))
+        val typeRejected = PreparedAvatar.Rejected(AvatarImageRules.TYPE_ERROR)
+        val sizeRejected = PreparedAvatar.Rejected(AvatarImageRules.SIZE_ERROR)
+        assertEquals(AvatarImageErrorCode.INVALID_TYPE, typeRejected.code)
+        assertEquals(AvatarImageErrorCode.TOO_LARGE, sizeRejected.code)
+        assertBoth(AvatarImageRules.TYPE_ERROR, typeRejected.localizedMessage(true), "avatar type")
+        assertBoth(AvatarImageRules.SIZE_ERROR, sizeRejected.localizedMessage(true), "avatar size")
+
+        // VoiceNotePlayer & VoicePreviewPlayer
+        assertEquals(VoiceNoteController.PLAYBACK_ERROR, VoiceNoteController.localizedPlaybackError(false))
+        assertBoth(VoiceNoteController.PLAYBACK_ERROR, VoiceNoteController.localizedPlaybackError(true), "voice note")
+        assertEquals(VoiceNoteErrorCode.PLAYBACK_FAILED, VoiceNotePlaybackError("k").code)
+        assertBoth(VoiceNoteController.PLAYBACK_ERROR, VoiceNotePlaybackError("k").localizedMessage(true), "voice note error")
+        assertEquals(VoicePreviewController.PLAYBACK_ERROR, VoicePreviewController.localizedPlaybackError(false))
+        assertBoth(VoicePreviewController.PLAYBACK_ERROR, VoicePreviewController.localizedPlaybackError(true), "voice preview")
+        assertEquals(
+            VoicePreviewErrorCode.PLAYBACK_FAILED.message(true),
+            VoicePreviewErrorCode.localize(VoicePreviewController.PLAYBACK_ERROR, isJa = true),
+        )
+
+        // CloudDesktopBrowser
+        val browserEn = CloudDesktopBrowserErrorCode.NO_BROWSER.message(false)
+        assertEquals("This phone has no browser available to open the cloud desktop.", browserEn)
+        assertBoth(browserEn, CloudDesktopBrowserErrorCode.localize(browserEn, isJa = true), "cloud desktop browser")
+    }
+
+    // ---- Batch D: :core typed error codes & preferences --------------------
+
+    @Test
+    fun `core user error codes localizeConnectionAdvice APIError attachments and preferences`() {
+        for (code in UserErrorCode.entries) {
+            assertBoth(code.message(false), code.message(true), "UserErrorCode.$code")
+        }
+
+        // Failover ConnectionAdvice
+        val dnsEn = ConnectionAdvice.message(ConnectionFailure.CANNOT_FIND_HOST, "mac.ts.net", 8810, tryingNext = "192.168.1.2")
+        val dnsJa = ConnectionAdvice.message(ConnectionFailure.CANNOT_FIND_HOST, "mac.ts.net", 8810, tryingNext = "192.168.1.2", isJa = true)
+        assertBoth(dnsEn, dnsJa, "dns advice")
+        assertTrue(dnsJa.contains("mac.ts.net"))
+        assertTrue(dnsJa.contains("192.168.1.2"))
+        assertEquals(dnsJa, localizeCoreMessage(dnsEn, isJa = true))
+        assertEquals(dnsEn, localizeCoreMessage(dnsEn, isJa = false))
+
+        val refusedEn = ConnectionAdvice.message(ConnectionFailure.CANNOT_CONNECT_TO_HOST, "10.0.0.2", 8810)
+        val refusedJa = ConnectionAdvice.message(ConnectionFailure.CANNOT_CONNECT_TO_HOST, "10.0.0.2", 8810, isJa = true)
+        assertBoth(refusedEn, refusedJa, "refused advice")
+        assertTrue(refusedJa.contains("8810"))
+        assertEquals(refusedJa, localizeCoreMessage(refusedEn, isJa = true))
+
+        val gatewayEn = ConnectionAdvice.message(502, "https://mac.example", tryingNext = "tail.ts.net")
+        val gatewayJa = ConnectionAdvice.message(502, "https://mac.example", tryingNext = "tail.ts.net", isJa = true)
+        assertBoth(gatewayEn, gatewayJa, "gateway advice")
+        assertTrue(gatewayJa.contains("502"))
+        assertTrue(gatewayJa.contains("tail.ts.net"))
+        assertEquals(gatewayJa, localizeCoreMessage(gatewayEn, isJa = true))
+
+        assertEquals(UserErrorCode.NOT_CONNECTED_TO_INTERNET, ConnectionAdvice.errorCode(ConnectionFailure.NOT_CONNECTED_TO_INTERNET))
+        assertEquals(UserErrorCode.GATEWAY_UNAVAILABLE, ConnectionAdvice.errorCode(APIError.Status(503)))
+
+        // APIError
+        for (status in listOf(401, 403, 404, 409, 500)) {
+            val err = APIError.Status(status)
+            assertEquals(UserErrorCode.fromHttpStatus(status), err.errorCode)
+            assertBoth(err.localizedError(false), err.localizedError(true), "HTTP $status")
+            assertEquals(err.localizedError(true), localizeCoreMessage(err.message.orEmpty(), isJa = true))
+        }
+        val serverMsg = APIError.Status(409, serverMessage = "Custom server text")
+        assertNull(serverMsg.errorCode)
+        assertEquals("Custom server text", serverMsg.localizedError(true))
+        assertEquals(UserErrorCode.API_BAD_URL, APIError.BadUrl.errorCode)
+        assertBoth(APIError.BadUrl.localizedError(false), APIError.BadUrl.localizedError(true), "BadUrl")
+
+        // SSE & ServerTransport
+        assertBoth(
+            UserErrorCode.SSE_EMPTY_STREAM.message(false),
+            localizeCoreMessage(UserErrorCode.SSE_EMPTY_STREAM.message(false), true),
+            "SSE empty stream",
+        )
+        assertBoth(
+            UserErrorCode.SERVER_TRANSPORT_BLOCKED.message(false),
+            localizeCoreMessage(UserErrorCode.SERVER_TRANSPORT_BLOCKED.message(false), true),
+            "server transport blocked",
+        )
+        assertEquals("Unknown server error", localizeCoreMessage("Unknown server error", true))
+
+        // AttachmentPolicy
+        val exType = assertFailsWith<AttachmentPolicyException> {
+            AttachmentPolicy.validate(
+                listOf(PendingMessageAttachment(data = byteArrayOf(1), name = "archive.zip", mime = "application/zip", kind = PendingMessageAttachment.Kind.FILE)),
+            )
+        }
+        assertEquals(AttachmentPolicyErrorCode.UNSUPPORTED_TYPE, exType.errorCode)
+        assertBoth(exType.localizedError(false), exType.localizedError(true), "unsupported attachment")
+        assertTrue(exType.localizedError(true).contains("archive.zip"))
+        assertEquals(exType.localizedError(true), localizeCoreMessage(exType.message.orEmpty(), true))
+
+        val exSize = assertFailsWith<AttachmentPolicyException> {
+            AttachmentPolicy.validate(
+                listOf(PendingMessageAttachment(data = ByteArray(AttachmentPolicy.MAXIMUM_IMAGE_BYTES + 1), name = "huge.png", mime = "image/png", kind = PendingMessageAttachment.Kind.IMAGE)),
+            )
+        }
+        assertEquals(AttachmentPolicyErrorCode.ITEM_TOO_LARGE, exSize.errorCode)
+        assertBoth(exSize.localizedError(false), exSize.localizedError(true), "oversized attachment")
+        assertTrue(exSize.localizedError(true).contains("huge.png"))
+        assertTrue(exSize.localizedError(true).contains("10"))
+        assertEquals(exSize.localizedError(true), localizeCoreMessage(exSize.message.orEmpty(), true))
+
+        // ActivityDetail & QuickReply
+        for (detail in ActivityDetail.entries) {
+            assertEquals(detail.label, detail.localizedLabel(false))
+            assertEquals(detail.caption, detail.localizedCaption(false))
+            assertBoth(detail.label, detail.localizedLabel(true), "ActivityDetail.$detail label")
+            assertBoth(detail.caption, detail.localizedCaption(true), "ActivityDetail.$detail caption")
+        }
+        val defaultRepliesEn = QuickReply.defaults(false)
+        val defaultRepliesJa = QuickReply.defaults(true)
+        assertEquals(QuickReply.DEFAULTS, defaultRepliesEn)
+        assertEquals(defaultRepliesEn.map { it.id }, defaultRepliesJa.map { it.id })
+        QuickReply.DEFAULTS.forEachIndexed { index, reply ->
+            assertEquals(reply.title, reply.localizedTitle(false))
+            assertEquals(reply.prompt, reply.localizedPrompt(false))
+            assertBoth(reply.title, reply.localizedTitle(true), "QuickReply ${reply.id} title")
+            assertBoth(reply.prompt, reply.localizedPrompt(true), "QuickReply ${reply.id} prompt")
+            assertEquals(reply.localizedTitle(true), defaultRepliesJa[index].title)
+            assertEquals(reply.localizedPrompt(true), defaultRepliesJa[index].prompt)
+        }
+        val customized = QuickReply.DEFAULTS.first().copy(title = "My custom diff", prompt = "Custom prompt")
+        assertEquals("My custom diff", customized.localizedTitle(true))
+        assertEquals("Custom prompt", customized.localizedPrompt(true))
+    }
+
+    @Test
+    fun `AgentProfileSheet effort fallback is localized and device tool protocol stays English`() {
+        val mainDir = listOf(
+            File("src/main/kotlin/com/openmausbot/companion"),
+            File("app/src/main/kotlin/com/openmausbot/companion"),
+        ).firstOrNull { it.isDirectory } ?: return
+
+        val profile = File(mainDir, "ui/AgentProfileSheet.kt").readText()
+        assertFalse(profile.contains("?: \"Medium\""), "AgentProfileSheet should use ModelRules.defaultEffortDisplay(isJa)")
+        assertFalse(profile.contains("ModelRules.effortLabel(it)"), "AgentProfileSheet should pass isJa to ModelRules.effortLabel")
+
+        // Device tool errors are protocol strings sent back to the bot/server and stay English.
+        val hasJa: (String) -> Boolean = { text ->
+            text.any { ch -> ch in '\u3040'..'\u30FF' || ch in '\u4E00'..'\u9FFF' }
+        }
+        for (name in listOf("connector/DeviceToolDispatcher.kt", "connector/AndroidDeviceTools.kt")) {
+            val source = File(mainDir, name).readText()
+            assertFalse(hasJa(source), "$name contains Japanese characters; protocol errors must stay English")
         }
     }
 }

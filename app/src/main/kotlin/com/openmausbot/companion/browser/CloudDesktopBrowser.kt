@@ -23,12 +23,38 @@ import java.net.URI
  * kept nowhere: not in saved state, not in a field, not in a log. It is minted
  * per join, so the next one asks the harness again.
  */
+enum class CloudDesktopBrowserErrorCode {
+    NO_BROWSER,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        NO_BROWSER -> if (isJa) {
+            "このスマートフォンにはクラウドデスクトップを開けるブラウザーがありません。"
+        } else {
+            "This phone has no browser available to open the cloud desktop."
+        }
+    }
+
+    companion object {
+        fun fromMessage(message: String): CloudDesktopBrowserErrorCode? =
+            entries.firstOrNull { it.message(isJa = false) == message }
+
+        fun localize(message: String, isJa: Boolean): String =
+            if (!isJa) message else fromMessage(message)?.message(isJa = true) ?: message
+    }
+}
+
 class CloudDesktopBrowser(private val context: Context) {
 
     /**
      * @return null on success, or a human-readable reason nothing opened.
      */
-    fun open(url: URI): String? = try {
+    fun open(url: URI): String? = openWithError(url)?.message(isJa = false)
+
+    fun openLocalized(url: URI, isJa: Boolean = false): String? =
+        openWithError(url)?.message(isJa)
+
+    fun openWithError(url: URI): CloudDesktopBrowserErrorCode? = try {
         CustomTabsIntent.Builder()
             .setShowTitle(true)
             .setUrlBarHidingEnabled(true)
@@ -39,6 +65,6 @@ class CloudDesktopBrowser(private val context: Context) {
         // No browser at all, or one that refused the launch. Custom Tabs already
         // falls back to a plain browser Intent on its own, so reaching here means
         // there is nothing on the device that can show a web page.
-        "This phone has no browser available to open the cloud desktop."
+        CloudDesktopBrowserErrorCode.NO_BROWSER
     }
 }

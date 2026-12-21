@@ -3,6 +3,7 @@ package com.openmausbot.companion.update
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
@@ -209,7 +210,7 @@ class GitHubReleaseApiTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody(ReleaseFixtures.latestJson))
         val url = server.url("/repos/Terry-Blossom/OpenMausBot-Android/releases/latest").toString()
 
-        val body = GitHubReleaseApi.fetchText(client, url)
+        val body = GitHubReleaseApi.fetchText(client, url, validateUrl = { true })
 
         assertEquals(ReleaseFixtures.latestJson, body)
         val recorded = server.takeRequest()
@@ -224,7 +225,7 @@ class GitHubReleaseApiTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody(ReleaseFixtures.shaFileText))
         val url = server.url("/releases/download/v0.11.31/${ReleaseFixtures.SHA_NAME}").toString()
 
-        val body = GitHubReleaseApi.fetchAssetText(client, url)
+        val body = GitHubReleaseApi.fetchAssetText(client, url, validateUrl = { true })
 
         assertEquals(ReleaseFixtures.shaFileText, body)
         val recorded = server.takeRequest()
@@ -239,7 +240,7 @@ class GitHubReleaseApiTest {
         val url = server.url("/repos/Terry-Blossom/OpenMausBot-Android/releases/latest").toString()
 
         val error = try {
-            GitHubReleaseApi.fetchText(client, url)
+            GitHubReleaseApi.fetchText(client, url, validateUrl = { true })
             null
         } catch (expected: ReleaseFetchException) {
             expected
@@ -254,7 +255,7 @@ class GitHubReleaseApiTest {
         val url = server.url("/repos/Terry-Blossom/OpenMausBot-Android/releases/latest").toString()
         val checker = AppUpdateChecker(
             currentVersion = "0.11.30",
-            fetchText = { target -> GitHubReleaseApi.fetchText(client, target) },
+            fetchText = { target -> GitHubReleaseApi.fetchText(client, target, validateUrl = { true }) },
             latestReleaseUrl = url,
         )
 
@@ -262,5 +263,118 @@ class GitHubReleaseApiTest {
 
         val available = assertIs<UpdateCheckResult.UpdateAvailable>(result)
         assertEquals("v0.11.31", available.release.tagName)
+    }
+
+    @Test
+    fun `asset url validator accepts trusted GitHub HTTPS hosts and rejects unsafe URLs`() {
+        val allowed = listOf(
+            "https://github.com/Terry-Blossom/OpenMausBot-Android/releases/download/v0.11.31/app.apk",
+            "https://api.github.com/repos/Terry-Blossom/OpenMausBot-Android/releases/latest",
+            "https://objects.githubusercontent.com/github-production-release-asset/123",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123",
+            "https://raw.githubusercontent.com/Terry-Blossom/OpenMausBot-Android/main/x",
+            "https://github.com:443/Terry-Blossom/OpenMausBot-Android/releases/latest",
+        )
+        for (url in allowed) {
+            assertTrue(GitHubReleaseApi.isTrustedGitHubAssetUrl(url), "expected allowed: $url")
+        }
+
+        val rejected = listOf(
+            "",
+            "http://github.com/Terry-Blossom/OpenMausBot-Android/releases/latest",
+            "http://127.0.0.1:8080/releases/latest",
+            "https://evil.example/app.apk",
+            "https://evilgithub.com/app.apk",
+            "https://github.com.evil.example/app.apk",
+            "https://.github.com/app.apk",
+            "https://a..github.com/app.apk",
+            "https://-bad.github.com/app.apk",
+            "https://user:pass@github.com/app.apk",
+            "https://github.com@evil.example/app.apk",
+            "https://github.com:8443/app.apk",
+            "https://github.com:/app.apk",
+            "https://evil.example\\@github.com/app.apk",
+            "https://g\u0456thub.com/app.apk",
+        )
+        for (url in rejected) {
+            assertFalse(GitHubReleaseApi.isTrustedGitHubAssetUrl(url), "expected rejected: $url")
+        }
+    }
+
+    @Test
+    fun `release page validator restricts links to github dot com and www dot github dot com`() {
+        assertTrue(GitHubReleaseApi.isTrustedGitHubReleasePageUrl(ReleaseFixtures.HTML_URL))
+        assertTrue(GitHubReleaseApi.isTrustedGitHubReleasePageUrl("https://www.github.com/Terry-Blossom/OpenMausBot-Android/releases"))
+        assertFalse(GitHubReleaseApi.isTrustedGitHubReleasePageUrl("https://api.github.com/repos/x/y"))
+        assertFalse(GitHubReleaseApi.isTrustedGitHubReleasePageUrl("https://gist.github.com/x/y"))
+        assertFalse(GitHubReleaseApi.isTrustedGitHubReleasePageUrl("https://objects.githubusercontent.com/x"))
+        assertFalse(GitHubReleaseApi.isTrustedGitHubReleasePageUrl("http://github.com/Terry-Blossom/OpenMausBot-Android"))
+        assertFalse(GitHubReleaseApi.isTrustedGitHubReleasePageUrl("https://user@github.com/Terry-Blossom/OpenMausBot-Android"))
+        assertFalse(GitHubReleaseApi.isTrustedGitHubReleasePageUrl("https://github.com:8443/Terry-Blossom/OpenMausBot-Android"))
+    }
+
+    @Test
+    fun `default fetchText rejects http urls without contacting the server`() = runBlocking {
+        val url = server.url("/repos/Terry-Blossom/OpenMausBot-Android/releases/latest").toString()
+        val error = try {
+            GitHubReleaseApi.fetchText(client, url)
+            null
+        } catch (expected: IOException) {
+            expected
+        }
+        assertIs<IOException>(error)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `redirects to untrusted hosts or http scheme are blocked`() = runBlocking {
+        val base = server.url("/").toString()
+        val apiClient = GitHubReleaseApi.newHttpClient(validateUrl = { it.startsWith(base) })
+        for (target in listOf("https://evil.example/payload", "http://github.com/payload")) {
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", target))
+            val error = try {
+                GitHubReleaseApi.fetchText(apiClient, server.url("/start").toString(), validateUrl = { it.startsWith(base) })
+                null
+            } catch (expected: IOException) {
+                expected
+            }
+            assertIs<IOException>(error, "expected blocked redirect to $target")
+        }
+    }
+
+    @Test
+    fun `redirects within allowed urls succeed and too many redirects fail`() = runBlocking {
+        val base = server.url("/").toString()
+        val validator: UrlValidator = { it.startsWith(base) }
+        val apiClient = GitHubReleaseApi.newHttpClient(validateUrl = validator)
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/final"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+
+        assertEquals("ok", GitHubReleaseApi.fetchText(apiClient, server.url("/start").toString(), validateUrl = validator))
+
+        repeat(6) {
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/loop"))
+        }
+        val error = try {
+            GitHubReleaseApi.fetchText(apiClient, server.url("/loop").toString(), validateUrl = validator)
+            null
+        } catch (expected: IOException) {
+            expected
+        }
+        assertIs<IOException>(error)
+        assertTrue(error.message.orEmpty().contains("redirect", ignoreCase = true))
+    }
+
+    @Test
+    fun `executeWithTrustedRedirects blocks untrusted redirects even on a default OkHttpClient`(): Unit = runBlocking {
+        val base = server.url("/").toString()
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://evil.example/blocked"))
+        val error = try {
+            GitHubReleaseApi.fetchText(client, server.url("/start").toString(), validateUrl = { it.startsWith(base) })
+            null
+        } catch (expected: IOException) {
+            expected
+        }
+        assertIs<IOException>(error)
     }
 }

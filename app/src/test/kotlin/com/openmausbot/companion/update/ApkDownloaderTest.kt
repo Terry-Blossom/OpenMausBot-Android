@@ -76,19 +76,76 @@ class ApkDownloaderTest {
     }
 
     @Test
-    fun `without a published checksum the download still succeeds and reports what it hashed`() = runBlocking {
+    fun `without a published checksum the download fails closed without opening the stream`() = runBlocking {
         val destination = destination()
+        var streamOpened = false
+        val downloader = ApkDownloader(openStream = {
+            streamOpened = true
+            ApkStream(totalBytes = bytes.size.toLong(), input = ByteArrayInputStream(bytes))
+        })
 
-        val outcome = fake(bytes).download(
+        val outcome = downloader.download(
             url = ReleaseFixtures.APK_URL,
             destination = destination,
             expectedSha256 = null,
             expectedSizeBytes = bytes.size.toLong(),
         )
 
-        val success = assertIs<DownloadOutcome.Success>(outcome)
-        assertEquals(sha, success.sha256)
-        assertTrue(destination.isFile)
+        val failure = assertIs<DownloadOutcome.Failure>(outcome)
+        assertEquals(DownloadFailureReason.CHECKSUM_UNAVAILABLE, failure.reason)
+        assertFalse(streamOpened)
+        assertFalse(destination.exists())
+    }
+
+    @Test
+    fun `a blank or malformed checksum fails closed without opening the stream`() = runBlocking {
+        val destination = destination()
+        var streamOpened = false
+        val downloader = ApkDownloader(openStream = {
+            streamOpened = true
+            ApkStream(totalBytes = bytes.size.toLong(), input = ByteArrayInputStream(bytes))
+        })
+
+        for (badSha in listOf("", "   ", "not-a-sha256", "md5:d41d8cd98f00b204e9800998ecf8427e")) {
+            val outcome = downloader.download(
+                url = ReleaseFixtures.APK_URL,
+                destination = destination,
+                expectedSha256 = badSha,
+                expectedSizeBytes = bytes.size.toLong(),
+            )
+            val failure = assertIs<DownloadOutcome.Failure>(outcome)
+            assertEquals(DownloadFailureReason.CHECKSUM_UNAVAILABLE, failure.reason, "badSha=$badSha")
+            assertFalse(streamOpened)
+            assertFalse(destination.exists())
+        }
+    }
+
+    @Test
+    fun `an untrusted download url is refused before opening the stream or deleting existing files`() = runBlocking {
+        val destination = destination()
+        destination.parentFile!!.mkdirs()
+        destination.writeText("keep-me")
+        var streamOpened = false
+        val downloader = ApkDownloader(openStream = {
+            streamOpened = true
+            ApkStream(totalBytes = bytes.size.toLong(), input = ByteArrayInputStream(bytes))
+        })
+
+        for (badUrl in listOf(
+            "http://github.com/Terry-Blossom/OpenMausBot-Android/releases/download/v0.11.31/app.apk",
+            "https://evil.example/app.apk",
+        )) {
+            val outcome = downloader.download(
+                url = badUrl,
+                destination = destination,
+                expectedSha256 = sha,
+                expectedSizeBytes = bytes.size.toLong(),
+            )
+            val failure = assertIs<DownloadOutcome.Failure>(outcome)
+            assertEquals(DownloadFailureReason.NETWORK, failure.reason, "badUrl=$badUrl")
+            assertFalse(streamOpened)
+            assertEquals("keep-me", destination.readText())
+        }
     }
 
     @Test
@@ -245,7 +302,8 @@ class ApkDownloaderHttpTest {
     }
 
     private fun downloader() = ApkDownloader(
-        openStream = { url -> openOkHttpApkStream(client, url) },
+        openStream = { url -> openOkHttpApkStream(client, url, validateUrl = { true }) },
+        validateUrl = { true },
     )
 
     @Test
@@ -275,7 +333,7 @@ class ApkDownloaderHttpTest {
         val outcome = downloader().download(
             url = server.url("/download.apk").toString(),
             destination = destination,
-            expectedSha256 = null,
+            expectedSha256 = Checksum.sha256Hex(bytes),
             expectedSizeBytes = bytes.size.toLong(),
         )
 
@@ -284,5 +342,34 @@ class ApkDownloaderHttpTest {
         assertTrue(failure.message.contains("404"), failure.message)
         assertFalse(destination.exists())
         assertTrue(destination.parentFile!!.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun `default okHttpDownloader rejects http url without contacting server`() = runBlocking {
+        val destination = File(temp.root, "updates/${ReleaseFixtures.APK_NAME}")
+        val outcome = okHttpDownloader(client).download(
+            url = server.url("/download.apk").toString(),
+            destination = destination,
+            expectedSha256 = Checksum.sha256Hex(bytes),
+            expectedSizeBytes = bytes.size.toLong(),
+        )
+
+        val failure = assertIs<DownloadOutcome.Failure>(outcome)
+        assertEquals(DownloadFailureReason.NETWORK, failure.reason)
+        assertEquals(0, server.requestCount)
+        assertFalse(destination.exists())
+    }
+
+    @Test
+    fun `openOkHttpApkStream blocks redirect to untrusted url`(): Unit = runBlocking {
+        val base = server.url("/").toString()
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://evil.example/app.apk"))
+        val error = try {
+            openOkHttpApkStream(client, server.url("/start.apk").toString()) { it.startsWith(base) }
+            null
+        } catch (expected: IOException) {
+            expected
+        }
+        assertIs<IOException>(error)
     }
 }

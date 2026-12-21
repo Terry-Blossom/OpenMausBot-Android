@@ -1,5 +1,7 @@
 package com.openmausbot.companion.ui
 
+import android.net.nsd.NsdManager
+import com.openmausbot.companion.discovery.DiscoveryErrorCode
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,15 +63,37 @@ class PhoneSectionCopyTest {
 
     @Test
     fun `every discovery failure points at Phone settings`() {
-        val source = sourceFile("discovery/NsdDiscovery.kt").readText()
-
-        // Four exits — permission refused, an unexpected throw, an internal NSD
-        // failure and the spent-retries one — and a person who cannot browse has
-        // nowhere else to read the address from.
+        val phoneSettingsLine = "Enter the address shown in Phone settings below."
+        // The non-permission terminal failure messages are centralized in
+        // DiscoveryErrorCode and used by all four exits: nsdManager == null,
+        // unexpected browse exception, FAILURE_INTERNAL_ERROR, and exhausted
+        // FAILURE_MAX_LIMIT retries.
         assertEquals(
-            4,
-            countOf(source, "Enter the address shown in Phone settings below."),
-            "every discovery failure must send the person to Phone settings",
+            DiscoveryErrorCode.INTERNAL_ERROR,
+            DiscoveryErrorCode.fromErrorCode(NsdManager.FAILURE_INTERNAL_ERROR),
+        )
+        assertEquals(
+            DiscoveryErrorCode.MAX_LIMIT_EXHAUSTED,
+            DiscoveryErrorCode.fromErrorCode(NsdManager.FAILURE_MAX_LIMIT),
+        )
+        assertTrue(
+            DiscoveryErrorCode.INTERNAL_ERROR.message(isJa = false).contains(phoneSettingsLine),
+            "INTERNAL_ERROR must send the person to Phone settings",
+        )
+        assertTrue(
+            DiscoveryErrorCode.MAX_LIMIT_EXHAUSTED.message(isJa = false).contains(phoneSettingsLine),
+            "MAX_LIMIT_EXHAUSTED must send the person to Phone settings",
+        )
+
+        val source = sourceFile("discovery/NsdDiscovery.kt").readText()
+        assertEquals(
+            2,
+            countOf(source, "DiscoveryErrorCode.INTERNAL_ERROR.message(isJa = false)"),
+            "nsdManager == null and generic Exception fallback must use DiscoveryErrorCode.INTERNAL_ERROR",
+        )
+        assertTrue(
+            source.contains("DiscoveryErrorCode.fromErrorCode(errorCode).message(isJa = false)"),
+            "NSD error codes must map through DiscoveryErrorCode",
         )
     }
 

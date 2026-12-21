@@ -48,7 +48,15 @@ interface TokenStore {
     sealed class ReadResult {
         data class Found(val token: String) : ReadResult()
         data object Missing : ReadResult()
-        data class Unavailable(val locked: Boolean, val message: String) : ReadResult()
+        data class Unavailable(
+            val locked: Boolean,
+            val message: String,
+            val errorCode: UserErrorCode? = null,
+        ) : ReadResult() {
+            fun localizedMessage(isJa: Boolean = false): String =
+                if (!isJa) message
+                else errorCode?.message(true) ?: localizeCoreMessage(message, true)
+        }
     }
 
     suspend fun save(connectionId: String, token: String)

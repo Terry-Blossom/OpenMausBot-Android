@@ -293,7 +293,10 @@ fun eventStream(
             val response = call.execute()
             responseRef.set(response)
             if (response.code != 200) throw APIError.Status(response.code)
-            val body = response.body ?: throw APIError.Transport("The computer sent an empty event stream.")
+            val body = response.body ?: throw APIError.Transport(
+                UserErrorCode.SSE_EMPTY_STREAM.message(isJa = false),
+                errorCode = UserErrorCode.SSE_EMPTY_STREAM,
+            )
             val source = body.source()
             val parser = SSEParser()
 
@@ -324,7 +327,13 @@ fun eventStream(
         } catch (error: APIError) {
             close(error)
         } catch (error: IOException) {
-            close(APIError.Transport(error.message ?: "Could not reach the computer.", error))
+            close(
+                APIError.Transport(
+                    error.message ?: UserErrorCode.SSE_CANNOT_REACH_COMPUTER.message(isJa = false),
+                    error,
+                    errorCode = if (error.message == null) UserErrorCode.SSE_CANNOT_REACH_COMPUTER else null,
+                ),
+            )
         } finally {
             responseRef.getAndSet(null)?.close()
         }

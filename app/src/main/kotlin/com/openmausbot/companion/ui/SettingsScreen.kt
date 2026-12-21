@@ -74,6 +74,7 @@ import com.openmausbot.companion.core.ActivityDetail
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.SseDiagnostics
+import com.openmausbot.companion.core.localizeCoreMessage
 import com.openmausbot.companion.storage.AppLanguage
 import com.openmausbot.companion.storage.AppSkin
 import com.openmausbot.companion.storage.AppThemeMode
@@ -1059,7 +1060,7 @@ internal fun troubleshootingText(
         Session.Status.Connecting -> "保存済みの接続先へ自動的に再接続しています。"
         Session.Status.Unauthorized -> "この端末はコンピューター側から解除されました。再度ペアリングしてください。"
         Session.Status.Unpaired -> "この端末はコンピューターとペアリングされていません。"
-        is Session.Status.Offline -> status.message
+        is Session.Status.Offline -> localizeCoreMessage(status.message, isJa = true)
     }
     // Every non-Japanese language uses the English troubleshooting copy for now
     // (inline isJa strings stay JA/EN; issue #56/#50 follow-up moves them out).
@@ -1101,23 +1102,11 @@ private fun localizedNotificationButton(access: NotificationAccess, language: Ap
     }
 }
 
-private fun localizedActivityLabel(detail: ActivityDetail, language: AppLanguage): String {
-    if (language != AppLanguage.JA) return detail.label
-    return when (detail) {
-        ActivityDetail.FULL -> "詳細"
-        ActivityDetail.REDUCED -> "シンプル"
-        ActivityDetail.HIDDEN -> "オフ"
-    }
-}
+private fun localizedActivityLabel(detail: ActivityDetail, language: AppLanguage): String =
+    detail.localizedLabel(isJa = language == AppLanguage.JA)
 
-private fun localizedActivityCaption(detail: ActivityDetail, language: AppLanguage): String {
-    if (language != AppLanguage.JA) return detail.caption
-    return when (detail) {
-        ActivityDetail.FULL -> "すべてのツール呼び出しと作業ステップを表示します。"
-        ActivityDetail.REDUCED -> "要約された作業ステップのみ表示します。"
-        ActivityDetail.HIDDEN -> "ボットの作業ステップを非表示にします。"
-    }
-}
+private fun localizedActivityCaption(detail: ActivityDetail, language: AppLanguage): String =
+    detail.localizedCaption(isJa = language == AppLanguage.JA)
 
 /**
  * The address with its middle taken out, so a long tailnet name still shows the

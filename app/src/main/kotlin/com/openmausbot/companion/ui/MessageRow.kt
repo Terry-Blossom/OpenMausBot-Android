@@ -124,6 +124,7 @@ import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.DisplayedMessageAttachment
 import com.openmausbot.companion.core.DownloadedFile
+import com.openmausbot.companion.core.HandoffCopy
 import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.OptionCard
 import com.openmausbot.companion.core.PeerMessageContent
@@ -2105,6 +2106,7 @@ fun WorkingBubble(
     chat: Chat? = null,
     activity: String? = null,
     waitingOnTeammate: Boolean = false,
+    teammatesWorking: Boolean = false,
     runtimeStatus: com.openmausbot.companion.core.ThreadRuntimeStatus? = null,
     threadTitle: String? = null,
     rawTranscript: List<Message> = emptyList(),
@@ -2123,6 +2125,7 @@ fun WorkingBubble(
     }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(busySince) {
+        if (busySince == null) return@LaunchedEffect
         while (true) {
             nowMs = System.currentTimeMillis()
             delay(1_000L)
@@ -2149,15 +2152,19 @@ fun WorkingBubble(
         }
     }
 
-    val label = remember(activity, waitingOnTeammate, runtimeStatus, threadTitle, phraseIndex, isJa) {
-        pcActivityLabel(
-            activity = activity,
-            waitingOnTeammate = waitingOnTeammate,
-            isJa = isJa,
-            runtimeStatus = runtimeStatus,
-            threadTitle = threadTitle,
-            phraseIndex = phraseIndex,
-        )
+    val label = remember(activity, waitingOnTeammate, teammatesWorking, runtimeStatus, threadTitle, phraseIndex, isJa) {
+        if (teammatesWorking) {
+            HandoffCopy.teammatesWorking(isJa)
+        } else {
+            pcActivityLabel(
+                activity = activity,
+                waitingOnTeammate = waitingOnTeammate,
+                isJa = isJa,
+                runtimeStatus = runtimeStatus,
+                threadTitle = threadTitle,
+                phraseIndex = phraseIndex,
+            )
+        }
     }
     val details = remember(rawTranscript, runtimeStatus, isJa) {
         WorkingSteps.build(rawTranscript, runtimeStatus, isJa = isJa)
@@ -2166,10 +2173,13 @@ fun WorkingBubble(
         WorkingSteps.build(rawTranscript, runtimeStatus, maxSteps = 50, isJa = isJa).steps
     }
     val stepCount = allSteps.size
-    val elapsedText = busySince?.let {
-        WorkingPresence.formatElapsed(nowMs - it, isJa)
+    val elapsedText = if (!teammatesWorking && busySince != null) {
+        WorkingPresence.formatElapsed(nowMs - busySince, isJa)
+    } else {
+        null
     }
-    val hasDetails = details.steps.isNotEmpty() || details.tailLines.isNotEmpty()
+    val showStepCount = !teammatesWorking && busySince != null && stepCount > 0
+    val hasDetails = !teammatesWorking && (details.steps.isNotEmpty() || details.tailLines.isNotEmpty())
     var expanded by remember(chat?.threadId ?: name) { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -2182,6 +2192,7 @@ fun WorkingBubble(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("working-bubble")
             .onGloballyPositioned { shown = !it.boundsInWindow().isEmpty },
     ) {
         Row(
@@ -2199,7 +2210,11 @@ fun WorkingBubble(
                 )
                 .padding(start = 4.dp, top = 4.dp, bottom = 4.dp)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = LiveTail.workingLabel(name, isJa)
+                    contentDescription = if (teammatesWorking) {
+                        HandoffCopy.teammatesWorking(isJa)
+                    } else {
+                        LiveTail.workingLabel(name, isJa)
+                    }
                     liveRegion = LiveRegionMode.Polite
                 },
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2260,7 +2275,7 @@ fun WorkingBubble(
                         maxLines = 1,
                     )
                 }
-                if (stepCount > 0) {
+                if (showStepCount) {
                     Text(
                         text = WorkingPresence.stepCountLabel(stepCount, isJa),
                         style = MaterialTheme.typography.labelSmall,

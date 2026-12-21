@@ -10,9 +10,11 @@ import android.util.Base64
 import com.openmausbot.companion.core.LiveGeminiSession
 import com.openmausbot.companion.core.LiveRelayCommand
 import com.openmausbot.companion.core.Session
+import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,16 +65,21 @@ internal class GeminiLiveClient(
     private val httpClient = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val closed = AtomicBoolean(false)
     private val ready = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
 
+    @Volatile
     private var socket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    @Volatile
     private var micJob: Job? = null
+    @Volatile
     private var pollJob: Job? = null
 
     private var heardBuffer = StringBuilder()
@@ -85,6 +92,7 @@ internal class GeminiLiveClient(
     private val relayMutex = Mutex()
     private val relayOutbox = mutableListOf<JsonObject>()
     private var relayDelivered = 0
+    @Volatile
     private var flushJob: Job? = null
     private data class PendingDelegation(val callId: String, val name: String, val timeoutJob: Job)
     private val waitingDelegations = mutableMapOf<String, PendingDelegation>()
@@ -93,14 +101,15 @@ internal class GeminiLiveClient(
         val wsUrl = liveSession.ws_url?.trim()
         val token = liveSession.token
         val model = liveSession.model
-        if (wsUrl.isNullOrBlank() || !wsUrl.startsWith("wss://") || token.isNullOrBlank() || model.isNullOrBlank()) {
+        if (!isValidGeminiWebSocketUrl(wsUrl) || token.isNullOrBlank() || model.isNullOrBlank()) {
             dispatchEnded("missing_session")
             return
         }
+        val safeWsUrl = requireNotNull(wsUrl)
         val encoded = URLEncoder.encode(token, "UTF-8")
-        val sep = if ('?' in wsUrl) "&" else "?"
-        val request = Request.Builder().url("$wsUrl${sep}access_token=$encoded").build()
-        socket = httpClient.newWebSocket(request, object : WebSocketListener() {
+        val sep = if ('?' in safeWsUrl) "&" else "?"
+        val request = Request.Builder().url("$safeWsUrl${sep}access_token=$encoded").build()
+        val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val setup = buildJsonObject {
                     putJsonObject("setup") {
@@ -121,13 +130,11 @@ internal class GeminiLiveClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (closed.compareAndSet(false, true)) {
-                    ready.set(false)
-                    micJob?.cancel()
-                    pollJob?.cancel()
-                    cleanupAudio()
-                    shutdownHttp()
+                    teardown(closeSocket = false)
                     // Never expose raw URL/token in error notices.
-                    val safeMsg = t.message?.takeIf { !it.contains("access_token") } ?: "Live connection failed."
+                    val safeMsg = t.message?.takeIf {
+                        !it.contains("access_token", ignoreCase = true) && !it.contains(token)
+                    } ?: "Live connection failed."
                     dispatchNotice(safeMsg)
                     dispatchEnded("connection_lost")
                 }
@@ -135,15 +142,16 @@ internal class GeminiLiveClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (closed.compareAndSet(false, true)) {
-                    ready.set(false)
-                    micJob?.cancel()
-                    pollJob?.cancel()
-                    cleanupAudio()
-                    shutdownHttp()
+                    teardown(closeSocket = false)
                     dispatchEnded("connection_lost")
                 }
             }
         })
+        if (closed.get()) {
+            ws.close(1000, "hangup")
+        } else {
+            socket = ws
+        }
     }
 
     private val mutedFlow = MutableStateFlow(false)
@@ -185,15 +193,24 @@ internal class GeminiLiveClient(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        teardown(closeSocket = true)
+    }
+
+    private fun teardown(closeSocket: Boolean) {
         ready.set(false)
         micJob?.cancel()
+        micJob = null
         pollJob?.cancel()
+        pollJob = null
         flushJob?.cancel()
+        flushJob = null
         synchronized(stateLock) {
             waitingDelegations.values.forEach { it.timeoutJob.cancel() }
             waitingDelegations.clear()
         }
-        socket?.close(1000, "hangup")
+        if (closeSocket) {
+            socket?.close(1000, "hangup")
+        }
         socket = null
         cleanupAudio()
         shutdownHttp()
@@ -349,25 +366,41 @@ internal class GeminiLiveClient(
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(OUTPUT_SAMPLE_RATE / 5 * 2)
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(OUTPUT_SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .build(),
-            )
-            .setBufferSizeInBytes(outMin)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-        track.play()
-        audioTrack = track
+        val track = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(OUTPUT_SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build(),
+                )
+                .setBufferSizeInBytes(outMin)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        }.getOrNull()
+        if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { track?.release() }
+            dispatchNotice("Audio output unavailable.")
+            return
+        }
+        val trackAttached = synchronized(audioLock) {
+            if (closed.get()) {
+                runCatching { track.release() }
+                false
+            } else {
+                track.play()
+                audioTrack = track
+                true
+            }
+        }
+        if (!trackAttached) return
 
         val inMin = AudioRecord.getMinBufferSize(
             INPUT_SAMPLE_RATE,
@@ -383,11 +416,20 @@ internal class GeminiLiveClient(
         )
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
-            scope.launch(Dispatchers.Main) { onNotice("Microphone unavailable.") }
+            dispatchNotice("Microphone unavailable.")
             return
         }
-        record.startRecording()
-        audioRecord = record
+        val recordAttached = synchronized(audioLock) {
+            if (closed.get()) {
+                runCatching { record.release() }
+                false
+            } else {
+                record.startRecording()
+                audioRecord = record
+                true
+            }
+        }
+        if (!recordAttached) return
 
         micJob = scope.launch {
             val buf = ByteArray(MIC_CHUNK_BYTES)
@@ -485,6 +527,7 @@ internal class GeminiLiveClient(
     }
 
     private suspend fun flushRelayOutbox(token: String) {
+        var failures = 0
         while (scope.isActive && !closed.get()) {
             val batch: List<JsonObject>
             val fromIndex: Int
@@ -502,6 +545,7 @@ internal class GeminiLiveClient(
                         put("from", fromIndex)
                     },
                 )
+                failures = 0
                 relayMutex.withLock {
                     val count = minOf(batch.size, relayOutbox.size)
                     repeat(count) { relayOutbox.removeAt(0) }
@@ -509,8 +553,12 @@ internal class GeminiLiveClient(
                 }
                 applyCommands(res.commands)
                 if (res.closed) return
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
-                delay(1000L)
+                failures += 1
+                if (failures >= MAX_RELAY_OUTBOX_FAILURES) return
+                delay(relayBackoffMs(failures))
             }
         }
     }
@@ -520,7 +568,7 @@ internal class GeminiLiveClient(
             if (closed.get()) return
             if (cmd.type == "close") {
                 close()
-                scope.launch(Dispatchers.Main) { onEnded("ended") }
+                dispatchEnded("ended")
                 return
             }
             val delegId = cmd.delegationId
@@ -569,11 +617,13 @@ internal class GeminiLiveClient(
                     failures = 0
                     applyCommands(res.commands)
                     if (res.closed) return@launch
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Throwable) {
                     failures += 1
-                    if (failures >= 5) {
+                    if (failures >= MAX_RELAY_POLL_FAILURES) {
                         close()
-                        scope.launch(Dispatchers.Main) { onEnded("relay_unavailable") }
+                        dispatchEnded("relay_unavailable")
                         return@launch
                     }
                     delay(1000L * failures)
@@ -590,6 +640,28 @@ internal class GeminiLiveClient(
         private const val MIC_CHUNK_BYTES = 3200 // 100ms of 16kHz 16-bit mono PCM
         private const val DELEGATE_TIMEOUT_MS = 8_000L
         private const val MAX_RELAY_BATCH = 20
+        private const val MAX_RELAY_POLL_FAILURES = 5
+        internal const val MAX_RELAY_OUTBOX_FAILURES = 5
+        internal const val RELAY_BASE_BACKOFF_MS = 1_000L
+        internal const val RELAY_MAX_BACKOFF_MS = 16_000L
         private const val DESKTOP_COMMAND_PREFIX = "[OpenMausBot]"
+
+        internal fun relayBackoffMs(failureCount: Int): Long {
+            if (failureCount <= 0) return RELAY_BASE_BACKOFF_MS
+            val shift = (failureCount - 1).coerceAtMost(4)
+            return minOf(RELAY_BASE_BACKOFF_MS shl shift, RELAY_MAX_BACKOFF_MS)
+        }
+
+        internal fun isValidGeminiWebSocketUrl(raw: String?): Boolean {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return false
+            if ('\\' in trimmed || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("wss", ignoreCase = true)) return false
+            if (uri.rawUserInfo != null || uri.fragment != null) return false
+            val rawAuthority = uri.rawAuthority ?: return false
+            if ('@' in rawAuthority || rawAuthority.endsWith(':')) return false
+            return !uri.host.isNullOrBlank()
+        }
     }
 }

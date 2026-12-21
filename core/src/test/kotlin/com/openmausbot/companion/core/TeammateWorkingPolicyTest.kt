@@ -38,18 +38,13 @@ class TeammateWorkingPolicyTest {
         doneWhen: String? = null,
     ) = HandoffStatus(id = id, state = state, at = at, why = why, forPerson = forPerson, waitingOn = waitingOn, doneWhen = doneWhen)
 
-    // --- Header status: PC `teammatesWorking = !advanced && !bot.busy && waitingForTeammates` ---
+    // --- Header status: removed in Issue #58 (merged into bottom WorkingBubble) ---
 
     @Test
-    fun `header status shows only when idle and waiting on teammates`() {
+    fun `header status stays hidden in Issue 58 Simple mode parity`() {
         assertFalse(TeammateWorkingPolicy.showsHeaderStatus(chat))
-
-        val waiting = Chat.BotChat(nova.copy(waitingOnTeammate = true))
-        assertTrue(TeammateWorkingPolicy.showsHeaderStatus(waiting))
-        val waitingModern = Chat.BotChat(nova.copy(waitingForTeammates = true))
-        assertTrue(TeammateWorkingPolicy.showsHeaderStatus(waitingModern))
-
-        // A busy chat keeps its own working presence; the teammate status stays away.
+        assertFalse(TeammateWorkingPolicy.showsHeaderStatus(Chat.BotChat(nova.copy(waitingOnTeammate = true))))
+        assertFalse(TeammateWorkingPolicy.showsHeaderStatus(Chat.BotChat(nova.copy(waitingForTeammates = true))))
         assertFalse(TeammateWorkingPolicy.showsHeaderStatus(Chat.BotChat(nova.copy(busy = true, waitingOnTeammate = true))))
         assertFalse(TeammateWorkingPolicy.showsHeaderStatus(Chat.BotChat(nova.copy(waitingOnTeammate = false))))
         assertEquals(false, Chat.RoomChat(Room(id = "r-1", threadId = "rt", name = "Room")).waitingForTeammates)
@@ -79,30 +74,37 @@ class TeammateWorkingPolicyTest {
         assertEquals("h-new", TeammateWorkingPolicy.activeHandoff(listOf(older, newer))?.id)
     }
 
-    // --- Popup wording: PC keys + A ←→ B pair ---
+    // --- Popup wording: PC BotExchangeLine keys + A ←→ B pair ---
 
     @Test
-    fun `working handoff names the peer requester and this chat bot`() {
+    fun `working handoff names the peer requester and this chat bot with bot ids`() {
         val state = assertNotNull(
             TeammateWorkingPolicy.popup(chat, listOf(peerMessage(handoff(HandoffState.WORKING)))),
         )
         assertFalse(state.generic)
+        assertTrue(state.hasPair)
         assertEquals("Scout", state.requester)
+        assertEquals("b-scout", state.requesterBotId)
         assertEquals("Nova", state.target)
-        assertEquals("Scout ←→ Nova 作業中", state.headline(isJa = true))
-        assertEquals("Scout ←→ Nova Working", state.headline(isJa = false))
+        assertEquals("b-nova", state.targetBotId)
+        assertEquals("作業中…", state.statusLabel(isJa = true))
+        assertEquals("Working…", state.statusLabel(isJa = false))
+        assertEquals("Scout ←→ Nova · 作業中…", state.headline(isJa = true))
+        assertEquals("Scout ←→ Nova · Working…", state.headline(isJa = false))
         assertEquals(listOf("作業中"), state.details(isJa = true))
         assertEquals(listOf("Working"), state.details(isJa = false))
         assertFalse(state.hasDetails(isJa = false))
     }
 
     @Test
-    fun `claimed and waiting states use the desktop state wording and waitingOn name`() {
+    fun `claimed and waiting states use the exchange wording and waitingOn name`() {
         val claimed = assertNotNull(
             TeammateWorkingPolicy.popup(chat, listOf(peerMessage(handoff(HandoffState.CLAIMED)))),
         )
-        assertEquals("Scout ←→ Nova 引き受け済み", claimed.headline(isJa = true))
-        assertEquals("Scout ←→ Nova Claimed", claimed.headline(isJa = false))
+        assertEquals("依頼中…", claimed.statusLabel(isJa = true))
+        assertEquals("Requesting…", claimed.statusLabel(isJa = false))
+        assertEquals("Scout ←→ Nova · 依頼中…", claimed.headline(isJa = true))
+        assertEquals("Scout ←→ Nova · Requesting…", claimed.headline(isJa = false))
 
         val waiting = assertNotNull(
             TeammateWorkingPolicy.popup(
@@ -112,15 +114,17 @@ class TeammateWorkingPolicyTest {
         )
         assertEquals("Scout", waiting.requester)
         assertEquals("Nova", waiting.target)
-        assertEquals("Scout ←→ Nova Kai 待ち", waiting.headline(isJa = true))
-        assertEquals("Scout ←→ Nova Waiting on Kai", waiting.headline(isJa = false))
+        assertEquals("Kai 待ち", waiting.statusLabel(isJa = true))
+        assertEquals("Waiting on Kai", waiting.statusLabel(isJa = false))
+        assertEquals("Scout ←→ Nova · Kai 待ち", waiting.headline(isJa = true))
+        assertEquals("Scout ←→ Nova · Waiting on Kai", waiting.headline(isJa = false))
         assertEquals(listOf("Kai 待ち"), waiting.details(isJa = true))
         assertEquals(listOf("Waiting on Kai"), waiting.details(isJa = false))
         assertEquals("Waiting on Kai", HandoffCopy.transcriptBadge(waiting.handoff!!, isJa = false))
     }
 
     @Test
-    fun `when only the waited-on name is known the pill says waiting on name`() {
+    fun `when only the waited-on name is known the pill uses compact exchange status`() {
         val waiting = handoff(HandoffState.WAITING, waitingOn = HandoffWaitingOn("bot", "Kai"))
         // An outgoing bot row with no peer request: no confirmed pair is invented.
         val outgoing = Message(
@@ -134,16 +138,17 @@ class TeammateWorkingPolicyTest {
         val state = assertNotNull(TeammateWorkingPolicy.popup(chat, listOf(outgoing)))
         assertNull(state.target)
         assertNull(state.pairLabel())
+        assertFalse(state.hasPair)
         assertEquals("Kai 待ち", state.headline(isJa = true))
         assertEquals("Waiting on Kai", state.headline(isJa = false))
 
-        // Person waits fall back to waitingOnYou when unnamed, and name interpolation otherwise.
+        // Unnamed person waits show Needs attention in the bottom exchange pill.
         val onYou = TeammateWorkingPolicy.popup(
             chat,
             listOf(outgoing.copy(handoff = handoff(HandoffState.WAITING, id = "h-you", waitingOn = HandoffWaitingOn("person", "")))),
         )!!
-        assertEquals("あなたの対応待ち", onYou.headline(isJa = true))
-        assertEquals("Waiting on you", onYou.headline(isJa = false))
+        assertEquals("対応が必要", onYou.headline(isJa = true))
+        assertEquals("Needs attention", onYou.headline(isJa = false))
         val onPerson = TeammateWorkingPolicy.popup(
             chat,
             listOf(outgoing.copy(handoff = handoff(HandoffState.WAITING, id = "h-person", waitingOn = HandoffWaitingOn("person", "Alex")))),
@@ -162,8 +167,10 @@ class TeammateWorkingPolicyTest {
             chat,
             listOf(outgoing.copy(handoff = handoff(HandoffState.WORKING, id = "h-work", waitingOn = HandoffWaitingOn("bot", "Kai")))),
         )!!
-        assertEquals("Nova ←→ Kai 作業中", workingOut.headline(isJa = true))
-        assertEquals("Nova ←→ Kai Working", workingOut.headline(isJa = false))
+        assertEquals("b-nova", workingOut.requesterBotId)
+        assertNull(workingOut.targetBotId)
+        assertEquals("Nova ←→ Kai · 作業中…", workingOut.headline(isJa = true))
+        assertEquals("Nova ←→ Kai · Working…", workingOut.headline(isJa = false))
 
         // Identical names never produce "Nova ←→ Nova".
         val self = TeammateWorkingPolicy.popup(
@@ -171,25 +178,22 @@ class TeammateWorkingPolicyTest {
             listOf(peerMessage(handoff(HandoffState.WORKING, id = "h-self"), peerName = "Nova")),
         )!!
         assertNull(self.pairLabel())
-        assertEquals("作業中", self.headline(isJa = true))
-        assertEquals("Working", self.headline(isJa = false))
+        assertFalse(self.hasPair)
+        assertEquals("作業中…", self.headline(isJa = true))
+        assertEquals("Working…", self.headline(isJa = false))
     }
 
     @Test
-    fun `generic popup shows for idle waiting without a handoff and busy keeps only the working popup`() {
+    fun `waitingForTeammates without an active handoff returns null to avoid double display`() {
         val waitingChat = Chat.BotChat(nova.copy(waitingOnTeammate = true))
-        val generic = assertNotNull(TeammateWorkingPolicy.popup(waitingChat, emptyList()))
-        assertTrue(generic.generic)
-        assertNull(generic.handoff)
-        assertEquals("チームメイトが作業中", generic.headline(isJa = true))
-        assertEquals("Teammates working", generic.headline(isJa = false))
-        assertTrue(generic.details(isJa = false).isEmpty())
-        assertFalse(generic.hasDetails(isJa = false))
+        val waitingModernChat = Chat.BotChat(nova.copy(waitingForTeammates = true))
 
+        assertNull(TeammateWorkingPolicy.popup(waitingChat, emptyList()))
+        assertNull(TeammateWorkingPolicy.popup(waitingModernChat, emptyList()))
         assertNull(TeammateWorkingPolicy.popup(chat, emptyList()))
         assertNull(TeammateWorkingPolicy.popup(Chat.BotChat(nova.copy(busy = true, waitingOnTeammate = true)), emptyList()))
 
-        // A settled handoff does not resurrect the popup without the waiting flag.
+        // Settled handoffs stay hidden whether or not the waiting flag is set.
         assertNull(
             TeammateWorkingPolicy.popup(
                 chat,
@@ -199,14 +203,15 @@ class TeammateWorkingPolicyTest {
                 ),
             ),
         )
-        // With the waiting flag, settled rows leave only the generic wording.
-        val stillWaiting = assertNotNull(
+        assertNull(
             TeammateWorkingPolicy.popup(
                 waitingChat,
-                listOf(peerMessage(handoff(HandoffState.DONE, id = "h-done"))),
+                listOf(
+                    peerMessage(handoff(HandoffState.DONE, id = "h-done")),
+                    peerMessage(handoff(HandoffState.FAILED, id = "h-fail", why = "timeout")),
+                ),
             ),
         )
-        assertTrue(stillWaiting.generic)
 
         // An in-flight handoff still shows even while this chat is busy.
         val busyWithHandoff = Chat.BotChat(nova.copy(busy = true))
@@ -216,7 +221,8 @@ class TeammateWorkingPolicyTest {
                 listOf(peerMessage(handoff(HandoffState.WORKING, id = "h-busy"))),
             ),
         )
-        assertEquals("Scout ←→ Nova Working", active.headline(isJa = false))
+        assertFalse(active.generic)
+        assertEquals("Scout ←→ Nova · Working…", active.headline(isJa = false))
     }
 
     // --- PC handoff copy keys ---
@@ -317,5 +323,14 @@ class TeammateWorkingPolicyTest {
         assertEquals("作業中 · Nova 宛て（非公開）", HandoffCopy.forPerson("作業中", "Nova", isPrivate = true, isJa = true))
         assertEquals("Working · for Nova", HandoffCopy.forPerson("Working", "Nova", isPrivate = false, isJa = false))
         assertEquals("Working · for Nova (private)", HandoffCopy.forPerson("Working", "Nova", isPrivate = true, isJa = false))
+        assertEquals("依頼中…", HandoffCopy.requesting(true))
+        assertEquals("Requesting…", HandoffCopy.requesting(false))
+        assertEquals("作業中…", HandoffCopy.workingEllipsis(true))
+        assertEquals("Working…", HandoffCopy.workingEllipsis(false))
+        assertEquals("対応が必要", HandoffCopy.needsAttention(true))
+        assertEquals("Needs attention", HandoffCopy.needsAttention(false))
+        assertNull(HandoffCopy.exchangeStatusLabel(handoff(HandoffState.DONE), true))
+        assertNull(HandoffCopy.exchangeStatusLabel(handoff(HandoffState.FAILED, why = "timeout"), false))
+        assertNull(HandoffCopy.exchangeStatusLabel(handoff(HandoffState.UNKNOWN), true))
     }
 }

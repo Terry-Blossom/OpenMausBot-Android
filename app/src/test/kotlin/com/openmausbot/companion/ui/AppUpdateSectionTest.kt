@@ -1,5 +1,6 @@
 package com.openmausbot.companion.ui
 
+import android.content.Intent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -19,12 +20,16 @@ import com.openmausbot.companion.update.UpdateDownloader
 import com.openmausbot.companion.update.UpdateInstaller
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -235,5 +240,34 @@ class AppUpdateSectionTest {
             "the About section must offer Check for updates",
         )
         assertEquals(0, scene.streamStarts.get())
+    }
+
+    @Test
+    fun `openReleasePage opens only trusted GitHub HTTPS urls`() {
+        val app = RuntimeEnvironment.getApplication()
+
+        assertTrue(openReleasePage(app, ReleaseFixtures.HTML_URL))
+        val first = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, first.action)
+        assertEquals(ReleaseFixtures.HTML_URL, first.dataString)
+
+        assertTrue(openReleasePage(app, "https://www.github.com/Terry-Blossom/OpenMausBot-Android/releases"))
+        val second = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, second.action)
+        assertEquals("https://www.github.com/Terry-Blossom/OpenMausBot-Android/releases", second.dataString)
+
+        val rejected = listOf(
+            "",
+            "http://github.com/Terry-Blossom/OpenMausBot-Android/releases",
+            "javascript:alert(1)",
+            "https://evil.example/releases",
+            "https://api.github.com/repos/Terry-Blossom/OpenMausBot-Android/releases/latest",
+            "https://user:pass@github.com/Terry-Blossom/OpenMausBot-Android/releases",
+            "https://github.com:8443/Terry-Blossom/OpenMausBot-Android/releases",
+        )
+        for (url in rejected) {
+            assertFalse(openReleasePage(app, url), "expected rejected: $url")
+            assertNull(shadowOf(app).peekNextStartedActivity(), "must not start activity for: $url")
+        }
     }
 }

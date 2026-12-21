@@ -63,6 +63,9 @@ class VoicePreviewPlayer internal constructor(
     /** Late decode/playback failures after a successful [play] return. */
     val playbackErrors: SharedFlow<String> = controller.playbackErrors
 
+    /** Typed code stream matching [playbackErrors]. */
+    val playbackErrorCodes: SharedFlow<VoicePreviewErrorCode> = controller.playbackErrorCodes
+
     init {
         processLifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {
@@ -141,9 +144,11 @@ class VoicePreviewController(
     private var generation: Int = 0
     private val _playing = MutableStateFlow(false)
     private val _playbackErrors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private val _playbackErrorCodes = MutableSharedFlow<VoicePreviewErrorCode>(extraBufferCapacity = 1)
 
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
     val playbackErrors: SharedFlow<String> = _playbackErrors.asSharedFlow()
+    val playbackErrorCodes: SharedFlow<VoicePreviewErrorCode> = _playbackErrorCodes.asSharedFlow()
 
     fun play(data: ByteArray): String? = synchronized(lock) {
         stopInternal(abandonFocus = true)
@@ -169,6 +174,7 @@ class VoicePreviewController(
                 if (gen != generation) return@synchronized
                 stopInternal(abandonFocus = true)
                 _playbackErrors.tryEmit(PLAYBACK_ERROR)
+                _playbackErrorCodes.tryEmit(VoicePreviewErrorCode.PLAYBACK_FAILED)
             }
         }
         return try {
@@ -227,6 +233,30 @@ class VoicePreviewController(
     companion object {
         /** `AgentProfileView.previewVoice` failure copy. */
         const val PLAYBACK_ERROR: String = "The generated audio could not be played."
+
+        fun localizedPlaybackError(isJa: Boolean = false): String =
+            VoicePreviewErrorCode.PLAYBACK_FAILED.message(isJa)
+    }
+}
+
+enum class VoicePreviewErrorCode {
+    PLAYBACK_FAILED,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        PLAYBACK_FAILED -> if (isJa) {
+            "生成された音声を再生できませんでした。"
+        } else {
+            VoicePreviewController.PLAYBACK_ERROR
+        }
+    }
+
+    companion object {
+        fun fromMessage(message: String): VoicePreviewErrorCode? =
+            entries.firstOrNull { it.message(isJa = false) == message }
+
+        fun localize(message: String, isJa: Boolean): String =
+            if (!isJa) message else fromMessage(message)?.message(isJa = true) ?: message
     }
 }
 

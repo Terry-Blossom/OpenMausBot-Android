@@ -2,6 +2,8 @@ package com.openmausbot.companion.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -74,11 +76,23 @@ class ApkInstaller(
     private val uriFor: (File) -> Uri = { file ->
         FileProvider.getUriForFile(context, authority, file)
     },
+    private val verifyApk: (File) -> String? = { file ->
+        verifyApkSignature(context, file)
+    },
 ) : UpdateInstaller {
 
     override fun install(apkFile: File): InstallOutcome {
         if (!apkFile.isFile) {
             return InstallOutcome.Failed("The downloaded update file is missing.")
+        }
+        val verificationError = try {
+            verifyApk(apkFile)
+        } catch (error: Exception) {
+            "Could not verify the downloaded update: ${error.message ?: error::class.simpleName}"
+        }
+        if (verificationError != null) {
+            runCatching { apkFile.delete() }
+            return InstallOutcome.Failed(verificationError)
         }
         if (!canInstallPackages()) {
             return try {
@@ -104,5 +118,90 @@ class ApkInstaller(
 
     companion object {
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+
+        /**
+         * Verifies that [apkFile] belongs to this app's package name and matches
+         * the installed app's signing certificate SHA-256 digests. Returns null
+         * when verified, or a safe failure message otherwise.
+         */
+        internal fun verifyApkSignature(context: Context, apkFile: File): String? {
+            val expectedPackage = context.packageName
+            if (expectedPackage.isBlank()) {
+                return "Could not determine the installed package name."
+            }
+            val pm = context.packageManager
+            val archiveInfo = getPackageArchiveInfoCompat(pm, apkFile.absolutePath)
+            val installedInfo = runCatching { getInstalledPackageInfoCompat(pm, expectedPackage) }
+                .getOrNull()
+            return verifyPackageInfo(expectedPackage, archiveInfo, installedInfo)
+        }
+
+        internal fun verifyPackageInfo(
+            expectedPackage: String,
+            archiveInfo: PackageInfo?,
+            installedInfo: PackageInfo?,
+            sdkInt: Int = Build.VERSION.SDK_INT,
+        ): String? {
+            if (expectedPackage.isBlank()) {
+                return "Could not determine the installed package name."
+            }
+            if (archiveInfo == null) {
+                return "The downloaded update package could not be verified."
+            }
+            if (archiveInfo.packageName != expectedPackage) {
+                return "The downloaded update does not match this app's package name."
+            }
+            if (installedInfo == null) {
+                return "Could not read this app's signing certificate."
+            }
+            val archiveSigners = signingCertificateDigests(archiveInfo, sdkInt)
+            val installedSigners = signingCertificateDigests(installedInfo, sdkInt)
+            if (archiveSigners.isEmpty() || installedSigners.isEmpty() || archiveSigners != installedSigners) {
+                return "The downloaded update signature does not match this app."
+            }
+            return null
+        }
+
+        internal fun signingCertificateDigests(
+            packageInfo: PackageInfo,
+            sdkInt: Int = Build.VERSION.SDK_INT,
+        ): Set<String> {
+            val rawSignatures = if (sdkInt >= Build.VERSION_CODES.P) {
+                packageInfo.signingInfo?.apkContentsSigners
+            } else {
+                @Suppress("DEPRECATION")
+                packageInfo.signatures
+            } ?: return emptySet()
+            return rawSignatures
+                .map { signature -> Checksum.sha256Hex(signature.toByteArray()) }
+                .toSet()
+        }
+
+        private fun signingFlag(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+
+        private fun getPackageArchiveInfoCompat(pm: PackageManager, path: String): PackageInfo? {
+            val flag = signingFlag()
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flag.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(path, flag)
+            }
+        }
+
+        private fun getInstalledPackageInfoCompat(pm: PackageManager, packageName: String): PackageInfo {
+            val flag = signingFlag()
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flag.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, flag)
+            }
+        }
     }
 }

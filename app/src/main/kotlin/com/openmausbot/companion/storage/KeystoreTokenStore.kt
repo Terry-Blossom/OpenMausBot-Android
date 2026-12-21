@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.openmausbot.companion.core.TokenStore
+import com.openmausbot.companion.core.UserErrorCode
 import java.security.KeyStoreException
 import javax.crypto.AEADBadTagException
 import kotlin.coroutines.CoroutineContext
@@ -55,7 +56,7 @@ class KeystoreTokenStore(
         try {
             withContext(io) {
                 check(prefs.edit().putString(key(connectionId), token).commit()) {
-                    "The device token write did not land."
+                    KeystoreErrorCode.TOKEN_WRITE_FAILED.message(isJa = false)
                 }
             }
         } catch (cancellation: CancellationException) {
@@ -73,10 +74,12 @@ class KeystoreTokenStore(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Exception) {
+            val locked = isLocked(error)
             TokenStore.ReadResult.Unavailable(
-                locked = isLocked(error),
+                locked = locked,
                 message = error.message
-                    ?: "Couldn't access the pairing securely.",
+                    ?: KeystoreErrorCode.SECURE_STORAGE_UNAVAILABLE.message(isJa = false),
+                errorCode = if (error.message == null) UserErrorCode.TOKEN_STORE_UNAVAILABLE else null,
             )
         }
     }
@@ -123,7 +126,54 @@ class KeystoreTokenStore(
     }
 }
 
+enum class KeystoreErrorCode {
+    TOKEN_WRITE_FAILED,
+    SECURE_STORAGE_UNAVAILABLE,
+    SECURE_STORAGE_LOCKED,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        TOKEN_WRITE_FAILED -> if (isJa) {
+            "デバイストークンを保存できませんでした。"
+        } else {
+            "The device token write did not land."
+        }
+        SECURE_STORAGE_UNAVAILABLE -> UserErrorCode.TOKEN_STORE_UNAVAILABLE.message(isJa)
+        SECURE_STORAGE_LOCKED -> if (isJa) {
+            "端末の安全なストレージがロックされているため、ペアリング情報にアクセスできませんでした。"
+        } else {
+            UserErrorCode.TOKEN_STORE_UNAVAILABLE.message(isJa = false)
+        }
+    }
+
+    companion object {
+        fun fromMessage(message: String?, locked: Boolean = false): KeystoreErrorCode? = when (message) {
+            TOKEN_WRITE_FAILED.message(isJa = false) -> TOKEN_WRITE_FAILED
+            SECURE_STORAGE_UNAVAILABLE.message(isJa = false) ->
+                if (locked) SECURE_STORAGE_LOCKED else SECURE_STORAGE_UNAVAILABLE
+            null -> if (locked) SECURE_STORAGE_LOCKED else SECURE_STORAGE_UNAVAILABLE
+            else -> null
+        }
+
+        fun localize(message: String, locked: Boolean = false, isJa: Boolean): String =
+            if (!isJa) message
+            else fromMessage(message, locked)?.message(isJa = true) ?: message
+    }
+}
+
+fun localizedKeystoreError(
+    result: TokenStore.ReadResult.Unavailable,
+    isJa: Boolean = false,
+): String = KeystoreErrorCode.localize(result.message, locked = result.locked, isJa = isJa)
+
 class TokenStoreException(
     val locked: Boolean,
     cause: Throwable,
-) : Exception(cause.message ?: "Couldn't access the pairing securely.", cause)
+    val errorCode: KeystoreErrorCode = KeystoreErrorCode.fromMessage(cause.message, locked)
+        ?: if (locked) KeystoreErrorCode.SECURE_STORAGE_LOCKED else KeystoreErrorCode.SECURE_STORAGE_UNAVAILABLE,
+) : Exception(cause.message ?: KeystoreErrorCode.SECURE_STORAGE_UNAVAILABLE.message(isJa = false), cause) {
+    fun localizedMessage(isJa: Boolean = false): String {
+        val raw = message ?: errorCode.message(isJa = false)
+        return if (!isJa) raw else KeystoreErrorCode.localize(raw, locked = locked, isJa = true)
+    }
+}

@@ -27,7 +27,47 @@ class PendingMessageAttachment(
     val bytes: Int get() = data.size
 }
 
-class AttachmentPolicyException(message: String) : Exception(message)
+enum class AttachmentPolicyErrorCode {
+    TOO_MANY_ITEMS,
+    TOTAL_TOO_LARGE,
+    INVALID_NAME,
+    UNSUPPORTED_TYPE,
+    ITEM_TOO_LARGE,
+    ;
+
+    fun toUserErrorCode(): UserErrorCode = when (this) {
+        TOO_MANY_ITEMS -> UserErrorCode.ATTACHMENT_TOO_MANY
+        TOTAL_TOO_LARGE -> UserErrorCode.ATTACHMENT_TOTAL_TOO_LARGE
+        INVALID_NAME -> UserErrorCode.ATTACHMENT_INVALID_NAME
+        UNSUPPORTED_TYPE -> UserErrorCode.ATTACHMENT_UNSUPPORTED_TYPE
+        ITEM_TOO_LARGE -> UserErrorCode.ATTACHMENT_ITEM_TOO_LARGE
+    }
+}
+
+class AttachmentPolicyException(
+    message: String,
+    val errorCode: AttachmentPolicyErrorCode? = null,
+    val itemName: String? = null,
+    val limitMB: Int? = null,
+) : Exception(message) {
+    fun localizedError(isJa: Boolean = false): String {
+        if (!isJa) return message.orEmpty()
+        return when (errorCode) {
+            AttachmentPolicyErrorCode.TOO_MANY_ITEMS -> AttachmentPolicy.tooManyItems(isJa = true)
+            AttachmentPolicyErrorCode.TOTAL_TOO_LARGE -> AttachmentPolicy.totalTooLarge(isJa = true)
+            AttachmentPolicyErrorCode.INVALID_NAME -> AttachmentPolicy.invalidName(isJa = true)
+            AttachmentPolicyErrorCode.UNSUPPORTED_TYPE -> itemName?.let {
+                AttachmentPolicy.unsupportedType(it, isJa = true)
+            } ?: localizeCoreMessage(message.orEmpty(), isJa = true)
+            AttachmentPolicyErrorCode.ITEM_TOO_LARGE -> if (itemName != null && limitMB != null) {
+                AttachmentPolicy.itemTooLarge(itemName, limitMB, isJa = true)
+            } else {
+                localizeCoreMessage(message.orEmpty(), isJa = true)
+            }
+            null -> localizeCoreMessage(message.orEmpty(), isJa = true)
+        }
+    }
+}
 
 /**
  * The same limits apply to the in-app composer and the Share target. Keeping
@@ -60,10 +100,20 @@ object AttachmentPolicy {
     const val TOTAL_TOO_LARGE: String = "Those attachments are larger than 50 MB together."
     const val INVALID_NAME: String = "That file doesn't have a valid filename."
 
-    fun unsupportedType(name: String): String =
-        "$name isn't a supported file. Try PDF, text, Word, Excel, or PowerPoint."
+    fun tooManyItems(isJa: Boolean = false): String =
+        UserErrorCode.ATTACHMENT_TOO_MANY.message(isJa)
 
-    fun itemTooLarge(name: String, limitMB: Int): String = "$name is larger than $limitMB MB."
+    fun totalTooLarge(isJa: Boolean = false): String =
+        UserErrorCode.ATTACHMENT_TOTAL_TOO_LARGE.message(isJa)
+
+    fun invalidName(isJa: Boolean = false): String =
+        UserErrorCode.ATTACHMENT_INVALID_NAME.message(isJa)
+
+    fun unsupportedType(name: String, isJa: Boolean = false): String =
+        UserErrorCode.formatUnsupportedAttachment(name, isJa)
+
+    fun itemTooLarge(name: String, limitMB: Int, isJa: Boolean = false): String =
+        UserErrorCode.formatAttachmentTooLarge(name, limitMB, isJa)
 
     /** `type/subtype` only, lowercased — a `; charset=` parameter is not part of the type. */
     fun normalizedMime(value: String): String =
@@ -78,25 +128,51 @@ object AttachmentPolicy {
 
     /** Throws [AttachmentPolicyException] with the sentence the composer shows. */
     fun validate(attachments: List<PendingMessageAttachment>) {
-        if (attachments.size > MAXIMUM_ITEMS) throw AttachmentPolicyException(TOO_MANY_ITEMS)
+        if (attachments.size > MAXIMUM_ITEMS) {
+            throw AttachmentPolicyException(TOO_MANY_ITEMS, AttachmentPolicyErrorCode.TOO_MANY_ITEMS)
+        }
         if (attachments.sumOf { it.data.size.toLong() } > MAXIMUM_TOTAL_BYTES) {
-            throw AttachmentPolicyException(TOTAL_TOO_LARGE)
+            throw AttachmentPolicyException(TOTAL_TOO_LARGE, AttachmentPolicyErrorCode.TOTAL_TOO_LARGE)
         }
         for (attachment in attachments) {
             val name = attachment.name.trim()
-            if (!validDisplayName(name)) throw AttachmentPolicyException(INVALID_NAME)
+            if (!validDisplayName(name)) {
+                throw AttachmentPolicyException(INVALID_NAME, AttachmentPolicyErrorCode.INVALID_NAME)
+            }
             val mime = normalizedMime(attachment.mime)
             when (attachment.kind) {
                 PendingMessageAttachment.Kind.IMAGE -> {
-                    if (mime !in IMAGE_MIME_TYPES) throw AttachmentPolicyException(unsupportedType(name))
+                    if (mime !in IMAGE_MIME_TYPES) {
+                        throw AttachmentPolicyException(
+                            unsupportedType(name),
+                            AttachmentPolicyErrorCode.UNSUPPORTED_TYPE,
+                            itemName = name,
+                        )
+                    }
                     if (attachment.data.size > MAXIMUM_IMAGE_BYTES) {
-                        throw AttachmentPolicyException(itemTooLarge(name, 10))
+                        throw AttachmentPolicyException(
+                            itemTooLarge(name, 10),
+                            AttachmentPolicyErrorCode.ITEM_TOO_LARGE,
+                            itemName = name,
+                            limitMB = 10,
+                        )
                     }
                 }
                 PendingMessageAttachment.Kind.FILE -> {
-                    if (mime !in DOCUMENT_MIME_TYPES) throw AttachmentPolicyException(unsupportedType(name))
+                    if (mime !in DOCUMENT_MIME_TYPES) {
+                        throw AttachmentPolicyException(
+                            unsupportedType(name),
+                            AttachmentPolicyErrorCode.UNSUPPORTED_TYPE,
+                            itemName = name,
+                        )
+                    }
                     if (attachment.data.size > MAXIMUM_FILE_BYTES) {
-                        throw AttachmentPolicyException(itemTooLarge(name, 25))
+                        throw AttachmentPolicyException(
+                            itemTooLarge(name, 25),
+                            AttachmentPolicyErrorCode.ITEM_TOO_LARGE,
+                            itemName = name,
+                            limitMB = 25,
+                        )
                     }
                 }
             }

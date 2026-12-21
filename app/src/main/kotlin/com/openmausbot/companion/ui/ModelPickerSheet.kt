@@ -6,14 +6,21 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.core.Instance
@@ -55,17 +63,33 @@ fun ModelPickerModalSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        ModelPickerBody(
-            botBusy = botBusy,
-            savedSelection = savedSelection,
-            instances = instances,
-            modelsLoaded = modelsLoaded,
-            isJa = isJa,
-            strings = strings,
-            onSelect = onSelect,
-            onDismiss = onDismiss,
-        )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.85f)
+                .imePadding()
+                .navigationBarsPadding(),
+        ) {
+            ModelPickerBody(
+                botBusy = botBusy,
+                savedSelection = savedSelection,
+                instances = instances,
+                modelsLoaded = modelsLoaded,
+                isJa = isJa,
+                strings = strings,
+                onSelect = onSelect,
+                onDismiss = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -86,11 +110,10 @@ fun ModelPickerBody(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp),
+            .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Fixed header: title, search field, status note, and reasoning chips never scroll away.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -99,6 +122,7 @@ fun ModelPickerBody(
                 text = strings.modelLabel,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -119,6 +143,7 @@ fun ModelPickerBody(
                 Text(
                     text = if (isJa) "プロバイダ・モデルを検索" else "Search providers or models",
                     style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
                 )
             },
             trailingIcon = {
@@ -139,7 +164,7 @@ fun ModelPickerBody(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 20.dp),
+                    .padding(top = 20.dp, bottom = 28.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -196,16 +221,18 @@ fun ModelPickerBody(
                         Box(
                             modifier = Modifier
                                 .alpha(if (enabled) 1f else 0.45f)
+                                .defaultMinSize(minHeight = 36.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
                                 )
                                 .clickable(enabled = enabled) {
                                     if (!canSend) return@clickable
                                     onSelect(nextSelection, false)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = label,
@@ -224,6 +251,7 @@ fun ModelPickerBody(
                     text = ModelRules.noneAvailable(isJa),
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTint,
+                    modifier = Modifier.padding(bottom = 28.dp),
                 )
             } else {
                 val filtered = ModelRules.filterInstanceModels(instances, savedSelection, query)
@@ -232,66 +260,84 @@ fun ModelPickerBody(
                         text = if (isJa) "該当するモデルがありません" else "No matching models",
                         style = MaterialTheme.typography.bodyMedium,
                         color = secondaryTint,
-                        modifier = Modifier.padding(vertical = 12.dp),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 28.dp),
                     )
                 } else {
-                    filtered.forEach { (inst, models) ->
-                        Text(
-                            text = ModelRules.instanceLabel(inst, isJa),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = secondaryTint,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                        models.forEach { choice ->
-                            val isSelected = savedSelection.instanceId == inst.instanceId &&
-                                savedSelection.model == choice.id
-                            // A provider change drops the saved effort (the `defaultsFor` rule);
-                            // staying on the provider keeps it only while the provider still offers it.
-                            val nextEffort = if (inst.instanceId == savedSelection.instanceId) {
-                                savedSelection.effort?.takeIf { it in ModelRules.effortLevels(inst) }
-                            } else {
-                                null
-                            }
-                            val nextSelection = ModelSelection(inst.instanceId, choice.id, nextEffort)
-                            val canSend = ModelRules.canApply(
-                                loaded = modelsLoaded,
-                                botBusy = botBusy,
-                                instance = inst,
-                                draft = nextSelection,
-                                saved = savedSelection,
-                            )
-                            val rowEnabled = canSend || isSelected
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .alpha(if (rowEnabled) 1f else 0.45f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.surfaceVariant
-                                        else Color.Transparent,
-                                    )
-                                    .clickable(enabled = rowEnabled) {
-                                        if (!canSend) {
-                                            onDismiss()
-                                            return@clickable
-                                        }
-                                        onSelect(nextSelection, true)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .testTag("model-picker-list"),
+                        contentPadding = PaddingValues(bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        filtered.forEach { (inst, models) ->
+                            item(key = "header-${inst.instanceId}") {
                                 Text(
-                                    text = choice.id,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
+                                    text = ModelRules.instanceLabel(inst, isJa),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = secondaryTint,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                                 )
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                            }
+                            items(
+                                items = models,
+                                key = { choice -> "model-${inst.instanceId}-${choice.id}" },
+                            ) { choice ->
+                                val isSelected = savedSelection.instanceId == inst.instanceId &&
+                                    savedSelection.model == choice.id
+                                // A provider change drops the saved effort (the `defaultsFor` rule);
+                                // staying on the provider keeps it only while the provider still offers it.
+                                val nextEffort = if (inst.instanceId == savedSelection.instanceId) {
+                                    savedSelection.effort?.takeIf { it in ModelRules.effortLevels(inst) }
+                                } else {
+                                    null
+                                }
+                                val nextSelection = ModelSelection(inst.instanceId, choice.id, nextEffort)
+                                val canSend = ModelRules.canApply(
+                                    loaded = modelsLoaded,
+                                    botBusy = botBusy,
+                                    instance = inst,
+                                    draft = nextSelection,
+                                    saved = savedSelection,
+                                )
+                                val rowEnabled = canSend || isSelected
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
+                                        .alpha(if (rowEnabled) 1f else 0.45f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh
+                                            else Color.Transparent,
+                                        )
+                                        .clickable(enabled = rowEnabled) {
+                                            if (!canSend) {
+                                                onDismiss()
+                                                return@clickable
+                                            }
+                                            onSelect(nextSelection, true)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = choice.id,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -1,5 +1,6 @@
 package com.openmausbot.companion.core
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -268,11 +269,15 @@ class CompanionClient(
     ).hits
 
     suspend fun export(threadId: String, format: String): TranscriptExport {
-        val raw = perform(makeRequest(
-            "GET",
-            "/api/threads/${segment(threadId)}/export",
-            listOf("format" to format),
-        ))
+        val raw = perform(
+            makeRequest(
+                "GET",
+                "/api/threads/${segment(threadId)}/export",
+                listOf("format" to format),
+            ),
+            maxBytes = DEFAULT_MAX_RESPONSE_BYTES,
+            sizeLimitMessage = EXPORT_TOO_LARGE_MESSAGE,
+        )
         check(raw)
         val fallback = "transcript.${if (format == "json") "json" else "md"}"
         val filename = raw.headers["Content-Disposition"]
@@ -324,7 +329,11 @@ class CompanionClient(
         send(makeRequest("GET", "/api/connectors/connected"))
 
     suspend fun image(threadId: String, messageId: String): ByteArray {
-        val raw = perform(makeRequest("GET", "/api/threads/${segment(threadId)}/messages/${segment(messageId)}/image"))
+        val raw = perform(
+            makeRequest("GET", "/api/threads/${segment(threadId)}/messages/${segment(messageId)}/image"),
+            maxBytes = MAXIMUM_FILE_DOWNLOAD_BYTES,
+            sizeLimitMessage = FILE_TOO_LARGE_MESSAGE,
+        )
         check(raw)
         return raw.data
     }
@@ -352,11 +361,13 @@ class CompanionClient(
                     entry?.let { put("entry", it) }
                 },
             ),
+            maxBytes = MAXIMUM_FILE_DOWNLOAD_BYTES,
+            sizeLimitMessage = FILE_TOO_LARGE_MESSAGE,
         )
         check(raw)
         val declared = raw.headers["Content-Length"]?.trim()?.toLongOrNull() ?: -1L
         if (declared > MAXIMUM_FILE_DOWNLOAD_BYTES || raw.data.size > MAXIMUM_FILE_DOWNLOAD_BYTES) {
-            throw APIError.Transport("That file is larger than 25 MB.")
+            throw APIError.Transport(FILE_TOO_LARGE_MESSAGE)
         }
         val rawContentType = raw.headers["Content-Type"].orEmpty()
         val contentType = if (AttachmentPolicy.validMime(rawContentType)) {
@@ -393,6 +404,8 @@ class CompanionClient(
                     put("listFolder", true)
                 },
             ),
+            maxBytes = MAXIMUM_FILE_DOWNLOAD_BYTES,
+            sizeLimitMessage = FILE_TOO_LARGE_MESSAGE,
         )
         check(raw)
         if (raw.headers["x-openmausbot-folder"] != "1") return null
@@ -407,7 +420,11 @@ class CompanionClient(
 
     suspend fun avatar(path: String): ByteArray {
         if (!validAvatarPath(path)) throw APIError.BadUrl
-        val raw = perform(makeRequest("GET", path))
+        val raw = perform(
+            makeRequest("GET", path),
+            maxBytes = AVATAR_MAX_BYTES,
+            sizeLimitMessage = AVATAR_TOO_LARGE_MESSAGE,
+        )
         check(raw)
         return raw.data
     }
@@ -574,14 +591,18 @@ class CompanionClient(
      * An empty [voiceId] means the workspace default.
      */
     suspend fun speak(text: String, voiceId: String?): ByteArray {
-        val raw = perform(makeRequest(
-            "POST",
-            "/api/tts/speak",
-            body = buildJsonObject {
-                put("text", text.take(500))
-                if (!voiceId.isNullOrEmpty()) put("voiceId", voiceId)
-            },
-        ))
+        val raw = perform(
+            makeRequest(
+                "POST",
+                "/api/tts/speak",
+                body = buildJsonObject {
+                    put("text", text.take(500))
+                    if (!voiceId.isNullOrEmpty()) put("voiceId", voiceId)
+                },
+            ),
+            maxBytes = MAXIMUM_FILE_DOWNLOAD_BYTES,
+            sizeLimitMessage = FILE_TOO_LARGE_MESSAGE,
+        )
         check(raw)
         return raw.data
     }
@@ -1295,16 +1316,20 @@ class CompanionClient(
     private suspend fun perform(
         request: Request,
         requestClient: OkHttpClient = actionClient,
+        maxBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
+        sizeLimitMessage: String = RESPONSE_TOO_LARGE_MESSAGE,
     ): RawResponse {
         if (token != null && connection.serverEnvironmentId != null) {
             verifyServerEnvironment()
         }
-        return performUnchecked(request, requestClient)
+        return performUnchecked(request, requestClient, maxBytes, sizeLimitMessage)
     }
 
     private suspend fun performUnchecked(
         request: Request,
         requestClient: OkHttpClient = actionClient,
+        maxBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
+        sizeLimitMessage: String = RESPONSE_TOO_LARGE_MESSAGE,
     ): RawResponse = suspendCancellableCoroutine { continuation ->
         val call = requestClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
@@ -1323,9 +1348,18 @@ class CompanionClient(
                         val result = RawResponse(
                             code = response.code,
                             headers = response.headers,
-                            data = response.body?.bytes() ?: ByteArray(0),
+                            data = readResponseBytes(
+                                response = response,
+                                maxBytes = maxBytes,
+                                sizeLimitMessage = sizeLimitMessage,
+                                onLimitExceeded = { call.cancel() },
+                            ),
                         )
                         if (continuation.isActive) continuation.resume(result)
+                    }
+                } catch (error: APIError) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(error)
                     }
                 } catch (error: IOException) {
                     if (continuation.isActive) {
@@ -1365,8 +1399,53 @@ class CompanionClient(
         private const val PHONE_POLL_CALL_TIMEOUT_SECONDS = 45L
         private const val STREAM_IDLE_TIMEOUT_SECONDS = 90L
         private const val AVATAR_MAX_BYTES = 10 * 1_024 * 1_024
+        private const val DEFAULT_MAX_RESPONSE_BYTES = 50 * 1_024 * 1_024
+        private const val STREAM_BUFFER_BYTES = 64 * 1_024
+        private const val FILE_TOO_LARGE_MESSAGE = "That file is larger than 25 MB."
+        private const val AVATAR_TOO_LARGE_MESSAGE = "That image is larger than 10 MB."
+        private const val EXPORT_TOO_LARGE_MESSAGE = "That export is larger than 50 MB."
+        private const val RESPONSE_TOO_LARGE_MESSAGE = "The computer sent a response that is too large."
         const val SHARE_FILE_MAX_BYTES = 25 * 1_024 * 1_024
         const val MAXIMUM_FILE_DOWNLOAD_BYTES = AttachmentPolicy.MAXIMUM_FILE_BYTES
+
+        internal fun readResponseBytes(
+            response: Response,
+            maxBytes: Int,
+            sizeLimitMessage: String,
+            onLimitExceeded: () -> Unit = {},
+        ): ByteArray {
+            val declaredHeader = response.headers["Content-Length"]?.trim()?.toLongOrNull() ?: -1L
+            val body = response.body ?: return ByteArray(0)
+            val declaredBody = body.contentLength()
+            if (declaredHeader > maxBytes.toLong() || declaredBody > maxBytes.toLong()) {
+                onLimitExceeded()
+                throw APIError.Transport(sizeLimitMessage)
+            }
+            val initialCapacity = if (declaredBody in 1L..STREAM_BUFFER_BYTES.toLong()) {
+                declaredBody.toInt()
+            } else {
+                8 * 1_024
+            }
+            val out = ByteArrayOutputStream(initialCapacity)
+            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+            var total = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    val remainingAllowed = (maxBytes.toLong() + 1L) - total
+                    val toRead = minOf(buffer.size.toLong(), remainingAllowed).toInt()
+                    val read = input.read(buffer, 0, toRead)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    total += read
+                    if (total > maxBytes.toLong()) {
+                        onLimitExceeded()
+                        throw APIError.Transport(sizeLimitMessage)
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            return out.toByteArray()
+        }
 
         /**
          * The name to show a downloaded file under: `filename*=` first, then

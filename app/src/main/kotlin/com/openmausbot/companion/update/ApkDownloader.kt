@@ -57,43 +57,56 @@ interface UpdateDownloader {
 }
 
 /** GETs a release asset with OkHttp and exposes its body as an [ApkStream]. */
-suspend fun openOkHttpApkStream(client: OkHttpClient, url: String): ApkStream =
-    withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/octet-stream")
-            .header("User-Agent", GitHubReleaseApi.USER_AGENT)
-            .build()
-        val response = client.newCall(request).execute()
-        if (!response.isSuccessful) {
-            val code = response.code
-            response.close()
-            throw ReleaseFetchException(code)
-        }
-        val body = response.body
-        if (body == null) {
-            response.close()
-            throw IOException("The download response had no body.")
-        }
-        ApkStream(
-            totalBytes = body.contentLength(),
-            input = body.byteStream(),
-            onClose = { response.close() },
-        )
+suspend fun openOkHttpApkStream(
+    client: OkHttpClient,
+    url: String,
+    validateUrl: UrlValidator = GitHubReleaseApi::isTrustedGitHubAssetUrl,
+): ApkStream = withContext(Dispatchers.IO) {
+    if (!validateUrl(url)) {
+        throw IOException("Blocked untrusted update URL.")
     }
+    val request = Request.Builder()
+        .url(url.trim())
+        .header("Accept", "application/octet-stream")
+        .header("User-Agent", GitHubReleaseApi.USER_AGENT)
+        .build()
+    val response = GitHubReleaseApi.executeWithTrustedRedirects(client, request, validateUrl)
+    if (!response.isSuccessful) {
+        val code = response.code
+        response.close()
+        throw ReleaseFetchException(code)
+    }
+    val body = response.body
+    if (body == null) {
+        response.close()
+        throw IOException("The download response had no body.")
+    }
+    ApkStream(
+        totalBytes = body.contentLength(),
+        input = body.byteStream(),
+        onClose = { response.close() },
+    )
+}
 
 /** The production downloader: OkHttp streaming into `filesDir/updates`. */
-fun okHttpDownloader(client: OkHttpClient): ApkDownloader =
-    ApkDownloader(openStream = { url -> openOkHttpApkStream(client, url) })
+fun okHttpDownloader(
+    client: OkHttpClient,
+    validateUrl: UrlValidator = GitHubReleaseApi::isTrustedGitHubAssetUrl,
+): ApkDownloader = ApkDownloader(
+    openStream = { url -> openOkHttpApkStream(client, url, validateUrl) },
+    validateUrl = validateUrl,
+)
 
 /**
  * Streams an APK to a temporary `.part` file, hashes it while writing, and
- * only renames it into place once it matches the published SHA-256 (when one
- * was available). A mismatch, a transport error or cancellation deletes the
- * partial file and leaves no APK behind.
+ * only renames it into place once it matches the published SHA-256. Missing
+ * checksums and untrusted URLs fail closed before downloading. A mismatch,
+ * transport error or cancellation deletes the partial file and leaves no APK
+ * behind.
  */
 class ApkDownloader(
     private val openStream: suspend (String) -> ApkStream,
+    private val validateUrl: UrlValidator = GitHubReleaseApi::isTrustedGitHubAssetUrl,
 ) : UpdateDownloader {
     override suspend fun download(
         url: String,
@@ -102,6 +115,17 @@ class ApkDownloader(
         expectedSizeBytes: Long,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit,
     ): DownloadOutcome = withContext(Dispatchers.IO) {
+        if (!validateUrl(url)) {
+            return@withContext DownloadOutcome.Failure(
+                "Refused to download update from an untrusted URL.",
+                DownloadFailureReason.NETWORK,
+            )
+        }
+        val expected = Checksum.parseDigest(expectedSha256)
+            ?: return@withContext DownloadOutcome.Failure(
+                "A SHA-256 checksum is required to download this update.",
+                DownloadFailureReason.CHECKSUM_UNAVAILABLE,
+            )
         val directory = destination.parentFile
             ?: return@withContext DownloadOutcome.Failure(
                 "The update folder is missing.",
@@ -122,14 +146,13 @@ class ApkDownloader(
                 if (file != destination && file != part) runCatching { file.delete() }
             }
 
-            val expected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
             val digest = MessageDigest.getInstance("SHA-256")
-            val stream = openStream(url)
+            val stream = openStream(url.trim())
             val totalBytes = if (stream.totalBytes > 0) stream.totalBytes else expectedSizeBytes
             val written = copyAndHash(stream, part, digest, totalBytes, onProgress)
 
             val actual = digest.digest().toHexString()
-            if (expected != null && !Checksum.matches(expected, actual)) {
+            if (!Checksum.matches(expected, actual)) {
                 part.delete()
                 return@withContext DownloadOutcome.Failure(
                     "The downloaded APK did not match its SHA-256 checksum.",

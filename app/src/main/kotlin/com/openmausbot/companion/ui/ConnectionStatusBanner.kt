@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.localizeCoreMessage
 import kotlinx.coroutines.launch
 
 /**
@@ -43,7 +44,7 @@ fun ConnectionStatusBanner(modifier: Modifier = Modifier) {
     val text: String? = when (val current = status) {
         Session.Status.Live, Session.Status.Unpaired -> null
         Session.Status.Connecting -> if (isJa) "接続中…" else "Connecting…"
-        is Session.Status.Offline -> current.message
+        is Session.Status.Offline -> localizeCoreMessage(current.message, isJa)
         Session.Status.Unauthorized ->
             if (isJa) {
                 "このスマートフォンのペアリングがコンピューター側で解除されました。"

@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.openmausbot.companion.browser.CloudDesktopBrowserErrorCode
 import androidx.compose.ui.unit.sp
 import com.openmausbot.companion.R
 import kotlinx.coroutines.delay
@@ -239,7 +240,9 @@ fun ComputerScreen(
                                 // Minted per join, handed straight to the browser
                                 // and kept nowhere: no field, no saved state, no
                                 // log. The next join asks the harness again.
-                                failure = environment.openCloudDesktop(session.cloudDesktop(bot))
+                                failure = environment.openCloudDesktop(session.cloudDesktop(bot))?.let {
+                                    CloudDesktopBrowserErrorCode.localize(it, isJa)
+                                }
                             } catch (error: Throwable) {
                                 if (error is kotlinx.coroutines.CancellationException) throw error
                                 failure = error.message ?: if (isJa) "クラウドデスクトップを開けませんでした。" else "Could not open the cloud desktop."

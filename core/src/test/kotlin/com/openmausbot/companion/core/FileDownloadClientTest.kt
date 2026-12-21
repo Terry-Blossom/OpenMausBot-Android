@@ -1,11 +1,19 @@
 package com.openmausbot.companion.core
 
+import java.io.InputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
+import okio.buffer
+import okio.source
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -141,5 +149,110 @@ class FileDownloadClientTest {
         val error = assertFailsWith<APIError.Status> { client.downloadFile("thread-1", "message-1", "/Users/test/x.txt") }
         assertEquals(403, error.code)
         assertEquals("that file is outside this conversation", error.message)
+    }
+
+    @Test
+    fun readResponseBytesRejectsOversizedDeclaredContentLengthWithoutReadingBody() {
+        var bytesRead = 0L
+        var cancelled = false
+        val stream = object : InputStream() {
+            override fun read(): Int {
+                bytesRead += 1
+                return 'x'.code
+            }
+        }
+        val response = Response.Builder()
+            .request(Request.Builder().url("http://127.0.0.1/file").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .header("Content-Length", "1025")
+            .body(stream.source().buffer().asResponseBody("application/octet-stream".toMediaType(), 1025L))
+            .build()
+
+        val error = assertFailsWith<APIError.Transport> {
+            response.use {
+                CompanionClient.readResponseBytes(
+                    response = it,
+                    maxBytes = 1024,
+                    sizeLimitMessage = "Too large.",
+                    onLimitExceeded = { cancelled = true },
+                )
+            }
+        }
+
+        assertEquals("Too large.", error.detail)
+        assertTrue(cancelled)
+        assertEquals(0L, bytesRead)
+    }
+
+    @Test
+    fun readResponseBytesStopsStreamingAfterMaxBytesPlusOne() {
+        var bytesRead = 0L
+        var bytesLeftInBuffer = -1L
+        var cancelled = false
+        val stream = object : InputStream() {
+            private var remaining = 1_000_000L
+            override fun read(): Int {
+                if (remaining <= 0) return -1
+                remaining -= 1
+                bytesRead += 1
+                return 7
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) return -1
+                val n = minOf(len.toLong(), remaining).toInt()
+                b.fill(7, off, off + n)
+                remaining -= n
+                bytesRead += n
+                return n
+            }
+        }
+        val buffered = stream.source().buffer()
+        val response = Response.Builder()
+            .request(Request.Builder().url("http://127.0.0.1/stream").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(buffered.asResponseBody("application/octet-stream".toMediaType(), -1L))
+            .build()
+
+        val error = assertFailsWith<APIError.Transport> {
+            response.use {
+                CompanionClient.readResponseBytes(
+                    response = it,
+                    maxBytes = 1024,
+                    sizeLimitMessage = "Too large.",
+                    onLimitExceeded = {
+                        cancelled = true
+                        bytesLeftInBuffer = buffered.buffer.size
+                    },
+                )
+            }
+        }
+
+        assertEquals("Too large.", error.detail)
+        assertTrue(cancelled)
+        assertEquals(1025L, bytesRead - bytesLeftInBuffer, "readResponseBytes must consume at most maxBytes + 1")
+        // Okio's RealBufferedSource prefetches in 8,192-byte segments on refill.
+        assertTrue(bytesRead <= 8_192L, "expected upstream read capped to one 8 KiB segment, got $bytesRead")
+    }
+
+    @Test
+    fun readResponseBytesReturnsExactPayloadAtLimit() {
+        val payload = ByteArray(1024) { (it % 127).toByte() }
+        val response = Response.Builder()
+            .request(Request.Builder().url("http://127.0.0.1/exact").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(Buffer().write(payload).asResponseBody("application/octet-stream".toMediaType(), payload.size.toLong()))
+            .build()
+
+        val actual = response.use {
+            CompanionClient.readResponseBytes(it, maxBytes = 1024, sizeLimitMessage = "Too large.")
+        }
+
+        assertContentEquals(payload, actual)
     }
 }

@@ -98,6 +98,9 @@ object HandoffCopy {
     fun waitingOnName(name: String, isJa: Boolean): String = if (isJa) "$name 待ち" else "Waiting on $name"
     fun waitingOnTeammate(isJa: Boolean): String = if (isJa) "チームメイト待ち" else "Waiting on a teammate"
     fun waitingOnYou(isJa: Boolean): String = if (isJa) "あなたの対応待ち" else "Waiting on you"
+    fun requesting(isJa: Boolean): String = if (isJa) "依頼中…" else "Requesting…"
+    fun workingEllipsis(isJa: Boolean): String = if (isJa) "作業中…" else "Working…"
+    fun needsAttention(isJa: Boolean): String = if (isJa) "対応が必要" else "Needs attention"
     fun doneWhen(criteria: String, isJa: Boolean): String =
         if (isJa) "完了の条件：$criteria" else "Done when: $criteria"
 
@@ -121,6 +124,26 @@ object HandoffCopy {
         HandoffState.DONE -> done(isJa)
         HandoffState.FAILED -> failed(isJa)
         HandoffState.UNKNOWN -> null
+    }
+
+    /**
+     * Compact status wording for the bottom `BotExchangeLine`-style popup pill:
+     * `依頼中…` / `作業中…` / `対応が必要` / `{name} 待ち` (and matching English).
+     * Settled states (`done`, `failed`, `unknown`) stay hidden.
+     */
+    fun exchangeStatusLabel(handoff: HandoffStatus, isJa: Boolean): String? = when (handoff.state) {
+        HandoffState.CLAIMED -> requesting(isJa)
+        HandoffState.WORKING -> workingEllipsis(isJa)
+        HandoffState.WAITING -> {
+            val waiting = handoff.waitingOn
+            val name = waiting?.name?.trim().orEmpty()
+            when {
+                waiting?.isPerson == true && name.isEmpty() -> needsAttention(isJa)
+                waiting != null -> waitingOnLabel(waiting, isJa)
+                else -> waitingOnTeammate(isJa)
+            }
+        }
+        HandoffState.DONE, HandoffState.FAILED, HandoffState.UNKNOWN -> null
     }
 
     /** `chat.handoff.for` / `forPrivate`: `{status} · for {name}`. */
@@ -156,7 +179,12 @@ data class TeammatePopupState(
     val doneWhen: String? = null,
     /** True when the desktop's waiting-for-teammates flag alone puts the block up. */
     val generic: Boolean = false,
+    val requesterBotId: String? = null,
+    val targetBotId: String? = null,
 ) {
+    /** True when both ends of the hand-off are known and distinct. */
+    val hasPair: Boolean get() = pairLabel() != null
+
     /** `A ←→ B`, when both ends are known and different. */
     fun pairLabel(): String? {
         val a = requester?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -165,16 +193,19 @@ data class TeammatePopupState(
         return "$a ${HandoffCopy.ARROW} $b"
     }
 
-    /** The pill's one-line label: `A ←→ B 作業中`, `Waiting on {name}`, or `Teammates working`. */
+    /** Status word for the bottom exchange pill (`依頼中…`, `作業中…`, `対応が必要`, `{name} 待ち`). */
+    fun statusLabel(isJa: Boolean): String? {
+        if (generic) return null
+        return handoff?.let { HandoffCopy.exchangeStatusLabel(it, isJa) }
+    }
+
+    /** The pill's one-line label: `A ←→ B · 作業中…`, `Waiting on {name}`, or `Teammates working`. */
     fun headline(isJa: Boolean): String {
         val h = handoff
         if (h == null || generic) return HandoffCopy.teammatesWorking(isJa)
-        val status = HandoffCopy.stateLabel(h, isJa) ?: return HandoffCopy.teammatesWorking(isJa)
+        val status = HandoffCopy.exchangeStatusLabel(h, isJa) ?: return HandoffCopy.teammatesWorking(isJa)
         val pair = pairLabel()
-        if (pair != null) return "$pair $status"
-        if (h.state == HandoffState.WAITING) {
-            HandoffCopy.waitingOnLabel(h.waitingOn, isJa)?.let { return it }
-        }
+        if (pair != null) return "$pair · $status"
         return status
     }
 
@@ -199,14 +230,14 @@ data class TeammatePopupState(
 }
 
 /**
- * When and what the teammates-working header status and the bottom
- * teammate-to-teammate popup show. Ported from PC `ChatView`'s
- * `teammatesWorking = !advanced && !bot.busy && Boolean(bot.waitingForTeammates)`
- * and the hand-off line's `claimed|working|waiting|done|failed` states.
+ * When and what the bottom teammate-to-teammate exchange pill shows.
+ * Issue #58 aligns with PC Simple mode: idle `waitingForTeammates` without a
+ * concrete active hand-off is merged into the bottom-left `WorkingBubble`
+ * instead of rendering a header chip or a duplicate generic bottom pill.
  */
 object TeammateWorkingPolicy {
-    /** The desktop's `chat.teammatesWorking` header status. */
-    fun showsHeaderStatus(chat: Chat): Boolean = chat is Chat.BotChat && !chat.busy && chat.waitingForTeammates
+    /** Header status chip was removed in Issue #58 (shown in `WorkingBubble` instead). */
+    fun showsHeaderStatus(chat: Chat): Boolean = false
 
     /** The newest still-in-flight hand-off on the visible transcript, if any. */
     fun activeHandoffMessage(transcript: List<Message>): Message? {
@@ -227,31 +258,42 @@ object TeammateWorkingPolicy {
     fun activeHandoff(transcript: List<Message>): HandoffStatus? = activeHandoffMessage(transcript)?.handoff
 
     /**
-     * The bottom block's model, or null when it should not show. It shows while
-     * a hand-off on the transcript is claimed/working/waiting, and while the
-     * chat itself is idle but its task waits for teammates (`waitingForTeammates`).
-     * A busy chat with no active hand-off keeps its own working popup instead.
+     * The bottom exchange pill's model, or null when it should stay hidden.
+     * Shows only while a concrete hand-off on the transcript is still active
+     * (`claimed`, `working`, or `waiting`). Idle `waitingForTeammates` alone
+     * returns null so it stays exclusively in the bottom-left `WorkingBubble`.
      */
     fun popup(chat: Chat, transcript: List<Message>): TeammatePopupState? {
         val message = activeHandoffMessage(transcript)
-        val handoff = message?.handoff
-        if (handoff == null) {
-            return if (!chat.busy && chat.waitingForTeammates) TeammatePopupState(generic = true) else null
-        }
+        val handoff = message?.handoff ?: return null
         val bot = (chat as? Chat.BotChat)?.bot
+        val chatBotId = bot?.id?.trim()?.takeIf { it.isNotEmpty() }
         val chatName = bot?.name?.trim()?.takeIf { it.isNotEmpty() }
-        val peerName = message.peerAskContent?.name?.trim()?.takeIf { it.isNotEmpty() }
+        val peer = message.peerAskContent
+        val peerName = peer?.name?.trim()?.takeIf { it.isNotEmpty() }
+        val peerBotId = peer?.botId?.trim()?.takeIf { it.isNotEmpty() }
         val fromName = message.from?.name?.trim()?.takeIf { it.isNotEmpty() }
+        val fromBotId = message.from?.botId?.trim()?.takeIf { it.isNotEmpty() }
         val waitingOn = handoff.waitingOn
         val waitingBot = waitingOn?.takeIf { waitingOn.name.isNotBlank() && (waitingOn.isBot || waitingOn.kind.isBlank()) }
             ?.name?.trim()?.takeIf { it.isNotEmpty() }
         val requester = peerName ?: fromName ?: if (message.role == Message.Role.BOT) chatName else null
+        val requesterBotId = when {
+            peerName != null -> peerBotId
+            fromName != null -> fromBotId
+            message.role == Message.Role.BOT -> chatBotId
+            else -> null
+        }
         val target = when {
             // An incoming peer request: the requester is the peer and this chat's bot is working on it.
             peerName != null -> chatName
             // An outgoing row: the waited-on bot names the other end while it is working, but
             // when the state is `waiting` that name belongs in the status ("{name} 待ち"), not in a pair.
             waitingBot != null && handoff.state != HandoffState.WAITING -> waitingBot
+            else -> null
+        }
+        val targetBotId = when {
+            peerName != null -> chatBotId
             else -> null
         }
         val doneWhen = handoff.doneWhen?.trim()?.takeIf { it.isNotEmpty() }
@@ -262,6 +304,8 @@ object TeammateWorkingPolicy {
             handoff = handoff,
             doneWhen = doneWhen,
             generic = false,
+            requesterBotId = requesterBotId,
+            targetBotId = targetBotId,
         )
     }
 }

@@ -523,26 +523,44 @@ data class PairingInvite(val connection: Connection, val credential: String) {
 }
 
 sealed class APIError(message: String, cause: Throwable? = null) : IOException(message, cause) {
+    open val errorCode: UserErrorCode? = null
+
+    open fun localizedError(isJa: Boolean = false): String =
+        if (!isJa) message.orEmpty() else errorCode?.message(true) ?: localizeCoreMessage(message.orEmpty(), true)
+
     class Status(
         val code: Int,
         val serverMessage: String? = null,
         /** The server's stable refusal key (e.g. `serverError.emailDraft.changed`), when it sent one. */
         val serverErrorKey: String? = null,
-    ) : APIError(serverMessage ?: defaultMessage(code))
+    ) : APIError(serverMessage ?: defaultMessage(code)) {
+        override val errorCode: UserErrorCode? =
+            if (serverMessage == null) UserErrorCode.fromHttpStatus(code) else null
 
-    class Transport(val detail: String, cause: Throwable? = null) : APIError(detail, cause)
+        override fun localizedError(isJa: Boolean): String =
+            serverMessage ?: defaultMessage(code, isJa)
+    }
 
-    data object BadUrl : APIError("That address doesn't look right.")
+    class Transport(
+        val detail: String,
+        cause: Throwable? = null,
+        override val errorCode: UserErrorCode? = null,
+    ) : APIError(detail, cause) {
+        override fun localizedError(isJa: Boolean): String =
+            if (!isJa) message.orEmpty()
+            else errorCode?.message(true) ?: localizeCoreMessage(detail, true)
+    }
+
+    data object BadUrl : APIError(UserErrorCode.API_BAD_URL.message(isJa = false)) {
+        override val errorCode: UserErrorCode = UserErrorCode.API_BAD_URL
+
+        override fun localizedError(isJa: Boolean): String = UserErrorCode.API_BAD_URL.message(isJa)
+    }
 
     val isUnauthorized: Boolean get() = this is Status && code == 401
 
     companion object {
-        private fun defaultMessage(code: Int): String = when (code) {
-            401 -> "This phone is not paired with that computer."
-            403 -> "That can only be done on the computer itself."
-            404 -> "That is no longer there."
-            409 -> "The bot is busy — stop it first."
-            else -> "The computer answered with an error ($code)."
-        }
+        private fun defaultMessage(code: Int, isJa: Boolean = false): String =
+            UserErrorCode.formatHttpStatus(code, isJa)
     }
 }

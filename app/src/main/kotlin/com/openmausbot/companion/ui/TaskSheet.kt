@@ -1,29 +1,49 @@
 package com.openmausbot.companion.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -31,32 +51,78 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotTask
-import com.openmausbot.companion.core.Chat
-import com.openmausbot.companion.core.Session
-import kotlinx.coroutines.launch
-import com.openmausbot.companion.core.ChatTarget
-import com.openmausbot.companion.core.target
-import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.BotThreadGroup
-import com.openmausbot.companion.core.isSnoozed
-import com.openmausbot.companion.core.threadGroups
+import com.openmausbot.companion.core.Chat
+import com.openmausbot.companion.core.ChatTarget
+import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.isArchived
+import com.openmausbot.companion.core.isSnoozed
+import com.openmausbot.companion.core.target
+import com.openmausbot.companion.core.threadGroups
+import kotlinx.coroutines.launch
+
+/**
+ * Lightweight outlined folder glyph so section headers avoid emoji and do not
+ * pull `material-icons-extended` into the app.
+ */
+private val FolderOutlineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "FolderOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(4f, 20f)
+            horizontalLineTo(20f)
+            curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f)
+            verticalLineTo(8f)
+            curveTo(22f, 6.9f, 21.1f, 6f, 20f, 6f)
+            horizontalLineTo(12f)
+            lineTo(10f, 4f)
+            horizontalLineTo(4f)
+            curveTo(2.9f, 4f, 2f, 4.9f, 2f, 6f)
+            verticalLineTo(18f)
+            curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f)
+            close()
+        }
+    }.build()
+}
 
 /**
  * Separate contexts for an agent or channel — the port of
  * `ios/App/TaskManagerView.swift`.
  *
- * A compact dialog rather than a screen, because tasks are conversation
+ * A bottom sheet rather than a full screen, because tasks are conversation
  * navigation, not host configuration.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,7 +138,8 @@ fun TaskSheet(
     val session = LocalCompanion.current.session
     val scope = rememberCoroutineScope()
     val state by session.state.collectAsState()
-    val isJa = LocalAppStrings.current.isJa
+    val strings = LocalAppStrings.current
+    val isJa = strings.isJa
 
     // The live record, so busy and the task list stay current as frames land.
     val current = remember(state, chat) {
@@ -97,6 +164,7 @@ fun TaskSheet(
     var pendingSnooze by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var archivedExpanded by rememberSaveable { mutableStateOf(false) }
 
     fun failed() {
         error = session.actionError ?: if (isJa) {
@@ -105,6 +173,19 @@ fun TaskSheet(
             "Couldn't update this thread. Try again."
         }
         session.actionError = null
+    }
+
+    val createNewThread: () -> Unit = {
+        saving = true
+        error = null
+        scope.launch {
+            val created = createTask(session, current, null)
+            saving = false
+            if (created == null) failed() else {
+                onSelectTask(created.target)
+                onDismiss()
+            }
+        }
     }
 
     // The person's own filing folds to the sheet's tail, out of the folders:
@@ -156,130 +237,224 @@ fun TaskSheet(
     // snoozing offer must notice without waiting for the next snapshot.
     val now = rememberSnoozeNow(groups.flatMap { it.tasks })
 
-    BasicAlertDialog(
+    val dismissGate = remember {
+        { value: SheetValue -> value != SheetValue.Hidden || !saving }
+    }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = dismissGate,
+    )
+
+    ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = true),
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .testTag("task-sheet"),
         ) {
-            Column(modifier = Modifier.padding(vertical = 16.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ChatAvatar(chat = current, size = 36.dp, state = MausState.IDLE, animated = false)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = if (isJa) "${current.name} のスレッド" else "${current.name}'s threads",
+                        text = current.name,
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = if (isJa) "新しいスレッド" else "New thread",
-                        tint = if (TaskRules.canCreate(current)) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            secondaryTint.copy(alpha = 0.4f)
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clickable(enabled = !saving && TaskRules.canCreate(current)) {
-                                saving = true
-                                error = null
-                                scope.launch {
-                                    val created = createTask(session, current, null)
-                                    saving = false
-                                    if (created == null) failed() else {
-                                        onSelectTask(created.target)
-                                        onDismiss()
-                                    }
-                                }
-                            }
-                            .padding(12.dp),
+                    Text(
+                        text = TaskRules.subtitle(current, isJa),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ChatAvatar(chat = current, size = 48.dp, state = MausState.IDLE, animated = false)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(current.name, style = MaterialTheme.typography.titleMedium)
-                        Text(TaskRules.subtitle(current, isJa), style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        enabled = !saving && TaskRules.canCreate(current),
+                        onClick = createNewThread,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = if (isJa) "新しいスレッド" else "New thread",
+                            tint = if (!saving && TaskRules.canCreate(current)) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                secondaryTint.copy(alpha = 0.4f)
+                            },
+                        )
+                    }
+                    if (current is Chat.BotChat && onOpenProfile != null) {
+                        IconButton(
+                            enabled = !saving,
+                            onClick = onOpenProfile,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Person,
+                                contentDescription = if (isJa) "プロフィール / ボット設定" else "Profile & settings",
+                                tint = if (!saving) secondaryTint else secondaryTint.copy(alpha = 0.4f),
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = TaskRules.contextFooter(isJa),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = secondaryTint,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-                )
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                }
+            }
 
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    groups.forEach { group ->
-                        group.project?.let { project ->
-                            item(key = group.id) {
+            error?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 460.dp)
+                    .testTag("task-sheet-list"),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                groups.forEachIndexed { index, group ->
+                    group.project?.let { project ->
+                        item(key = "group-${group.id}") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 20.dp,
+                                        end = 20.dp,
+                                        top = if (index == 0) 4.dp else 12.dp,
+                                        bottom = 4.dp,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = FolderOutlineIcon,
+                                    contentDescription = null,
+                                    tint = secondaryTint,
+                                    modifier = Modifier.size(14.dp),
+                                )
                                 Text(
-                                    "${project.emoji ?: "📁"} ${project.name}", color = secondaryTint,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                    text = project.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = secondaryTint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        items(group.tasks, key = { it.threadId }) { task ->
-                            TaskRow(
-                                task = task,
-                                chat = current,
-                                enabled = !saving,
-                                now = now,
-                                queued = task.threadId in state.queuedThreadIds,
-                                onSwitch = {
-                                    saving = true
-                                    error = null
-                                    scope.launch {
-                                        val selected = switchTask(session, task, current)
-                                        saving = false
-                                        if (selected == null) failed() else {
-                                            onSelectTask(selected.target)
-                                            onDismiss()
-                                        }
-                                    }
-                                },
-                                onRename = {
-                                    title = task.title
-                                    error = null
-                                    renaming = task
-                                },
-                                onSnooze = if (current is Chat.BotChat) {
-                                    { error = null; pendingSnooze = task.threadId }
-                                } else {
-                                    null
-                                },
-                                onDelete = { error = null; pendingDelete = task },
-                                onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
-                                onPin = pinHandler,
-                            )
-                        }
                     }
-                    if (archived.isNotEmpty()) {
-                        item(key = "archived") {
-                            Text(
-                                if (isJa) "アーカイブ" else "Archived",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = secondaryTint,
+                    items(group.tasks, key = { it.threadId }) { task ->
+                        TaskRow(
+                            task = task,
+                            chat = current,
+                            enabled = !saving,
+                            now = now,
+                            queued = task.threadId in state.queuedThreadIds,
+                            onSwitch = {
+                                saving = true
+                                error = null
+                                scope.launch {
+                                    val selected = switchTask(session, task, current)
+                                    saving = false
+                                    if (selected == null) failed() else {
+                                        onSelectTask(selected.target)
+                                        onDismiss()
+                                    }
+                                }
+                            },
+                            onRename = {
+                                title = task.title
+                                error = null
+                                renaming = task
+                            },
+                            onSnooze = if (current is Chat.BotChat) {
+                                { error = null; pendingSnooze = task.threadId }
+                            } else {
+                                null
+                            },
+                            onDelete = { error = null; pendingDelete = task },
+                            onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
+                            onPin = pinHandler,
+                        )
+                    }
+                }
+
+                if (archived.isNotEmpty()) {
+                    if (groups.isNotEmpty()) {
+                        item(key = "archived-divider") {
+                            HorizontalDivider(
+                                color = AppColors.status.hairline,
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                             )
                         }
+                    }
+                    item(key = "archived") {
+                        val archivedLabel = if (isJa) "アーカイブ" else "Archived"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("task-sheet-archived-toggle")
+                                .semantics(mergeDescendants = true) {
+                                    stateDescription = if (isJa) {
+                                        if (archivedExpanded) "展開済み" else "折りたたみ済み"
+                                    } else {
+                                        if (archivedExpanded) "Expanded" else "Collapsed"
+                                    }
+                                }
+                                .clickable(role = Role.Button) { archivedExpanded = !archivedExpanded }
+                                .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = archivedLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = secondaryTint,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = archived.size.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = secondaryTint,
+                            )
+                            Icon(
+                                imageVector = if (archivedExpanded) {
+                                    Icons.Filled.KeyboardArrowUp
+                                } else {
+                                    Icons.Filled.KeyboardArrowDown
+                                },
+                                contentDescription = null,
+                                tint = secondaryTint,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    if (archivedExpanded) {
                         items(archived, key = { it.threadId }) { task ->
                             TaskRow(
                                 task = task,
@@ -313,19 +488,32 @@ fun TaskSheet(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (current is Chat.BotChat && onOpenProfile != null) {
-                        TextButton(onClick = onOpenProfile, enabled = !saving) {
-                            Text(if (isJa) "プロフィール / ボット設定" else "Profile & settings")
-                        }
+                item(key = "new-thread-row") {
+                    val canCreate = !saving && TaskRules.canCreate(current)
+                    val rowTint = if (canCreate) secondaryTint else secondaryTint.copy(alpha = 0.4f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 8.dp, top = 8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = canCreate, role = Role.Button, onClick = createNewThread)
+                            .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = rowTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = strings.newThread,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = rowTint,
+                        )
                     }
-                    TextButton(onClick = onDismiss, enabled = !saving) { Text(if (isJa) "完了" else "Done") }
                 }
             }
         }
@@ -384,9 +572,9 @@ fun TaskSheet(
                             }
                         }
                     }
-                }) { Text(LocalAppStrings.current.delete, color = MaterialTheme.colorScheme.error) }
+                }) { Text(strings.delete, color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(enabled = !saving, onClick = { pendingDelete = null; error = null }) { Text(LocalAppStrings.current.cancel) } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { pendingDelete = null; error = null }) { Text(strings.cancel) } },
         )
     }
 
@@ -453,7 +641,7 @@ fun TaskSheet(
             confirmButton = {},
             dismissButton = {
                 TextButton(enabled = !saving, onClick = { pendingSnooze = null; error = null }) {
-                    Text(LocalAppStrings.current.cancel)
+                    Text(strings.cancel)
                 }
             },
         )
@@ -482,87 +670,202 @@ private fun TaskRow(
     onArchive: ((BotTask) -> Unit)? = null,
     onPin: (BotTask) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val isJa = strings.isJa
     val current = TaskRules.isCurrent(task, chat)
     val canSwitch = enabled && TaskRules.canSwitch(task, chat)
+    val canRename = enabled && TaskRules.canRename(chat)
+    val canSnooze = enabled && !TaskRules.isWorking(task)
     val canDelete = enabled && TaskRules.canDelete(task, chat)
     val canArchive = enabled && TaskRules.canArchive(task, chat)
+    val taskTitle = TaskRules.title(task, isJa)
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (current) MaterialTheme.colorScheme.surfaceContainerHigh
+                else Color.Transparent,
+            )
             .clickable(enabled = canSwitch, onClick = onSwitch)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
+            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val isJa = LocalAppStrings.current.isJa
-        BotThreadRow(task, selected = current, modifier = Modifier.weight(1f), now = now, queued = queued, isJa = isJa)
-        val taskTitle = TaskRules.title(task, isJa)
-
-        val pinLabel = if (task.pinned == true) {
-            if (isJa) "ピン留めを解除" else "Unpin"
-        } else {
-            if (isJa) "ピン留め" else "Pin"
-        }
-        Text(
-            text = pinLabel,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) secondaryTint else secondaryTint.copy(alpha = 0.4f),
-            modifier = Modifier
-                .clickable(enabled = enabled) { onPin(task) }
-                .semantics { contentDescription = "$pinLabel $taskTitle" }
-                .padding(horizontal = 8.dp),
+        BotThreadRow(
+            task = task,
+            selected = current,
+            modifier = Modifier.weight(1f),
+            now = now,
+            queued = queued,
+            isJa = isJa,
         )
 
-        if (onArchive != null) {
-            val label = if (task.isArchived) {
-                if (isJa) "アーカイブ解除" else "Unarchive"
-            } else {
-                if (isJa) "アーカイブ" else "Archive"
+        Box {
+            IconButton(
+                onClick = { menuExpanded = true },
+                enabled = enabled,
+                modifier = Modifier.size(MIN_TOUCH_TARGET),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = if (isJa) "「$taskTitle」の操作" else "More options for $taskTitle",
+                    tint = if (enabled) secondaryTint else secondaryTint.copy(alpha = 0.4f),
+                )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (canArchive) secondaryTint else secondaryTint.copy(alpha = 0.4f),
-                modifier = Modifier
-                    .clickable(enabled = canArchive) { onArchive(task) }
-                    .semantics { contentDescription = "$label $taskTitle" }
-                    .padding(horizontal = 8.dp),
-            )
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                shape = RoundedCornerShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 0.dp,
+                border = BorderStroke(Dp.Hairline, AppColors.status.hairline),
+            ) {
+                val pinLabel = if (task.pinned == true) {
+                    if (isJa) "ピン留めを解除" else strings.unpin
+                } else {
+                    strings.pin
+                }
+                val pinIconTint = when {
+                    !enabled -> secondaryTint.copy(alpha = 0.4f)
+                    task.pinned == true -> MaterialTheme.colorScheme.primary
+                    else -> secondaryTint
+                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = pinLabel,
+                            color = if (enabled) MaterialTheme.colorScheme.onSurface else secondaryTint.copy(alpha = 0.4f),
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = pinIconTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    enabled = enabled,
+                    onClick = {
+                        menuExpanded = false
+                        onPin(task)
+                    },
+                )
+
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "${strings.rename}…",
+                            color = if (canRename) MaterialTheme.colorScheme.onSurface else secondaryTint.copy(alpha = 0.4f),
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                            tint = if (canRename) secondaryTint else secondaryTint.copy(alpha = 0.4f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    enabled = canRename,
+                    onClick = {
+                        menuExpanded = false
+                        onRename()
+                    },
+                )
+
+                if (onSnooze != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isJa) "スヌーズ…" else "Snooze…",
+                                color = if (canSnooze) MaterialTheme.colorScheme.onSurface else secondaryTint.copy(alpha = 0.4f),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = null,
+                                tint = if (canSnooze) secondaryTint else secondaryTint.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        enabled = canSnooze,
+                        onClick = {
+                            menuExpanded = false
+                            onSnooze()
+                        },
+                    )
+                }
+
+                if (onArchive != null) {
+                    val archiveLabel = if (task.isArchived) {
+                        if (isJa) "アーカイブ解除" else "Unarchive"
+                    } else {
+                        strings.archive
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = archiveLabel,
+                                color = if (canArchive) MaterialTheme.colorScheme.onSurface else secondaryTint.copy(alpha = 0.4f),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = if (canArchive) secondaryTint else secondaryTint.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        enabled = canArchive,
+                        onClick = {
+                            menuExpanded = false
+                            onArchive(task)
+                        },
+                    )
+                }
+
+                HorizontalDivider(
+                    color = AppColors.status.hairline,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+
+                val deleteTint = if (canDelete) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    secondaryTint.copy(alpha = 0.4f)
+                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = strings.delete,
+                            color = deleteTint,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = null,
+                            tint = deleteTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    enabled = canDelete,
+                    onClick = {
+                        menuExpanded = false
+                        onDelete()
+                    },
+                )
+            }
         }
-
-        Icon(
-            imageVector = Icons.Filled.Edit,
-            contentDescription = if (isJa) "「$taskTitle」の名前を変更" else "Rename $taskTitle",
-            tint = secondaryTint,
-            modifier = Modifier
-                .size(48.dp)
-                .clickable(enabled = enabled && TaskRules.canRename(chat), onClick = onRename)
-                .padding(14.dp),
-        )
-
-        if (onSnooze != null) {
-            Icon(
-                imageVector = Icons.Filled.Notifications,
-                contentDescription = if (isJa) "「$taskTitle」をスヌーズ" else "Snooze $taskTitle",
-                tint = if (enabled && !TaskRules.isWorking(task)) secondaryTint
-                else secondaryTint.copy(alpha = 0.4f),
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable(enabled = enabled && !TaskRules.isWorking(task), onClick = onSnooze)
-                    .padding(14.dp),
-            )
-        }
-
-        Icon(
-            imageVector = Icons.Filled.Delete,
-            contentDescription = if (isJa) "「$taskTitle」を削除" else "Delete $taskTitle",
-            tint = if (canDelete) MaterialTheme.colorScheme.error else secondaryTint.copy(alpha = 0.4f),
-            modifier = Modifier
-                .size(48.dp)
-                .clickable(enabled = canDelete, onClick = onDelete)
-                .padding(14.dp),
-        )
     }
 }
 
@@ -624,11 +927,11 @@ private fun TaskTitleDialog(
             Column {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 OutlinedTextField(
-                value = title,
-                onValueChange = onTitleChange,
-                label = { Text(label) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                    value = title,
+                    onValueChange = onTitleChange,
+                    label = { Text(label) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         },

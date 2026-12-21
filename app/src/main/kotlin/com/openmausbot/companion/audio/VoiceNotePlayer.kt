@@ -29,11 +29,37 @@ data class VoiceNotePlayback(
     val durationMs: Long?,
 )
 
+enum class VoiceNoteErrorCode {
+    PLAYBACK_FAILED,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        PLAYBACK_FAILED -> if (isJa) {
+            "ボイスノートを再生できませんでした。"
+        } else {
+            VoiceNoteController.PLAYBACK_ERROR
+        }
+    }
+
+    companion object {
+        fun fromMessage(message: String): VoiceNoteErrorCode? =
+            entries.firstOrNull { it.message(isJa = false) == message }
+
+        fun localize(message: String, isJa: Boolean): String =
+            if (!isJa) message else fromMessage(message)?.message(isJa = true) ?: message
+    }
+}
+
 /**
  * A late playback failure for one clip. Keyed so only the failing bubble
  * shows its retry row — a bare string would mark every visible note dead.
  */
-data class VoiceNotePlaybackError(val key: String)
+data class VoiceNotePlaybackError(
+    val key: String,
+    val code: VoiceNoteErrorCode = VoiceNoteErrorCode.PLAYBACK_FAILED,
+) {
+    fun localizedMessage(isJa: Boolean = false): String = code.message(isJa)
+}
 
 /**
  * Plays one transcript voice note at a time — the audio-bubble half of the
@@ -293,6 +319,9 @@ class VoiceNoteController(
     companion object {
         /** Failure copy for the bubble's retry row. */
         const val PLAYBACK_ERROR: String = "The voice note could not be played."
+
+        fun localizedPlaybackError(isJa: Boolean = false): String =
+            VoiceNoteErrorCode.PLAYBACK_FAILED.message(isJa)
     }
 }
 

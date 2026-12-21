@@ -25,6 +25,67 @@ import java.io.File
  * the most recent export is on disk — deleting immediately after `startActivity`
  * is not an option, since the receiving app reads the URI afterwards.
  */
+enum class TranscriptShareErrorCode {
+    PREPARE_FAILED,
+    SHARE_FAILED,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        PREPARE_FAILED -> if (isJa) {
+            "共有する会話履歴を準備できませんでした。"
+        } else {
+            "Could not prepare the transcript for sharing."
+        }
+        SHARE_FAILED -> if (isJa) {
+            "会話履歴を共有できませんでした。"
+        } else {
+            "Could not share the transcript."
+        }
+    }
+
+    fun format(detail: String, isJa: Boolean = false): String = when (this) {
+        PREPARE_FAILED -> message(isJa)
+        SHARE_FAILED -> if (isJa) {
+            "会話履歴を共有できませんでした: $detail"
+        } else {
+            "Could not share the transcript: $detail"
+        }
+    }
+
+    companion object {
+        private const val SHARE_PREFIX_EN = "Could not share the transcript: "
+
+        fun fromMessage(message: String): TranscriptShareErrorCode? = when {
+            message == PREPARE_FAILED.message(isJa = false) -> PREPARE_FAILED
+            message == SHARE_FAILED.message(isJa = false) || message.startsWith(SHARE_PREFIX_EN) -> SHARE_FAILED
+            else -> null
+        }
+
+        fun localize(message: String, isJa: Boolean): String {
+            if (!isJa) return message
+            return when {
+                message == PREPARE_FAILED.message(isJa = false) -> PREPARE_FAILED.message(isJa = true)
+                message == SHARE_FAILED.message(isJa = false) -> SHARE_FAILED.message(isJa = true)
+                message.startsWith(SHARE_PREFIX_EN) ->
+                    SHARE_FAILED.format(message.removePrefix(SHARE_PREFIX_EN), isJa = true)
+                else -> message
+            }
+        }
+    }
+}
+
+data class TranscriptShareFailure(
+    val code: TranscriptShareErrorCode,
+    val detail: String? = null,
+) {
+    fun message(isJa: Boolean = false): String =
+        if (detail != null && code == TranscriptShareErrorCode.SHARE_FAILED) {
+            code.format(detail, isJa)
+        } else {
+            code.message(isJa)
+        }
+}
+
 class TranscriptSharing(
     private val context: Context,
     private val authority: String = "${context.packageName}.transcripts",
@@ -32,12 +93,18 @@ class TranscriptSharing(
     /**
      * @return null on success, or a human-readable reason the share did not open.
      */
-    fun share(export: ExportedTranscript, format: ShareFormat): String? {
+    fun share(export: ExportedTranscript, format: ShareFormat): String? =
+        shareWithFailure(export, format)?.message(isJa = false)
+
+    fun shareLocalized(export: ExportedTranscript, format: ShareFormat, isJa: Boolean = false): String? =
+        shareWithFailure(export, format)?.message(isJa)
+
+    fun shareWithFailure(export: ExportedTranscript, format: ShareFormat): TranscriptShareFailure? {
         val directory = File(context.cacheDir, DIRECTORY)
         return try {
             clearPrevious(directory)
             if (!directory.exists() && !directory.mkdirs()) {
-                return "Could not prepare the transcript for sharing."
+                return TranscriptShareFailure(TranscriptShareErrorCode.PREPARE_FAILED)
             }
             val file = File(directory, SharePayload.fileName(export, format))
             file.writeBytes(export.data)
@@ -56,7 +123,10 @@ class TranscriptSharing(
             context.startActivity(chooser)
             null
         } catch (error: Exception) {
-            "Could not share the transcript: ${error.message ?: error::class.simpleName}"
+            TranscriptShareFailure(
+                code = TranscriptShareErrorCode.SHARE_FAILED,
+                detail = error.message ?: error::class.simpleName,
+            )
         }
     }
 

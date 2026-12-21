@@ -1,10 +1,20 @@
 package com.openmausbot.companion.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.core.Instance
 import com.openmausbot.companion.core.ModelCatalog
 import com.openmausbot.companion.core.ModelOption
@@ -115,5 +125,50 @@ class ModelPickerRenderTest {
             }
         }
         compose.onNodeWithText("Model").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the model list scrolls inside a LazyColumn while the header stays fixed`() {
+        val manyOptions = (0 until 30).map { i ->
+            ModelOption("acme/model-$i", "Model $i")
+        }
+        val provider = Instance(
+            instanceId = "acme",
+            driverKind = "acme",
+            displayName = "Acme",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "acme/model-0",
+                options = manyOptions,
+            ),
+        )
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                Box(modifier = Modifier.height(360.dp)) {
+                    ModelPickerBody(
+                        botBusy = false,
+                        savedSelection = ModelSelection("acme", "acme/model-0"),
+                        instances = listOf(provider),
+                        modelsLoaded = true,
+                        isJa = false,
+                        strings = AppStrings.forLanguage(AppLanguage.EN),
+                        onSelect = { _, _ -> },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Model").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithText("acme/model-0").assertHeightIsAtLeast(MIN_TOUCH_TARGET)
+
+        compose.onNodeWithTag("model-picker-list").performScrollToNode(hasText("acme/model-29"))
+        compose.onNodeWithText("acme/model-29").assertIsDisplayed()
+        compose.onNodeWithText("Model").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+
+        compose.onNode(hasSetTextAction()).performTextInput("model-17")
+        compose.onNodeWithText("acme/model-17").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("acme/model-0").fetchSemanticsNodes().isEmpty())
     }
 }

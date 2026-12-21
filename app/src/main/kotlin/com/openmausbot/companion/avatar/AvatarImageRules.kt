@@ -136,6 +136,33 @@ object AvatarImageRules {
     const val ROUNDED_CORNER_FRACTION: Float = 0.22f
 }
 
+enum class AvatarImageErrorCode {
+    INVALID_TYPE,
+    TOO_LARGE,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        INVALID_TYPE -> if (isJa) {
+            "PNG、JPEG、GIF、または WebP 画像を選択してください。"
+        } else {
+            AvatarImageRules.TYPE_ERROR
+        }
+        TOO_LARGE -> if (isJa) {
+            "画像のサイズが 10 MB を超えています。"
+        } else {
+            AvatarImageRules.SIZE_ERROR
+        }
+    }
+
+    companion object {
+        fun fromMessage(message: String): AvatarImageErrorCode? =
+            entries.firstOrNull { it.message(isJa = false) == message }
+
+        fun localize(message: String, isJa: Boolean): String =
+            if (!isJa) message else fromMessage(message)?.message(isJa = true) ?: message
+    }
+}
+
 sealed class PreparedAvatar {
     data class Ready(val data: ByteArray, val mime: String) : PreparedAvatar() {
         override fun equals(other: Any?): Boolean {
@@ -147,5 +174,12 @@ sealed class PreparedAvatar {
         override fun hashCode(): Int = 31 * mime.hashCode() + data.contentHashCode()
     }
 
-    data class Rejected(val message: String) : PreparedAvatar()
+    data class Rejected(
+        val message: String,
+        val code: AvatarImageErrorCode? = AvatarImageErrorCode.fromMessage(message),
+    ) : PreparedAvatar() {
+        fun localizedMessage(isJa: Boolean = false): String =
+            if (!isJa) message
+            else code?.message(isJa = true) ?: AvatarImageErrorCode.localize(message, isJa = true)
+    }
 }

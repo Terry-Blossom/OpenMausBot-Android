@@ -19,7 +19,7 @@ enum class ChecksumSource {
 sealed interface ChecksumLookup {
     data class Found(val sha256: String, val source: ChecksumSource) : ChecksumLookup
 
-    /** The release publishes no checksum at all; the download can still proceed. */
+    /** The release publishes no checksum at all; updates fail closed without one. */
     data object None : ChecksumLookup
 
     /**
@@ -44,6 +44,7 @@ class AppUpdater(
     private val installer: UpdateInstaller,
     private val fetchText: suspend (String) -> String,
     private val updatesDirectory: File,
+    private val validateUrl: UrlValidator = GitHubReleaseApi::isTrustedGitHubAssetUrl,
 ) {
     /** Asks GitHub for the latest release and compares it with the installed app. */
     suspend fun checkForUpdate(): UpdateCheckResult = checker.check()
@@ -60,9 +61,15 @@ class AppUpdater(
     suspend fun expectedChecksum(release: AppRelease): ChecksumLookup {
         val apk = ReleaseAssets.selectApk(release)
             ?: return ChecksumLookup.Failed("Release ${release.tagName} has no APK asset.")
+        if (!validateUrl(apk.browserDownloadUrl)) {
+            return ChecksumLookup.Failed("Release ${release.tagName} has an untrusted APK URL.")
+        }
         val digest = Checksum.parseDigest(apk.digest)
         val sidecar = ReleaseAssets.selectChecksum(release, apk)
         if (sidecar != null) {
+            if (!validateUrl(sidecar.browserDownloadUrl)) {
+                return ChecksumLookup.Failed("The release checksum URL is not trusted.")
+            }
             val text = try {
                 fetchText(sidecar.browserDownloadUrl)
             } catch (cancelled: CancellationException) {
@@ -81,10 +88,10 @@ class AppUpdater(
     }
 
     /**
-     * Downloads the release's APK with checksum verification. A file left by an
-     * earlier attempt is reused when it already matches the expected SHA-256,
-     * so returning from the install-permission settings and tapping continue
-     * does not fetch the APK again.
+     * Downloads the release's APK with mandatory checksum verification. A file
+     * left by an earlier attempt is reused when it already matches the expected
+     * SHA-256, so returning from the install-permission settings and tapping
+     * continue does not fetch the APK again.
      */
     suspend fun downloadUpdate(
         release: AppRelease,
@@ -95,6 +102,12 @@ class AppUpdater(
                 "Release ${release.tagName} has no APK asset.",
                 DownloadFailureReason.NETWORK,
             )
+        if (!validateUrl(apk.browserDownloadUrl)) {
+            return DownloadOutcome.Failure(
+                "Release ${release.tagName} has an untrusted APK download URL.",
+                DownloadFailureReason.NETWORK,
+            )
+        }
         val destination = apkFile(release)
         val expected = when (val lookup = expectedChecksum(release)) {
             is ChecksumLookup.Found -> lookup.sha256
@@ -102,14 +115,15 @@ class AppUpdater(
                 lookup.message,
                 DownloadFailureReason.CHECKSUM_UNAVAILABLE,
             )
-            ChecksumLookup.None -> null
+            ChecksumLookup.None -> return DownloadOutcome.Failure(
+                "Release ${release.tagName} does not publish a SHA-256 checksum.",
+                DownloadFailureReason.CHECKSUM_UNAVAILABLE,
+            )
         }
-        if (expected != null) {
-            val reusable = withContext(Dispatchers.IO) {
-                destination.isFile && Checksum.sha256Hex(destination).equals(expected, ignoreCase = true)
-            }
-            if (reusable) return DownloadOutcome.Success(destination, expected)
+        val reusable = withContext(Dispatchers.IO) {
+            destination.isFile && Checksum.sha256Hex(destination).equals(expected, ignoreCase = true)
         }
+        if (reusable) return DownloadOutcome.Success(destination, expected)
         return downloader.download(
             url = apk.browserDownloadUrl,
             destination = destination,

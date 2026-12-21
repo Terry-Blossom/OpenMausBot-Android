@@ -12,6 +12,18 @@ enum class ActivityDetail(val wireValue: String, val label: String, val caption:
     HIDDEN("hidden", "Hidden", "No activity, only messages."),
     ;
 
+    fun localizedLabel(isJa: Boolean = false): String = if (!isJa) label else when (this) {
+        FULL -> "詳細"
+        REDUCED -> "シンプル"
+        HIDDEN -> "オフ"
+    }
+
+    fun localizedCaption(isJa: Boolean = false): String = if (!isJa) caption else when (this) {
+        FULL -> "すべてのツール呼び出しと作業ステップを表示します。"
+        REDUCED -> "ステップを1行にまとめます。失敗は常に表示されます。"
+        HIDDEN -> "アクティビティを非表示にし、メッセージのみ表示します。"
+    }
+
     companion object {
         fun fromWire(value: String?): ActivityDetail =
             entries.firstOrNull { it.wireValue == value } ?: FULL
@@ -26,6 +38,14 @@ data class QuickReply(
     val prompt: String,
     val icon: String,
 ) {
+    fun localizedLabel(isJa: Boolean = false): String = localizedTitle(isJa)
+
+    fun localizedTitle(isJa: Boolean = false): String =
+        if (!isJa) title else DEFAULT_TITLES_JA[id]?.takeIf { title == DEFAULT_TITLES_EN[id] } ?: title
+
+    fun localizedPrompt(isJa: Boolean = false): String =
+        if (!isJa) prompt else DEFAULT_PROMPTS_JA[id]?.takeIf { prompt == DEFAULT_PROMPTS_EN[id] } ?: prompt
+
     companion object {
         val DEFAULTS: List<QuickReply> = listOf(
             QuickReply("default.diff", "Show diff", "Show latest git diff", "diff"),
@@ -33,6 +53,30 @@ data class QuickReply(
             QuickReply("default.explain", "Explain steps", "Explain the changes in detail", "explain"),
             QuickReply("default.next", "What's next?", "What should we do next?", "next"),
         )
+
+        private val DEFAULT_TITLES_EN: Map<String, String> = DEFAULTS.associate { it.id to it.title }
+        private val DEFAULT_PROMPTS_EN: Map<String, String> = DEFAULTS.associate { it.id to it.prompt }
+        private val DEFAULT_TITLES_JA: Map<String, String> = mapOf(
+            "default.diff" to "差分を表示",
+            "default.tests" to "テスト実行",
+            "default.explain" to "手順を説明",
+            "default.next" to "次は？",
+        )
+        private val DEFAULT_PROMPTS_JA: Map<String, String> = mapOf(
+            "default.diff" to "最新の git diff を表示してください",
+            "default.tests" to "すべての自動テストを実行してください",
+            "default.explain" to "変更内容を詳しく説明してください",
+            "default.next" to "次に何をすればよいですか？",
+        )
+
+        fun defaults(isJa: Boolean = false): List<QuickReply> =
+            if (!isJa) DEFAULTS
+            else DEFAULTS.map {
+                it.copy(
+                    title = DEFAULT_TITLES_JA.getValue(it.id),
+                    prompt = DEFAULT_PROMPTS_JA.getValue(it.id),
+                )
+            }
 
         val ICON_CHOICES: List<String> = listOf(
             "next", "diff", "tests", "explain", "build", "bug", "document", "terminal",

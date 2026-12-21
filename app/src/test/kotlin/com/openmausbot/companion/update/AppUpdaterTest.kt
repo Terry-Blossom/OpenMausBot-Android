@@ -146,7 +146,7 @@ class AppUpdaterTest {
     }
 
     @Test
-    fun `a release that publishes no checksum at all downloads unverified`() = runBlocking {
+    fun `a release that publishes no checksum at all fails closed without downloading`() = runBlocking {
         val downloads = RecordingDownloader()
         val updater = updater(downloads = downloads, fetch = { url -> error("nothing should be fetched: $url") })
         val release = ReleaseFixtures.release(
@@ -156,9 +156,50 @@ class AppUpdaterTest {
         assertEquals(ChecksumLookup.None, updater.expectedChecksum(release))
         val outcome = updater.downloadUpdate(release)
 
-        assertIs<DownloadOutcome.Success>(outcome)
-        assertEquals(1, downloads.calls)
-        assertEquals(null, downloads.lastExpectedSha256)
+        val failure = assertIs<DownloadOutcome.Failure>(outcome)
+        assertEquals(DownloadFailureReason.CHECKSUM_UNAVAILABLE, failure.reason)
+        assertEquals(0, downloads.calls)
+    }
+
+    @Test
+    fun `an untrusted apk download url fails closed before fetching sidecar or downloading`() = runBlocking {
+        val downloads = RecordingDownloader()
+        val updater = updater(downloads = downloads, fetch = { url -> error("sidecar must not be fetched: $url") })
+        for (badUrl in listOf(
+            "http://github.com/Terry-Blossom/OpenMausBot-Android/releases/download/v0.11.31/app.apk",
+            "https://evil.example/app.apk",
+            "https://user:pass@github.com/app.apk",
+        )) {
+            val release = ReleaseFixtures.release(
+                assets = listOf(
+                    ReleaseFixtures.apkAsset.copy(browserDownloadUrl = badUrl),
+                    ReleaseFixtures.checksumAsset,
+                ),
+            )
+            assertIs<ChecksumLookup.Failed>(updater.expectedChecksum(release))
+            val outcome = updater.downloadUpdate(release)
+            val failure = assertIs<DownloadOutcome.Failure>(outcome)
+            assertEquals(DownloadFailureReason.NETWORK, failure.reason)
+            assertEquals(0, downloads.calls)
+        }
+    }
+
+    @Test
+    fun `an untrusted sidecar url fails closed even when an api digest is present`() = runBlocking {
+        val downloads = RecordingDownloader()
+        val updater = updater(downloads = downloads, fetch = { url -> error("untrusted sidecar must not be fetched: $url") })
+        val release = ReleaseFixtures.release(
+            assets = listOf(
+                ReleaseFixtures.apkAsset,
+                ReleaseFixtures.checksumAsset.copy(browserDownloadUrl = "https://evil.example/${ReleaseFixtures.SHA_NAME}"),
+            ),
+        )
+
+        assertIs<ChecksumLookup.Failed>(updater.expectedChecksum(release))
+        val outcome = updater.downloadUpdate(release)
+        val failure = assertIs<DownloadOutcome.Failure>(outcome)
+        assertEquals(DownloadFailureReason.CHECKSUM_UNAVAILABLE, failure.reason)
+        assertEquals(0, downloads.calls)
     }
 
     @Test

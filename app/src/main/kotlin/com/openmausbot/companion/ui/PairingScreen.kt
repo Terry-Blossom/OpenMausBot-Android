@@ -580,7 +580,7 @@ private fun DiscoverySection(
 ) {
     val active = discovery as? DiscoveryState.Active
     SectionCard(title = if (isJa) "同じネットワーク上" else "On this network") {
-        val problem = active?.failure
+        val problem = active?.localizedFailure(isJa)
         when {
             problem != null -> Text(problem, style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
 

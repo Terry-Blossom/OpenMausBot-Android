@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.update.AppRelease
 import com.openmausbot.companion.update.AppUpdater
 import com.openmausbot.companion.update.DownloadOutcome
+import com.openmausbot.companion.update.GitHubReleaseApi
 import com.openmausbot.companion.update.InstallOutcome
 import com.openmausbot.companion.update.UpdateCheckResult
 import kotlin.math.roundToInt
@@ -368,11 +369,11 @@ internal fun AppUpdateContent(
     }
 }
 
-/** Opens [url] in the browser. Returns false instead of throwing when no browser exists. */
+/** Opens a trusted GitHub release [url] in the browser. Returns false if rejected or no browser exists. */
 internal fun openReleasePage(context: Context, url: String): Boolean {
-    if (url.isBlank()) return false
+    val safeUrl = GitHubReleaseApi.validatedReleasePageUrl(url) ?: return false
     return runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)

@@ -11,7 +11,9 @@ import android.webkit.MimeTypeMap
 import androidx.exifinterface.media.ExifInterface
 import com.openmausbot.companion.ui.ShareLoadException
 import com.openmausbot.companion.ui.SharePolicy
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 
 data class LocalShareAttachment(
@@ -39,6 +41,9 @@ data class LoadedShareItems(
  */
 object ShareItemLoader {
     private const val COPY_CHUNK_BYTES = 64 * 1_024
+    private const val TEXT_READ_CHUNK_BYTES = 8 * 1_024
+    /** Max UTF-8 bytes for `MAXIMUM_TEXT_CHARACTERS` UTF-16 code units (3 bytes max each). */
+    internal const val MAX_TEXT_BYTES = SharePolicy.MAXIMUM_TEXT_CHARACTERS * 3
     /** iOS copy ceiling for both image and file branches (`ShareItemLoader.swift:268`). */
     private const val COPY_LIMIT_MB = 25
     private const val COPY_LIMIT_BYTES = COPY_LIMIT_MB * 1_024L * 1_024L
@@ -112,11 +117,11 @@ object ShareItemLoader {
         for (uri in streams) {
             when (val kind = SharePolicy.classifyStream(mimeOf(resolver, intent, uri), nameOf(resolver, uri))) {
                 SharePolicy.StreamKind.URL -> {
-                    val value = readText(resolver, uri)
+                    val value = readText(resolver, uri, SharePolicy.MAXIMUM_URL_BYTES)
                     if (value != null && SharePolicy.validWebUrl(value)) urls += value.trim() else ignored += 1
                 }
                 SharePolicy.StreamKind.TEXT -> {
-                    val value = readText(resolver, uri)?.trim().orEmpty()
+                    val value = readText(resolver, uri, MAX_TEXT_BYTES)?.trim().orEmpty()
                     if (value.isEmpty()) ignored += 1 else addText(value)
                 }
                 SharePolicy.StreamKind.IMAGE, SharePolicy.StreamKind.FILE -> {
@@ -198,12 +203,33 @@ object ShareItemLoader {
         return uri.lastPathSegment
     }
 
-    private fun readText(resolver: ContentResolver, uri: Uri): String? =
-        runCatching {
+    private fun readText(resolver: ContentResolver, uri: Uri, maxBytes: Int): String? =
+        try {
             resolver.openInputStream(uri)?.use { stream ->
-                stream.readBytes().toString(Charsets.UTF_8)
+                readBoundedUtf8(stream, maxBytes)
             }
-        }.getOrNull()
+        } catch (error: ShareLoadException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+
+    internal fun readBoundedUtf8(stream: InputStream, maxBytes: Int): String {
+        val buffer = ByteArray(TEXT_READ_CHUNK_BYTES)
+        val out = ByteArrayOutputStream(minOf(maxBytes, TEXT_READ_CHUNK_BYTES))
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            if (read > maxBytes - total) {
+                throw ShareLoadException(SharePolicy.tooMuchText())
+            }
+            out.write(buffer, 0, read)
+            total += read
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
 
     private fun copyUri(
         resolver: ContentResolver,

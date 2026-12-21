@@ -209,6 +209,137 @@ class ShareItemLoaderTest {
         assertEquals("There isn't any text, link, image, or supported document to send.", refusal.message)
     }
 
+    @Test
+    fun sharedTextFileExceedingByteCeilingStopsEarlyAndThrowsTooMuchText() {
+        // text/plain is classified as a document attachment (StreamKind.FILE);
+        // text/x-note exercises the StreamKind.TEXT -> readText() path.
+        val uri = Uri.parse("content://$AUTHORITY/huge.note")
+        provider.types[uri.toString()] = "text/x-note"
+        provider.names[uri.toString()] = "huge.note"
+        var bytesRead = 0L
+        shadowOf(resolver).registerInputStreamSupplier(uri) {
+            object : java.io.InputStream() {
+                private var remaining = 10L * 1_024 * 1_024
+                override fun read(): Int {
+                    if (remaining <= 0) return -1
+                    remaining -= 1
+                    bytesRead += 1
+                    return 'a'.code
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (remaining <= 0) return -1
+                    val n = minOf(length.toLong(), remaining).toInt()
+                    buffer.fill('a'.code.toByte(), offset, offset + n)
+                    remaining -= n
+                    bytesRead += n
+                    return n
+                }
+            }
+        }
+
+        val refusal = assertFailsWith<ShareLoadException> {
+            ShareItemLoader.load(
+                send {
+                    type = "text/x-note"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                },
+                resolver,
+                inboxRoot,
+            )
+        }
+
+        assertEquals("That text is too large to share. Send a shorter selection.", refusal.message)
+        assertTrue(bytesRead < 512L * 1_024, "expected bounded read, got $bytesRead bytes")
+        assertEquals(emptyList(), inboxRoot.listFiles().orEmpty().toList())
+    }
+
+    @Test
+    fun readBoundedUtf8StopsAtMaxBytesAndThrowsTooMuchText() {
+        var bytesRead = 0L
+        val stream = object : java.io.InputStream() {
+            private var remaining = 1_000_000L
+            override fun read(): Int {
+                if (remaining <= 0) return -1
+                remaining -= 1
+                bytesRead += 1
+                return 'a'.code
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (remaining <= 0) return -1
+                val n = minOf(length.toLong(), remaining).toInt()
+                buffer.fill('a'.code.toByte(), offset, offset + n)
+                remaining -= n
+                bytesRead += n
+                return n
+            }
+        }
+
+        val refusal = assertFailsWith<ShareLoadException> {
+            ShareItemLoader.readBoundedUtf8(stream, maxBytes = 10_000)
+        }
+
+        assertEquals("That text is too large to share. Send a shorter selection.", refusal.message)
+        assertTrue(bytesRead <= 16_384L, "expected readBoundedUtf8 to stop early, got $bytesRead bytes")
+    }
+
+    @Test
+    fun sharedUrlFileExceedingUrlByteCeilingStopsEarlyAndThrowsTooMuchText() {
+        val uri = Uri.parse("content://$AUTHORITY/huge.uri")
+        provider.types[uri.toString()] = "text/uri-list"
+        provider.names[uri.toString()] = "huge.uri"
+        var bytesRead = 0L
+        val prefix = "https://example.com/".toByteArray(Charsets.UTF_8)
+        shadowOf(resolver).registerInputStreamSupplier(uri) {
+            object : java.io.InputStream() {
+                private var pos = 0L
+                private val total = 1L * 1_024 * 1_024
+                override fun read(): Int {
+                    if (pos >= total) return -1
+                    val value = if (pos < prefix.size) prefix[pos.toInt()].toInt() and 0xFF else 'a'.code
+                    pos += 1
+                    bytesRead += 1
+                    return value
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (pos >= total) return -1
+                    val n = minOf(length.toLong(), total - pos).toInt()
+                    for (i in 0 until n) {
+                        val idx = pos + i
+                        buffer[offset + i] = if (idx < prefix.size) prefix[idx.toInt()] else 'a'.code.toByte()
+                    }
+                    pos += n
+                    bytesRead += n
+                    return n
+                }
+            }
+        }
+
+        val refusal = assertFailsWith<ShareLoadException> {
+            ShareItemLoader.load(
+                send {
+                    type = "text/uri-list"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                },
+                resolver,
+                inboxRoot,
+            )
+        }
+
+        assertEquals("That text is too large to share. Send a shorter selection.", refusal.message)
+        assertTrue(bytesRead < 32L * 1_024, "expected bounded URL read, got $bytesRead bytes")
+        assertEquals(emptyList(), inboxRoot.listFiles().orEmpty().toList())
+    }
+
+    @Test
+    fun sharedUtf8MultibyteTextWithinLimitSucceeds() {
+        val japanese = "あ".repeat(1_000)
+        val result = ShareItemLoader.readBoundedUtf8(
+            ByteArrayInputStream(japanese.toByteArray(Charsets.UTF_8)),
+            ShareItemLoader.MAX_TEXT_BYTES,
+        )
+        assertEquals(japanese, result)
+    }
+
     private fun send(build: Intent.() -> Unit): Intent = Intent(Intent.ACTION_SEND).apply(build)
 
     private fun sendMultiple(uris: List<Uri>): Intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {

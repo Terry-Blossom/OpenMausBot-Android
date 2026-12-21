@@ -55,7 +55,61 @@ sealed interface DiscoveryState {
         val failure: String? = null,
         /** True when the browser is ready and the result set is empty. */
         val emptyWhileBrowsing: Boolean = false,
-    ) : DiscoveryState
+        val failureCode: DiscoveryErrorCode? = null,
+    ) : DiscoveryState {
+        fun localizedFailure(isJa: Boolean = false): String? {
+            val raw = failure ?: return null
+            if (!isJa) return raw
+            val code = failureCode
+            if (code != null && (raw.isBlank() || raw == code.message(isJa = false))) {
+                return code.message(isJa = true)
+            }
+            return DiscoveryErrorCode.localize(raw, isJa = true)
+        }
+    }
+}
+
+enum class DiscoveryErrorCode {
+    RETRYING,
+    INTERNAL_ERROR,
+    MAX_LIMIT_EXHAUSTED,
+    PERMISSION_DENIED,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        RETRYING -> DiscoveryRetry.retrying(isJa)
+        INTERNAL_ERROR -> if (isJa) {
+            "現在ローカル探索を利用できません。下の入力欄に「設定 → デバイス」に表示されているアドレスを入力してください。"
+        } else {
+            "Local discovery isn't available right now. Enter the address shown in Phone settings below."
+        }
+        MAX_LIMIT_EXHAUSTED -> if (isJa) {
+            "このスマートフォンではローカル探索が繰り返し中断されています。下の入力欄に「設定 → デバイス」に表示されているアドレスを入力してください。"
+        } else {
+            "Local discovery keeps getting interrupted on this phone. " +
+                "Enter the address shown in Phone settings below."
+        }
+        PERMISSION_DENIED -> if (isJa) {
+            "ローカルネットワークへのアクセスがオフになっています。「付近のデバイス」の権限を有効にするか、下の入力欄に Tailscale アドレスを入力してください。"
+        } else {
+            "Local Network access is off. Enable nearby devices permission, " +
+                "or enter a Tailscale address below."
+        }
+    }
+
+    companion object {
+        fun fromErrorCode(errorCode: Int): DiscoveryErrorCode = when (errorCode) {
+            NsdManager.FAILURE_INTERNAL_ERROR -> INTERNAL_ERROR
+            NsdManager.FAILURE_MAX_LIMIT -> MAX_LIMIT_EXHAUSTED
+            else -> PERMISSION_DENIED
+        }
+
+        fun fromMessage(raw: String): DiscoveryErrorCode? =
+            entries.firstOrNull { it.message(isJa = false) == raw }
+
+        fun localize(raw: String, isJa: Boolean): String =
+            if (!isJa) raw else fromMessage(raw)?.message(isJa = true) ?: raw
+    }
 }
 
 /**
@@ -78,6 +132,9 @@ internal object DiscoveryRetry {
 
     /** Shown while a retry is actually pending, and only then. */
     const val RETRYING = "Local discovery was interrupted. Retrying…"
+    const val RETRYING_JA = "ローカル探索が中断されました。再試行しています…"
+
+    fun retrying(isJa: Boolean = false): String = if (isJa) RETRYING_JA else RETRYING
 
     fun isRecoverable(errorCode: Int): Boolean = errorCode == NsdManager.FAILURE_MAX_LIMIT
 
@@ -160,6 +217,7 @@ internal fun browseDiscoveryFlow(
     val resolved = ConcurrentHashMap<String, DiscoveredService>()
     var browsing = false
     var failure: String? = null
+    var failureCode: DiscoveryErrorCode? = null
     var lockReleased = false
 
     fun releaseLockOnce() {
@@ -176,6 +234,7 @@ internal fun browseDiscoveryFlow(
                 found = found,
                 failure = failure,
                 emptyWhileBrowsing = browsing && found.isEmpty() && failure == null,
+                failureCode = failureCode,
             ),
         )
     }
@@ -188,8 +247,9 @@ internal fun browseDiscoveryFlow(
     // starter needs to build a listener.
     var startAttempt: (() -> Unit)? = null
 
-    fun terminal(message: String) {
+    fun terminal(message: String, code: DiscoveryErrorCode?) {
         failure = message
+        failureCode = code
         emit()
         releaseLockOnce()
         close()
@@ -219,6 +279,7 @@ internal fun browseDiscoveryFlow(
         override fun onDiscoveryStarted(regType: String) {
             browsing = true
             failure = null
+            failureCode = null
             emit()
         }
 
@@ -246,11 +307,12 @@ internal fun browseDiscoveryFlow(
             if (!DiscoveryRetry.canRetry(attempts, errorCode)) {
                 // No active browse — drop the lock and close so the collector
                 // cannot hold a multicast wake for the screen lifetime.
-                terminal(failureMessage(errorCode))
+                terminal(failureMessage(errorCode), DiscoveryErrorCode.fromErrorCode(errorCode))
                 return
             }
             attempts += 1
             failure = DiscoveryRetry.RETRYING
+            failureCode = DiscoveryErrorCode.RETRYING
             emit()
             launch {
                 delay(DiscoveryRetry.delayFor(attempts))
@@ -263,6 +325,7 @@ internal fun browseDiscoveryFlow(
         override fun onStopDiscoveryFailed(regType: String, errorCode: Int) {
             browsing = false
             failure = failureMessage(errorCode)
+            failureCode = DiscoveryErrorCode.fromErrorCode(errorCode)
             emit()
         }
     }
@@ -279,15 +342,14 @@ internal fun browseDiscoveryFlow(
         } catch (error: SecurityException) {
             started = false
             terminal(
-                "Local Network access is off. Enable nearby devices permission, " +
-                    "or enter a Tailscale address below.",
+                DiscoveryErrorCode.PERMISSION_DENIED.message(isJa = false),
+                DiscoveryErrorCode.PERMISSION_DENIED,
             )
         } catch (error: Exception) {
             started = false
             terminal(
-                error.message
-                    ?: "Local discovery isn't available right now. " +
-                    "Enter the address shown in Phone settings below.",
+                error.message ?: DiscoveryErrorCode.INTERNAL_ERROR.message(isJa = false),
+                if (error.message == null) DiscoveryErrorCode.INTERNAL_ERROR else null,
             )
         }
     }
@@ -436,7 +498,8 @@ class NsdDiscovery(
                     DiscoveryState.Active(
                         browsing = false,
                         found = emptyList(),
-                        failure = "Local discovery isn't available right now. Enter the address shown in Phone settings below.",
+                        failure = DiscoveryErrorCode.INTERNAL_ERROR.message(isJa = false),
+                        failureCode = DiscoveryErrorCode.INTERNAL_ERROR,
                     ),
                 )
             }
@@ -517,16 +580,8 @@ class NsdDiscovery(
         return Connection.urlHost(host)
     }
 
-    private fun failureMessage(errorCode: Int): String = when (errorCode) {
-        NsdManager.FAILURE_INTERNAL_ERROR ->
-            "Local discovery isn't available right now. Enter the address shown in Phone settings below."
-        NsdManager.FAILURE_MAX_LIMIT ->
-            // Only reached once the retries are spent — nothing is retrying now.
-            "Local discovery keeps getting interrupted on this phone. " +
-                "Enter the address shown in Phone settings below."
-        else ->
-            "Local Network access is off. Enable nearby devices permission, or enter a Tailscale address below."
-    }
+    private fun failureMessage(errorCode: Int): String =
+        DiscoveryErrorCode.fromErrorCode(errorCode).message(isJa = false)
 
     companion object {
         const val SERVICE_TYPE = "_openmausbot._tcp."

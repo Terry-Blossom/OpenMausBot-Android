@@ -2,12 +2,15 @@ package com.openmausbot.companion.update
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.provider.Settings
 import com.openmausbot.companion.R
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -48,7 +51,11 @@ class ApkInstallerTest {
 
     @Test
     fun `without the unknown sources grant it opens the system settings page for this package`() {
-        val installer = ApkInstaller(app, canInstallPackages = { false })
+        val installer = ApkInstaller(
+            app,
+            canInstallPackages = { false },
+            verifyApk = { null },
+        )
 
         val outcome = installer.install(apkFile())
 
@@ -115,6 +122,7 @@ class ApkInstallerTest {
             app,
             canInstallPackages = { true },
             uriFor = { uri },
+            verifyApk = { null },
         )
         val apk = apkFile()
 
@@ -156,6 +164,7 @@ class ApkInstallerTest {
             app,
             canInstallPackages = { false },
             openUnknownSourcesSettings = { throw IllegalStateException("no settings activity") },
+            verifyApk = { null },
         )
 
         val outcome = installer.install(apkFile())
@@ -172,6 +181,7 @@ class ApkInstallerTest {
             canInstallPackages = { true },
             launchInstaller = { throw IllegalStateException("no package installer") },
             uriFor = { Uri.parse("content://${app.packageName}.updates/updates/${ReleaseFixtures.APK_NAME}") },
+            verifyApk = { null },
         )
 
         val outcome = installer.install(apkFile())
@@ -179,5 +189,78 @@ class ApkInstallerTest {
         val failure = assertIs<InstallOutcome.Failed>(outcome)
         assertTrue(failure.message.contains("no package installer"), failure.message)
         assertNull(shadowOf(app).peekNextStartedActivity())
+    }
+
+    @Test
+    fun `default verification rejects a corrupt archive and deletes it`() {
+        val apk = apkFile()
+        val installer = ApkInstaller(app, canInstallPackages = { true })
+
+        val outcome = installer.install(apk)
+
+        assertIs<InstallOutcome.Failed>(outcome)
+        assertFalse(apk.exists())
+        assertNull(shadowOf(app).peekNextStartedActivity())
+    }
+
+    @Test
+    fun `a failed verification deletes the apk before checking permission or launching`() {
+        val apk = apkFile()
+        var askedPermission = false
+        val installer = ApkInstaller(
+            app,
+            canInstallPackages = {
+                askedPermission = true
+                true
+            },
+            verifyApk = { "The downloaded update signature does not match this app." },
+        )
+
+        val outcome = installer.install(apk)
+
+        val failure = assertIs<InstallOutcome.Failed>(outcome)
+        assertTrue(failure.message.contains("signature"))
+        assertFalse(apk.exists())
+        assertFalse(askedPermission)
+        assertNull(shadowOf(app).peekNextStartedActivity())
+    }
+
+    @Test
+    fun `verifyPackageInfo checks package name and signing certificate digests`() {
+        val pkg = app.packageName
+        val certA = byteArrayOf(10, 20, 30, 40)
+        val certB = byteArrayOf(50, 60, 70, 80)
+
+        @Suppress("DEPRECATION")
+        val matchingInstalled = PackageInfo().apply {
+            packageName = pkg
+            signatures = arrayOf(Signature(certA))
+        }
+        @Suppress("DEPRECATION")
+        val matchingArchive = PackageInfo().apply {
+            packageName = pkg
+            signatures = arrayOf(Signature(certA))
+        }
+        @Suppress("DEPRECATION")
+        val wrongPkgArchive = PackageInfo().apply {
+            packageName = "com.evil.impostor"
+            signatures = arrayOf(Signature(certA))
+        }
+        @Suppress("DEPRECATION")
+        val wrongCertArchive = PackageInfo().apply {
+            packageName = pkg
+            signatures = arrayOf(Signature(certB))
+        }
+
+        assertNull(ApkInstaller.verifyPackageInfo(pkg, matchingArchive, matchingInstalled, sdkInt = 27))
+        assertEquals(
+            setOf(Checksum.sha256Hex(certA)),
+            ApkInstaller.signingCertificateDigests(matchingArchive, sdkInt = 27),
+        )
+        assertTrue(ApkInstaller.signingCertificateDigests(PackageInfo(), sdkInt = 34).isEmpty())
+        assertTrue(ApkInstaller.verifyPackageInfo(pkg, null, matchingInstalled, sdkInt = 27)!!.contains("verified"))
+        assertTrue(ApkInstaller.verifyPackageInfo(pkg, wrongPkgArchive, matchingInstalled, sdkInt = 27)!!.contains("package name"))
+        assertTrue(ApkInstaller.verifyPackageInfo(pkg, wrongCertArchive, matchingInstalled, sdkInt = 27)!!.contains("signature"))
+        assertTrue(ApkInstaller.verifyPackageInfo(pkg, matchingArchive, null, sdkInt = 27)!!.contains("certificate"))
     }
 }

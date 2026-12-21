@@ -160,6 +160,10 @@ import com.openmausbot.companion.core.target
 import com.openmausbot.companion.core.taskPlans
 import com.openmausbot.companion.core.transcriptRows
 import com.openmausbot.companion.core.visibleTasks
+import com.openmausbot.companion.core.waitingForTeammates
+import com.openmausbot.companion.dictation.DictationErrorCode
+import com.openmausbot.companion.sharing.TranscriptShareErrorCode
+import com.openmausbot.companion.storage.AppLanguage
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -559,7 +563,10 @@ private fun LoadedChat(
 
     val dictationListening by dictation.isListening.collectAsState()
     val dictationStarting by dictation.isStarting.collectAsState()
-    val dictationError by dictation.error.collectAsState()
+    val dictationErrorRaw by dictation.error.collectAsState()
+    val dictationErrorCode by dictation.errorCode.collectAsState()
+    val dictationError = dictationErrorCode?.message(isJa)
+        ?: dictationErrorRaw?.let { DictationErrorCode.localize(it, isJa) }
     val dictationLocked = dictationListening || dictationStarting
 
     // The transcript is built from four slices of the state, not from the
@@ -636,10 +643,10 @@ private fun LoadedChat(
     val workingDetails = remember(rawTranscript, state.threadStatuses[threadId], isJa) {
         WorkingSteps.build(rawTranscript, state.threadStatuses[threadId], maxSteps = 12, isJa = isJa)
     }
-    // Issue #53 parity with PC ChatView: `teammatesWorking` shows in the header
-    // only while this chat is not busy, and the bottom teammate block shows for
-    // `waitingForTeammates` or an in-flight peer hand-off on the transcript.
-    val teammatesWorkingStatus = TeammateWorkingPolicy.showsHeaderStatus(chat)
+    // Issue #58 parity with PC Simple mode: idle `waitingForTeammates` folds
+    // into the bottom-left `WorkingBubble`, while the bottom-center pill shows
+    // only concrete in-flight peer hand-offs (no duplicate header status chip).
+    val teammatesWorking = !chat.busy && chat.waitingForTeammates
     val teammatePopup = remember(chat, rawTranscript) { TeammateWorkingPolicy.popup(chat, rawTranscript) }
     val hasMore = state.hasMore[threadId] == true
     var loadingOlder by remember(threadId) { mutableStateOf(false) }
@@ -795,7 +802,7 @@ private fun LoadedChat(
     // One slot at the bottom, whichever of the three is in it — iOS gives all of
     // them the same `.id(Self.liveBubbleId)` for the same reason: they replace
     // one another, they do not stack.
-    val liveCount = if (tail == TranscriptTail.NONE) 0 else 1
+    val liveCount = if (tail == TranscriptTail.NONE && !teammatesWorking) 0 else 1
     val showDmEmptyHint = isDmRoom && !hasMore && transcript.isEmpty() && liveCount == 0
     val dmEmptyCount = if (showDmEmptyHint) 1 else 0
     val dividerRowIndex = remember(chat, transcript, rawTranscript) {
@@ -902,7 +909,7 @@ private fun LoadedChat(
     // into a stutter. [tail] is a key of its own because the working row appears
     // with no text at all, and a row nobody scrolls to is a row nobody is told
     // about.
-    LaunchedEffect(threadId, tail, liveText?.length ?: 0) {
+    LaunchedEffect(threadId, tail, teammatesWorking, liveText?.length ?: 0) {
         if (liveCount == 0 || !ScrollFollowPolicy.shouldScrollOnUpdate(settled, autoFollow, itemCount)) return@LaunchedEffect
         programmaticScroll = true
         try {
@@ -1563,8 +1570,9 @@ private fun LoadedChat(
                                     StreamingBubble(text = liveText, reasoning = liveReasoning)
                                 }
                                 // The bottom bot presence stays while busy, even
-                                // when tokens or reasoning are already arriving.
-                                if (tail == TranscriptTail.WORKING || chat.busy) {
+                                // when tokens or reasoning are already arriving,
+                                // and also absorbs idle `waitingForTeammates`.
+                                if (tail == TranscriptTail.WORKING || chat.busy || teammatesWorking) {
                                     val activeBot = (chat as? Chat.BotChat)?.bot
                                     val activeTaskTitle = activeBot?.tasks?.firstOrNull { it.threadId == chat.threadId }?.localizedTitle(isJa)
                                     WorkingBubble(
@@ -1572,7 +1580,8 @@ private fun LoadedChat(
                                         color = chat.color,
                                         chat = chat,
                                         activity = activeBot?.activity,
-                                        waitingOnTeammate = activeBot?.waitingOnTeammate == true,
+                                        waitingOnTeammate = teammatesWorking || activeBot?.waitingOnTeammate == true,
+                                        teammatesWorking = teammatesWorking,
                                         runtimeStatus = state.threadStatuses[chat.threadId],
                                         threadTitle = activeTaskTitle,
                                         rawTranscript = rawTranscript,
@@ -1628,10 +1637,9 @@ private fun LoadedChat(
 
                 // Quiet while the stream is healthy; one tap to reconnect when
                 // it is not. Sits under the floating header, over the transcript.
-                // The desktop's `chat.teammatesWorking` (this bot's own turn is
-                // done and it waits on a teammate) shares the slot: stacking
-                // them keeps a reconnect bar from covering the status chip.
-                Column(
+                // Teammates-working status lives in the bottom WorkingBubble to
+                // match desktop Simple mode (Issue #58).
+                ConnectionStatusBanner(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(
@@ -1639,15 +1647,9 @@ private fun LoadedChat(
                                 if (findOpen) FIND_BAR_CLEARANCE else 0.dp,
                         )
                         .widthIn(max = contentMaxWidth)
-                        .zIndex(1.5f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ConnectionStatusBanner(modifier = Modifier.fillMaxWidth())
-                    if (!showRoomFeed && teammatesWorkingStatus) {
-                        TeammatesWorkingChip(isJa = isJa)
-                    }
-                }
+                        .zIndex(1.5f)
+                        .fillMaxWidth(),
+                )
 
                 if (findOpen && !showRoomFeed) {
                     ChatFindBar(
@@ -1702,27 +1704,32 @@ private fun LoadedChat(
             val onInterruptAction: (() -> Unit)? = interruptTarget?.let { target ->
                 { scope.launch { session.interrupt(target) } }
             }
-            // The teammate-to-teammate popup block sits directly above the
-            // composer, in the same flow as the working pill so the two never
-            // cover each other or the transcript.
-            teammatePopup?.let { popup ->
-                TeammateWorkingPill(
-                    state = popup,
-                    isJa = isJa,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .widthIn(max = contentMaxWidth)
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
-                )
-            }
-            if (WorkingPopupPolicy.shouldShow(chat.busy, workingDetails)) {
+            // Active-turn step pill sits above the bottom-center exchange pill
+            // when this chat itself is busy. While idle with an active hand-off,
+            // suppress stale tool pills so only the exchange pill shows.
+            val showWorkingPopup = WorkingPopupPolicy.shouldShow(chat.busy, workingDetails) &&
+                (chat.busy || teammatePopup == null)
+            if (showWorkingPopup) {
                 WorkingPopupPill(
                     details = workingDetails,
                     busy = chat.busy,
                     isJa = isJa,
                     modifier = Modifier
                         .align(Alignment.End)
-                        .padding(end = 4.dp),
+                        .padding(end = 4.dp, bottom = if (teammatePopup != null) 2.dp else 0.dp),
+                )
+            }
+            // The bottom-center teammate exchange pill sits directly above the
+            // composer for active hand-offs (PC `BotExchangeLine` parity).
+            teammatePopup?.let { popup ->
+                TeammateWorkingPill(
+                    state = popup,
+                    isJa = isJa,
+                    bots = state.bots,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = contentMaxWidth)
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
                 )
             }
             Composer(
@@ -1973,7 +1980,10 @@ private fun share(
     scope.launch {
         val session = environment.session
         val exported = session.export(threadId, format.wire) ?: return@launch
-        environment.shareTranscript(exported, format)?.let { session.actionError = it }
+        environment.shareTranscript(exported, format)?.let { message ->
+            val isJa = environment.chatPreferences.language.value == AppLanguage.JA
+            session.actionError = TranscriptShareErrorCode.localize(message, isJa)
+        }
     }
 }
 

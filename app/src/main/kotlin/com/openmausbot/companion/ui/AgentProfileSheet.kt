@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.openmausbot.companion.R
+import com.openmausbot.companion.audio.VoicePreviewErrorCode
 import com.openmausbot.companion.avatar.AvatarImagePicker
 import com.openmausbot.companion.avatar.AvatarImageRules
 import com.openmausbot.companion.avatar.PreparedAvatar
@@ -91,6 +92,7 @@ import com.openmausbot.companion.core.Instance
 import com.openmausbot.companion.core.ModelSelection
 import com.openmausbot.companion.core.Voice
 import com.openmausbot.companion.core.VoiceProvider
+import com.openmausbot.companion.storage.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -191,7 +193,12 @@ internal fun AgentProfileSheet(
         onDispose { player.unbind(lifecycleOwner) }
     }
     LaunchedEffect(Unit) {
-        player.playbackErrors.collect { session.actionError = it }
+        player.playbackErrors.collect {
+            session.actionError = VoicePreviewErrorCode.localize(
+                it,
+                isJa = environment.chatPreferences.language.value == AppLanguage.JA,
+            )
+        }
     }
 
     val pickImage = rememberLauncherForActivityResult(
@@ -202,7 +209,9 @@ internal fun AgentProfileSheet(
             busy = true
             try {
                 when (val prepared = AvatarImagePicker.read(context.contentResolver, uri)) {
-                    is PreparedAvatar.Rejected -> session.actionError = prepared.message
+                    is PreparedAvatar.Rejected -> session.actionError = prepared.localizedMessage(
+                        isJa = environment.chatPreferences.language.value == AppLanguage.JA,
+                    )
                     is PreparedAvatar.Ready -> {
                         val intended = AvatarImageRules.intendedUploadCrop(form.crop)
                         val updated = session.uploadAvatar(
@@ -226,7 +235,7 @@ internal fun AgentProfileSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        val isJa = environment.chatPreferences.language.collectAsState().value == com.openmausbot.companion.storage.AppLanguage.JA
+        val isJa = environment.chatPreferences.language.collectAsState().value == AppLanguage.JA
         val strings = LocalAppStrings.current
         var profileTab by rememberSaveable { mutableStateOf(0) }
         var subPage by remember { mutableStateOf<ProfileSubPage?>(null) }
@@ -351,7 +360,7 @@ internal fun AgentProfileSheet(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             val effortLabel = openedTask.modelSelection.effort?.takeIf { it.isNotEmpty() }
-                                ?.let { ModelRules.effortLabel(it) } ?: "Medium"
+                                ?.let { ModelRules.effortLabel(it, isJa) } ?: ModelRules.defaultEffortDisplay(isJa)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

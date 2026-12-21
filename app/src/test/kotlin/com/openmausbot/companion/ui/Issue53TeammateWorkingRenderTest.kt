@@ -1,15 +1,44 @@
 package com.openmausbot.companion.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import com.openmausbot.companion.core.Bot
+import com.openmausbot.companion.core.Chat
+import com.openmausbot.companion.core.Connection
+import com.openmausbot.companion.core.Fleet
+import com.openmausbot.companion.core.Frame
 import com.openmausbot.companion.core.HandoffForPerson
 import com.openmausbot.companion.core.HandoffState
 import com.openmausbot.companion.core.HandoffStatus
 import com.openmausbot.companion.core.HandoffWaitingOn
+import com.openmausbot.companion.core.Message
+import com.openmausbot.companion.core.StreamFrame
 import com.openmausbot.companion.core.TeammatePopupState
+import com.openmausbot.companion.core.ToolActivity
+import com.openmausbot.companion.core.target
+import com.openmausbot.companion.storage.AppLanguage
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,8 +51,19 @@ class Issue53TeammateWorkingRenderTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private var server: MockWebServer? = null
+    private var scene: WiringScene? = null
+
+    @After
+    fun cleanup() {
+        scene?.let { wiring -> compose.runOnIdle { wiring.session.disconnect() } }
+        server?.shutdown()
+        scene = null
+        server = null
+    }
+
     @Test
-    fun `teammate hand-off pill shows the pair and expands into done-when details`() {
+    fun `exchange pill renders avatars, names, arrow, separator, status and expands done-when`() {
         val state = TeammatePopupState(
             requester = "Scout",
             target = "Nova",
@@ -40,20 +80,37 @@ class Issue53TeammateWorkingRenderTest {
                 TeammateWorkingPill(state = state, isJa = false)
             }
         }
-        compose.onNodeWithText("Scout ←→ Nova Working").assertIsDisplayed()
-        compose.onNodeWithText("Scout ←→ Nova Working").performClick()
+        compose.onNodeWithTag("teammate-working-pill").assertIsDisplayed()
+        compose.onNodeWithTag("teammate-working-pill").assertHeightIsEqualTo(32.dp)
+        // Unresolved bots fall back to 20dp initial circle avatars.
+        compose.onNodeWithTag("teammate-requester-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("S", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Scout", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-exchange-arrow", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-target-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("N", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Nova", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("·", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+
+        compose.onNodeWithTag("teammate-working-pill").performClick()
         compose.onNodeWithText("Teammate hand-off").assertIsDisplayed()
         compose.onNodeWithText("Done when: All tests pass").assertIsDisplayed()
         // Collapses back to the pill.
-        compose.onNodeWithText("Scout ←→ Nova Working").performClick()
+        compose.onNodeWithTag("teammate-working-pill").performClick()
         compose.onNodeWithText("Teammate hand-off").assertDoesNotExist()
     }
 
     @Test
-    fun `teammate pill uses the Japanese waiting-on wording and done-when expansion`() {
+    fun `exchange pill uses Japanese waiting-on wording with resolved bot avatars and done-when`() {
+        val scout = Bot(id = "b-scout", threadId = "t-scout", name = "Scout", color = "blue")
+        val nova = Bot(id = "b-nova", threadId = "t-nova", name = "Nova", color = "green")
+        val wiring = WiringScene(language = AppLanguage.JA).also { scene = it }
         val state = TeammatePopupState(
             requester = "Scout",
             target = "Nova",
+            requesterBotId = scout.id,
+            targetBotId = nova.id,
             handoff = HandoffStatus(
                 id = "h-2",
                 state = HandoffState.WAITING,
@@ -63,28 +120,169 @@ class Issue53TeammateWorkingRenderTest {
             doneWhen = "すべてのテストが通る",
         )
         compose.setContent {
-            CompanionTheme(darkTheme = false) {
-                TeammateWorkingPill(state = state, isJa = true)
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    TeammateWorkingPill(state = state, isJa = true, bots = listOf(scout, nova))
+                }
             }
         }
-        compose.onNodeWithText("Scout ←→ Nova Kai 待ち").assertIsDisplayed()
-        compose.onNodeWithText("Scout ←→ Nova Kai 待ち").performClick()
+        compose.onNodeWithTag("teammate-requester-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Scout", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-exchange-arrow", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-target-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Nova", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("·", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Kai 待ち", useUnmergedTree = true).assertIsDisplayed()
+        // Resolved bots draw BotAvatar rather than the initial fallback letters.
+        assertTrue(compose.onAllNodesWithText("S", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("N", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+
+        compose.onNodeWithTag("teammate-working-pill").performClick()
         compose.onNodeWithText("チームメイトの作業").assertIsDisplayed()
         compose.onNodeWithText("完了の条件：すべてのテストが通る").assertIsDisplayed()
     }
 
     @Test
-    fun `teammates working header chip uses the desktop wording in both languages`() {
+    fun `exchange pill hides settled and generic states`() {
         compose.setContent {
             CompanionTheme(darkTheme = false) {
                 Column {
-                    TeammatesWorkingChip(isJa = true)
-                    TeammatesWorkingChip(isJa = false)
+                    TeammateWorkingPill(
+                        state = TeammatePopupState(generic = true),
+                        isJa = true,
+                    )
+                    TeammateWorkingPill(
+                        state = TeammatePopupState(
+                            requester = "Scout",
+                            target = "Nova",
+                            handoff = HandoffStatus(id = "h-done", state = HandoffState.DONE, at = 1.0),
+                        ),
+                        isJa = true,
+                    )
+                    TeammateWorkingPill(
+                        state = TeammatePopupState(
+                            requester = "Scout",
+                            target = "Nova",
+                            handoff = HandoffStatus(id = "h-failed", state = HandoffState.FAILED, at = 2.0, why = "timeout"),
+                        ),
+                        isJa = false,
+                    )
                 }
             }
         }
-        compose.onNodeWithText("チームメイトが作業中").assertIsDisplayed()
-        compose.onNodeWithText("Teammates working").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithTag("teammate-working-pill", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `working bubble shows teammates working without elapsed timer or step count when busySince is null`() {
+        val nova = Bot(id = "b-nova", threadId = "t-nova", name = "Nova", color = "green")
+        val wiring = WiringScene(language = AppLanguage.JA).also { scene = it }
+        val stepMessage = Message(
+            id = "act-1",
+            role = Message.Role.BOT,
+            kind = Message.Kind.ACTIVITY,
+            at = 1.0,
+            tool = ToolActivity(name = "read_file", ok = true),
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    WorkingBubble(
+                        name = nova.name,
+                        color = nova.color,
+                        chat = Chat.BotChat(nova),
+                        waitingOnTeammate = true,
+                        teammatesWorking = true,
+                        rawTranscript = listOf(stepMessage),
+                        busySince = null,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("working-bubble").assertIsDisplayed()
+        compose.onNodeWithText("チームメイトが作業中", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("1 ステップ", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("0秒", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `chat screen merges waitingForTeammates into bottom working bubble without header or pill duplicates`() {
+        val nova = Bot(
+            id = "b-nova",
+            threadId = "t-nova",
+            name = "Nova",
+            color = "green",
+            busy = false,
+            waitingForTeammates = true,
+        )
+        mountChat(
+            bots = listOf(nova),
+            targetBot = nova,
+            threadBody = """{"messages":[{"id":"m-1","role":"user","kind":"text","at":1000,"text":"Check this please."}],"hasMore":false,"activeLeafId":"m-1"}""",
+        )
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("working-bubble", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithTag("teammates-working-chip", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithTag("teammate-working-pill", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertEquals(
+            1,
+            compose.onAllNodesWithText("チームメイトが作業中", useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
+        assertTrue(compose.onAllNodesWithText("0秒", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `chat screen renders bottom-center exchange pill for active handoff without header chip`() {
+        val scout = Bot(id = "b-scout", threadId = "t-scout", name = "Scout", color = "blue")
+        val nova = Bot(
+            id = "b-nova",
+            threadId = "t-nova",
+            name = "Nova",
+            color = "green",
+            busy = false,
+            waitingForTeammates = false,
+        )
+        mountChat(
+            bots = listOf(nova, scout),
+            targetBot = nova,
+            threadBody = """
+                {
+                  "messages": [
+                    {
+                      "id": "peer-1",
+                      "role": "user",
+                      "kind": "text",
+                      "at": 1000,
+                      "text": "Please check the release checklist.",
+                      "peerAsk": {"botId": "b-scout", "name": "Scout"},
+                      "handoff": {"id": "h-1", "state": "working", "at": 1001}
+                    }
+                  ],
+                  "hasMore": false,
+                  "activeLeafId": "peer-1"
+                }
+            """.trimIndent(),
+        )
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("teammate-working-pill", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithTag("teammates-working-chip", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithTag("working-bubble", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("teammate-working-pill").assertHeightIsEqualTo(32.dp)
+        compose.onNodeWithTag("teammate-requester-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-requester-name", useUnmergedTree = true).assertTextEquals("Scout")
+        compose.onNodeWithTag("teammate-exchange-arrow", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-target-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-target-name", useUnmergedTree = true).assertTextEquals("Nova")
+        compose.onNodeWithText("·", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-exchange-status", useUnmergedTree = true).assertTextEquals("作業中…")
     }
 
     @Test
@@ -115,5 +313,58 @@ class Issue53TeammateWorkingRenderTest {
         }
         compose.onNodeWithText("完了 · Nova 宛て（非公開）").assertIsDisplayed()
         compose.onNodeWithText("Failed: timed out").assertIsDisplayed()
+    }
+
+    private fun mountChat(
+        bots: List<Bot>,
+        targetBot: Bot,
+        threadBody: String,
+    ) {
+        val mockServer = MockWebServer().also { server = it }
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.path == "/api/instances" -> MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"instances":[]}""")
+                request.path?.startsWith("/api/threads/") == true -> MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(threadBody)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        mockServer.start()
+        val wiring = WiringScene(
+            connection = Connection(
+                id = "issue58-fixture",
+                name = "Studio Mac",
+                host = "127.0.0.1",
+                port = mockServer.port,
+            ),
+            fleet = Fleet(bots, emptyList()),
+            language = AppLanguage.JA,
+            events = {
+                flow {
+                    emit(StreamFrame(Frame.Hello(cursor = "issue58:1", resumed = false), seq = 1))
+                    awaitCancellation()
+                }
+            },
+        ).also { scene = it }
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    Surface(Modifier.fillMaxSize()) {
+                        ChatScreen(
+                            destination = Destination.Chat(Chat.BotChat(targetBot).target),
+                            onResolved = {},
+                            onBack = {},
+                            onOpenComputer = {},
+                            onOpenOverview = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.runOnIdle { wiring.session.connect() }
+        compose.waitUntil(5_000) { wiring.session.state.value.bot(targetBot.id) != null }
     }
 }

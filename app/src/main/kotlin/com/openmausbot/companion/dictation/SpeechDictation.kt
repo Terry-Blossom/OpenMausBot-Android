@@ -101,6 +101,7 @@ class SpeechDictation internal constructor(
     private val _isStarting = MutableStateFlow(false)
     private val _transcript = MutableStateFlow("")
     private val _error = MutableStateFlow<String?>(null)
+    private val _errorCode = MutableStateFlow<DictationErrorCode?>(null)
 
     /** Composer text captured when listening started. Frozen for the session. */
     @Volatile
@@ -112,6 +113,18 @@ class SpeechDictation internal constructor(
     val isStarting: StateFlow<Boolean> = _isStarting.asStateFlow()
     val transcript: StateFlow<String> = _transcript.asStateFlow()
     val error: StateFlow<String?> = _error.asStateFlow()
+    val errorCode: StateFlow<DictationErrorCode?> = _errorCode.asStateFlow()
+
+    fun localizedError(isJa: Boolean = false): String? {
+        val code = _errorCode.value
+        if (code != null) return code.message(isJa)
+        return _error.value?.let { DictationErrorCode.localize(it, isJa) }
+    }
+
+    private fun setErrorLocked(code: DictationErrorCode?) {
+        _errorCode.value = code
+        _error.value = code?.message(isJa = false)
+    }
 
     fun toggle(capturing: String) {
         synchronized(lock) {
@@ -188,7 +201,7 @@ class SpeechDictation internal constructor(
             // Activity-scoped singleton: clear sticky error so conversation B
             // does not inherit A's denial/failure (iOS owns one SpeechDictation
             // per ChatView).
-            _error.value = null
+            setErrorLocked(null)
         }
     }
 
@@ -201,7 +214,7 @@ class SpeechDictation internal constructor(
         if (screenLifecycle.compareAndSet(owner.lifecycle, null)) {
             owner.lifecycle.removeObserver(this)
             stop()
-            _error.value = null
+            setErrorLocked(null)
         }
     }
 
@@ -222,7 +235,7 @@ class SpeechDictation internal constructor(
 
     private fun startLocked(capturing: String) {
         if (_isListening.value || _isStarting.value) return
-        _error.value = null
+        setErrorLocked(null)
         base = capturing.trim()
         _transcript.value = ""
         lastTranscriptChange = clock()
@@ -239,7 +252,7 @@ class SpeechDictation internal constructor(
                         if (gen != generation || stopping) return@synchronized
                         if (!granted) {
                             _isStarting.value = false
-                            _error.value = MIC_DENIED_MESSAGE
+                            setErrorLocked(DictationErrorCode.MIC_DENIED)
                             return@synchronized
                         }
                         beginCaptureLocked(gen)
@@ -259,7 +272,7 @@ class SpeechDictation internal constructor(
         val openers = engineFactory.openers()
         if (openers.isEmpty()) {
             _isStarting.value = false
-            _error.value = NO_RECOGNIZER_MESSAGE
+            setErrorLocked(DictationErrorCode.NO_RECOGNIZER)
             return
         }
         val locales = Dictation.localeCandidates(
@@ -287,7 +300,7 @@ class SpeechDictation internal constructor(
         }
         if (openerIndex >= openers.size) {
             _isStarting.value = false
-            _error.value = NO_RECOGNIZER_MESSAGE
+            setErrorLocked(DictationErrorCode.NO_RECOGNIZER)
             return
         }
         if (localeIndex >= locales.size) {
@@ -307,7 +320,7 @@ class SpeechDictation internal constructor(
         if (!focus.request(onInterrupted = { onAudioInterrupted(gen) })) {
             next.destroy()
             _isStarting.value = false
-            _error.value = START_FAILED_MESSAGE
+            setErrorLocked(DictationErrorCode.START_FAILED)
             return
         }
 
@@ -420,7 +433,7 @@ class SpeechDictation internal constructor(
                 when (kind) {
                     SpeechEngine.ErrorKind.CANCELLED -> stopLocked()
                     SpeechEngine.ErrorKind.PERMISSION -> {
-                        _error.value = MIC_DENIED_MESSAGE
+                        setErrorLocked(DictationErrorCode.MIC_DENIED)
                         stopLocked()
                     }
                     SpeechEngine.ErrorKind.LANGUAGE -> {
@@ -449,7 +462,7 @@ class SpeechDictation internal constructor(
                             // empty turn, not a failure: the call listens again.
                             endTurnLocked()
                         } else {
-                            _error.value = TRANSCRIBE_FAILED_MESSAGE
+                            setErrorLocked(DictationErrorCode.TRANSCRIBE_FAILED)
                             stopLocked()
                         }
                     }
@@ -474,6 +487,45 @@ data class RecognitionRequest(
     val languageTag: String,
     val preferOffline: Boolean,
 )
+
+enum class DictationErrorCode {
+    MIC_DENIED,
+    NO_RECOGNIZER,
+    START_FAILED,
+    TRANSCRIBE_FAILED,
+    ;
+
+    fun message(isJa: Boolean = false): String = when (this) {
+        MIC_DENIED -> if (isJa) {
+            "音声入力にはマイクのアクセス許可が必要です。「設定 → MausBot」で有効にしてください。"
+        } else {
+            SpeechDictation.MIC_DENIED_MESSAGE
+        }
+        NO_RECOGNIZER -> if (isJa) {
+            "この言語では音声入力を利用できません。"
+        } else {
+            SpeechDictation.NO_RECOGNIZER_MESSAGE
+        }
+        START_FAILED -> if (isJa) {
+            "マイクを開始できませんでした。"
+        } else {
+            SpeechDictation.START_FAILED_MESSAGE
+        }
+        TRANSCRIBE_FAILED -> if (isJa) {
+            "音声を文字起こしできませんでした。"
+        } else {
+            SpeechDictation.TRANSCRIBE_FAILED_MESSAGE
+        }
+    }
+
+    companion object {
+        fun fromMessage(message: String): DictationErrorCode? =
+            entries.firstOrNull { it.message(isJa = false) == message }
+
+        fun localize(message: String, isJa: Boolean): String =
+            if (!isJa) message else fromMessage(message)?.message(isJa = true) ?: message
+    }
+}
 
 /**
  * One recognizer the controller may open. Factories return on-device first

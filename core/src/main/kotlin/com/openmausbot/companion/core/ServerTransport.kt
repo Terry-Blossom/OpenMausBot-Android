@@ -33,7 +33,8 @@ val Connection.requiresCustomServerTransport: Boolean
 internal fun Connection.requireServerTransport() {
     if (!serverTransportAllowed) {
         throw APIError.Transport(
-            "Use HTTPS or a Tailscale address for a remote server, or enable \"Allow any custom URL or IP\" if you trust this network. HTTP is only enabled by default for local addresses.",
+            UserErrorCode.SERVER_TRANSPORT_BLOCKED.message(isJa = false),
+            errorCode = UserErrorCode.SERVER_TRANSPORT_BLOCKED,
         )
     }
 }

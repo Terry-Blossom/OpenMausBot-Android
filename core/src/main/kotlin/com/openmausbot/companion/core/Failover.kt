@@ -9,7 +9,9 @@ import javax.net.ssl.SSLException
 import kotlin.coroutines.cancellation.CancellationException
 
 /** A successful HTTP response ended before the event stream established the session. */
-internal class MissingStreamHelloException : IOException("Lost the connection.")
+internal class MissingStreamHelloException(
+    val errorCode: UserErrorCode = UserErrorCode.STREAM_CONNECTION_LOST,
+) : IOException(errorCode.message(isJa = false))
 
 /**
  * Walks candidates without weakening credential protection: a cleartext route may upgrade to a
@@ -199,48 +201,64 @@ object ConnectionAdvice {
         }
     }
 
+    fun errorCode(failure: ConnectionFailure): UserErrorCode = when (failure) {
+        ConnectionFailure.CANNOT_FIND_HOST -> UserErrorCode.CANNOT_FIND_HOST
+        ConnectionFailure.CANNOT_CONNECT_TO_HOST -> UserErrorCode.CANNOT_CONNECT_TO_HOST
+        ConnectionFailure.TIMED_OUT -> UserErrorCode.TIMED_OUT
+        ConnectionFailure.NOT_CONNECTED_TO_INTERNET -> UserErrorCode.NOT_CONNECTED_TO_INTERNET
+        else -> UserErrorCode.CANNOT_REACH_HOST
+    }
+
+    fun errorCode(error: Throwable): UserErrorCode? {
+        gatewayStatus(error)?.let { return UserErrorCode.GATEWAY_UNAVAILABLE }
+        val failure = classify(error)
+        return if (failure == ConnectionFailure.OTHER) {
+            generateSequence(error) { it.cause }
+                .filterIsInstance<MissingStreamHelloException>()
+                .firstOrNull()
+                ?.errorCode
+                ?: (error as? APIError)?.errorCode
+                ?: error.message?.let(UserErrorCode::fromMessage)
+        } else {
+            errorCode(failure)
+        }
+    }
+
     fun message(
         failure: ConnectionFailure,
         host: String,
         port: Int,
         tryingNext: String? = null,
-    ): String {
-        val advice = when (failure) {
-            ConnectionFailure.CANNOT_FIND_HOST ->
-                "“$host” didn't resolve. If that's a Tailscale name, this phone may not be on the tailnet."
-            ConnectionFailure.CANNOT_CONNECT_TO_HOST ->
-                "Reached your computer, but Phone access isn't answering on port $port — open OpenMausBot → Settings → Phone."
-            ConnectionFailure.TIMED_OUT ->
-                "No route to your computer at $host — different network, or a firewall."
-            ConnectionFailure.NOT_CONNECTED_TO_INTERNET -> "You're offline."
-            else -> "Could not reach $host."
-        }
-        return advice + fallbackAdvice(tryingNext)
-    }
+        isJa: Boolean = false,
+    ): String = formatConnectionAdviceMessage(failure, host, port, tryingNext, isJa)
 
     /** A tunnel or reverse proxy answered for the computer, and the computer did not. */
     fun message(
         gatewayStatus: Int,
         host: String,
         tryingNext: String? = null,
-    ): String = "The route through $host is temporarily unavailable (HTTP $gatewayStatus)." +
-        fallbackAdvice(tryingNext)
+        isJa: Boolean = false,
+    ): String = formatGatewayUnavailableMessage(gatewayStatus, host, tryingNext, isJa)
 
     fun message(
         error: Throwable,
         host: String,
         port: Int,
         tryingNext: String? = null,
+        isJa: Boolean = false,
     ): String {
-        gatewayStatus(error)?.let { return message(it, host, tryingNext) }
+        gatewayStatus(error)?.let { return message(it, host, tryingNext, isJa) }
         val failure = classify(error)
         return if (failure == ConnectionFailure.OTHER) {
-            error.message?.takeIf { it.isNotBlank() } ?: message(failure, host, port, tryingNext)
+            val raw = error.message?.takeIf { it.isNotBlank() }
+            if (raw != null) {
+                if (isJa) (error as? APIError)?.localizedError(true) ?: localizeCoreMessage(raw, true)
+                else raw
+            } else {
+                message(failure, host, port, tryingNext, isJa)
+            }
         } else {
-            message(failure, host, port, tryingNext)
+            message(failure, host, port, tryingNext, isJa)
         }
     }
-
-    private fun fallbackAdvice(tryingNext: String?): String =
-        tryingNext?.let { " Trying $it next." }.orEmpty() + " The app keeps retrying automatically."
 }
