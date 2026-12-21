@@ -52,11 +52,13 @@ class WorkingStepsTest {
         val details = WorkingSteps.build(transcript, runtimeStatus = null, isJa = false)
         assertEquals(2, details.steps.size)
         assertEquals("a-1", details.steps[0].id)
-        assertEquals("Reading App.kt", details.steps[0].label)
+        assertEquals("Read App.kt", details.steps[0].label)
         assertEquals(WorkingStepState.DONE, details.steps[0].state)
+        assertEquals(WorkingStepKind.FILE, details.steps[0].kind)
         assertEquals("a-2", details.steps[1].id)
         assertEquals("Editing App.kt", details.steps[1].label)
         assertEquals(WorkingStepState.FAILED, details.steps[1].state)
+        assertEquals(WorkingStepKind.FILE, details.steps[1].kind)
         assertEquals("line 42", details.steps[1].detail)
     }
 
@@ -76,7 +78,114 @@ class WorkingStepsTest {
         val details = WorkingSteps.build(transcript, runtimeStatus = null, isJa = true)
         assertEquals(1, details.steps.size)
         assertEquals("a-real", details.steps.single().id)
-        assertEquals("コマンドを実行", details.steps.single().label)
+        assertEquals("コマンドを実行しました", details.steps.single().label)
+        assertEquals(WorkingStepKind.SHELL, details.steps.single().kind)
+    }
+
+    @Test
+    fun `formats completed steps in past tense for Japanese and English`() {
+        val transcript = listOf(
+            userMessage("u1"),
+            activityMessage("c", ToolActivity(name = "runCommand", ok = true, step = ToolStep(activity = "runCommand", target = "ls -la"))),
+            activityMessage("rf", ToolActivity(name = "readFile", ok = true, step = ToolStep(activity = "readFile", file = "src/Main.kt"))),
+            activityMessage("r", ToolActivity(name = "readFile", ok = true, step = ToolStep(activity = "read"))),
+            activityMessage("wf", ToolActivity(name = "writeFile", ok = true, step = ToolStep(activity = "writeFile", file = "out.txt"))),
+            activityMessage("w", ToolActivity(name = "writeFile", ok = true, step = ToolStep(activity = "write"))),
+            activityMessage("ef", ToolActivity(name = "editFile", ok = true, step = ToolStep(activity = "editFile", file = "app/Foo.kt"))),
+            activityMessage("e", ToolActivity(name = "editFile", ok = true, step = ToolStep(activity = "edit"))),
+            activityMessage("sf", ToolActivity(name = "grep", ok = true, step = ToolStep(activity = "searchFiles"))),
+            activityMessage("sw-t", ToolActivity(name = "searchWeb", ok = true, step = ToolStep(activity = "searchWeb", target = "Kotlin"))),
+            activityMessage("sw", ToolActivity(name = "searchWeb", ok = true, step = ToolStep(activity = "searchWeb"))),
+            activityMessage("rp-t", ToolActivity(name = "readPage", ok = true, step = ToolStep(activity = "readPage", target = "example.com"))),
+            activityMessage("rp", ToolActivity(name = "fetch", ok = true, step = ToolStep(activity = "openPage"))),
+        )
+
+        val ja = WorkingSteps.build(transcript, runtimeStatus = null, maxSteps = 20, isJa = true).steps
+        assertEquals(
+            listOf(
+                "コマンドを実行しました",
+                "Main.kt を読みました",
+                "ファイルを読みました",
+                "out.txt を書きました",
+                "ファイルを書きました",
+                "Foo.kt を編集しました",
+                "ファイルを編集しました",
+                "ファイルを検索しました",
+                "ウェブで「Kotlin」を検索しました",
+                "ウェブを検索しました",
+                "example.com を読みました",
+                "ページを読みました",
+            ),
+            ja.map(WorkingStep::label),
+        )
+
+        val en = WorkingSteps.build(transcript, runtimeStatus = null, maxSteps = 20, isJa = false).steps
+        assertEquals(
+            listOf(
+                "Ran a command",
+                "Read Main.kt",
+                "Read a file",
+                "Wrote out.txt",
+                "Wrote a file",
+                "Edited Foo.kt",
+                "Edited a file",
+                "Searched files",
+                "Searched the web for “Kotlin”",
+                "Searched the web",
+                "Read example.com",
+                "Read a page",
+            ),
+            en.map(WorkingStep::label),
+        )
+    }
+
+    @Test
+    fun `keeps running and failed steps in present tense`() {
+        val transcript = listOf(
+            userMessage("u1"),
+            activityMessage("run", ToolActivity(name = "runCommand", ok = null, step = ToolStep(activity = "runCommand"))),
+            activityMessage("fail", ToolActivity(name = "readFile", ok = false, step = ToolStep(activity = "readFile", file = "Main.kt"))),
+            activityMessage("sw-run", ToolActivity(name = "searchWeb", ok = null, step = ToolStep(activity = "searchWeb", target = "Kotlin"))),
+        )
+        val ja = WorkingSteps.build(transcript, runtimeStatus = null, isJa = true).steps
+        assertEquals(listOf("コマンドを実行", "Main.kt を確認", "Web を検索"), ja.map(WorkingStep::label))
+        val en = WorkingSteps.build(transcript, runtimeStatus = null, isJa = false).steps
+        assertEquals(listOf("Running command", "Reading Main.kt", "Searching the web"), en.map(WorkingStep::label))
+    }
+
+    @Test
+    fun `classifies step kinds and dedupes recent distinct kinds up to four`() {
+        assertEquals(WorkingStepKind.SHELL, WorkingSteps.classifyStepKind("runCommand", "bash"))
+        assertEquals(WorkingStepKind.FILE, WorkingSteps.classifyStepKind("readFile", "read_file"))
+        assertEquals(WorkingStepKind.BROWSER, WorkingSteps.classifyStepKind("searchWeb", "search_web"))
+        assertEquals(WorkingStepKind.BROWSER, WorkingSteps.classifyStepKind("readPage", "fetch"))
+        assertEquals(WorkingStepKind.BROWSER, WorkingSteps.classifyStepKind(null, "agent_browser_click"))
+        assertEquals(WorkingStepKind.COMPUTER, WorkingSteps.classifyStepKind("screen", "computer_click"))
+        assertEquals(WorkingStepKind.DECIDE, WorkingSteps.classifyStepKind("review", null))
+        assertEquals(WorkingStepKind.DELEGATE, WorkingSteps.classifyStepKind("handoff", "send_message"))
+        assertEquals(WorkingStepKind.AI, WorkingSteps.classifyStepKind("thinking", null))
+        assertEquals(WorkingStepKind.AI, WorkingSteps.classifyStepKind(null, "mcp__github__list_issues"))
+        assertEquals(WorkingStepKind.COMPUTER, WorkingSteps.classifyStepKind(null, "mcp__computer__click"))
+        assertEquals(WorkingStepKind.BROWSER, WorkingSteps.classifyStepKind(null, "mcp__browser__open"))
+
+        val steps = listOf(
+            WorkingStep("1", "s1", WorkingStepState.DONE, kind = WorkingStepKind.SHELL),
+            WorkingStep("2", "s2", WorkingStepState.DONE, kind = WorkingStepKind.FILE),
+            WorkingStep("3", "s3", WorkingStepState.DONE, kind = WorkingStepKind.SHELL),
+            WorkingStep("4", "s4", WorkingStepState.DONE, kind = WorkingStepKind.BROWSER),
+            WorkingStep("5", "s5", WorkingStepState.DONE, kind = WorkingStepKind.COMPUTER),
+            WorkingStep("6", "s6", WorkingStepState.RUNNING, kind = WorkingStepKind.AI),
+        )
+        assertEquals(
+            listOf(
+                WorkingStepKind.SHELL,
+                WorkingStepKind.BROWSER,
+                WorkingStepKind.COMPUTER,
+                WorkingStepKind.AI,
+            ),
+            WorkingSteps.recentDistinctKinds(steps, maxCount = 4),
+        )
+        assertEquals(emptyList(), WorkingSteps.recentDistinctKinds(steps, maxCount = 0))
     }
 
     @Test
