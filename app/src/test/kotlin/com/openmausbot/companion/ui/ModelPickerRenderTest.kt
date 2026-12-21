@@ -12,16 +12,21 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.core.Instance
+import com.openmausbot.companion.core.InstanceCapabilities
 import com.openmausbot.companion.core.ModelCatalog
 import com.openmausbot.companion.core.ModelOption
 import com.openmausbot.companion.core.ModelSelection
+import com.openmausbot.companion.core.ModelVariant
 import com.openmausbot.companion.core.ProviderSnapshot
 import com.openmausbot.companion.storage.AppLanguage
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -170,5 +175,94 @@ class ModelPickerRenderTest {
         compose.onNode(hasSetTextAction()).performTextInput("model-17")
         compose.onNodeWithText("acme/model-17").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("acme/model-0").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `per-model effort levels show chips and emit effort selection without variant`() {
+        val perModel = Instance(
+            instanceId = "codex",
+            driverKind = "codex",
+            displayName = "Codex",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gpt-5",
+                options = listOf(
+                    ModelOption("gpt-5", "GPT-5", effortLevels = listOf("low", "medium", "high")),
+                    ModelOption("gpt-5-mini", "GPT-5 mini", effortLevels = listOf("low", "medium")),
+                ),
+            ),
+        )
+        val emitted = mutableListOf<Pair<ModelSelection, Boolean>>()
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                ModelPickerBody(
+                    botBusy = false,
+                    savedSelection = ModelSelection("codex", "gpt-5", effort = "medium"),
+                    instances = listOf(perModel),
+                    modelsLoaded = true,
+                    isJa = false,
+                    strings = AppStrings.forLanguage(AppLanguage.EN),
+                    onSelect = { sel, close -> emitted += sel to close },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("reasoning-option-high").assertIsDisplayed().performClick()
+        assertEquals(listOf(ModelSelection("codex", "gpt-5", effort = "high", variant = null) to false), emitted)
+
+        // Switching to a model that still supports "medium" preserves effort.
+        compose.onNodeWithText("gpt-5-mini").performClick()
+        assertEquals(ModelSelection("codex", "gpt-5-mini", effort = "medium", variant = null) to true, emitted.last())
+    }
+
+    @Test
+    fun `modelVariants provider shows variant chips, emits variant only, and clears variant on model switch`() {
+        val antigravity = Instance(
+            instanceId = "antigravity",
+            driverKind = "antigravity",
+            displayName = "Gemini (Antigravity)",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gemini-4-hydrogen",
+                options = listOf(
+                    ModelOption(
+                        "gemini-4-hydrogen",
+                        "Gemini 4 Hydrogen",
+                        variants = listOf(ModelVariant("low", "Low"), ModelVariant("xhigh", "X-High")),
+                    ),
+                    ModelOption(
+                        "gemini-3-flash",
+                        "Gemini 3 Flash",
+                        variants = listOf(ModelVariant("low", "Low"), ModelVariant("xhigh", "X-High")),
+                    ),
+                ),
+            ),
+            capabilities = InstanceCapabilities(modelVariants = true),
+        )
+        val emitted = mutableListOf<Pair<ModelSelection, Boolean>>()
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                ModelPickerBody(
+                    botBusy = false,
+                    savedSelection = ModelSelection("antigravity", "gemini-4-hydrogen", variant = "low"),
+                    instances = listOf(antigravity),
+                    modelsLoaded = true,
+                    isJa = false,
+                    strings = AppStrings.forLanguage(AppLanguage.EN),
+                    onSelect = { sel, close -> emitted += sel to close },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("reasoning-option-xhigh").assertIsDisplayed().performClick()
+        val picked = emitted.single()
+        assertEquals(ModelSelection("antigravity", "gemini-4-hydrogen", effort = null, variant = "xhigh"), picked.first)
+        assertNull(picked.first.effort)
+        assertEquals(false, picked.second)
+
+        compose.onNodeWithText("gemini-3-flash").performClick()
+        val switched = emitted.last()
+        assertEquals(ModelSelection("antigravity", "gemini-3-flash", effort = null, variant = null), switched.first)
+        assertEquals(true, switched.second)
     }
 }

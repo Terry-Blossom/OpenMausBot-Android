@@ -1,10 +1,12 @@
 package com.openmausbot.companion.ui
 
 import com.openmausbot.companion.core.Instance
+import com.openmausbot.companion.core.InstanceAdapter
 import com.openmausbot.companion.core.InstanceCapabilities
 import com.openmausbot.companion.core.ModelCatalog
 import com.openmausbot.companion.core.ModelOption
 import com.openmausbot.companion.core.ModelSelection
+import com.openmausbot.companion.core.ModelVariant
 import com.openmausbot.companion.core.ProviderSnapshot
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -154,6 +156,254 @@ class ModelRulesTest {
         assertEquals("", ModelRules.shortModelLabel(""))
         // A trailing slash leaves nothing to show; the pill falls back to its label.
         assertEquals("", ModelRules.shortModelLabel("deepseek/"))
+    }
+
+    @Test
+    fun `option effort levels override instance and adapter, and empty list suppresses fallback`() {
+        val perModel = Instance(
+            instanceId = "codex",
+            driverKind = "codex",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gpt-5",
+                options = listOf(
+                    ModelOption("gpt-5", "GPT-5", effortLevels = listOf(" low ", "high", "low")),
+                    ModelOption("gpt-5-nano", "GPT-5 nano", effortLevels = emptyList()),
+                    ModelOption("gpt-5-mini", "GPT-5 mini"),
+                ),
+            ),
+            capabilities = InstanceCapabilities(effortLevels = listOf("medium")),
+            adapter = InstanceAdapter(capabilities = InstanceCapabilities(effortLevels = listOf("max"))),
+        )
+        assertEquals(listOf("low", "high"), ModelRules.effortLevels(perModel, "gpt-5"))
+        assertEquals(emptyList(), ModelRules.effortLevels(perModel, "gpt-5-nano"))
+        assertEquals(listOf("medium"), ModelRules.effortLevels(perModel, "gpt-5-mini"))
+
+        val adapterFallback = perModel.copy(capabilities = null)
+        assertEquals(listOf("max"), ModelRules.effortLevels(adapterFallback, "gpt-5-mini"))
+        assertEquals(emptyList(), ModelRules.effortLevels(adapterFallback, "gpt-5-nano"))
+    }
+
+    @Test
+    fun `modelVariants resolves choices and driver-specific labels`() {
+        val antigravity = Instance(
+            instanceId = "antigravity",
+            driverKind = "antigravity",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gemini-4-hydrogen",
+                options = listOf(
+                    ModelOption(
+                        id = "gemini-4-hydrogen",
+                        label = "Gemini 4 Hydrogen",
+                        effortLevels = listOf("low"),
+                        variants = listOf(
+                            ModelVariant("low", "Low"),
+                            ModelVariant("xhigh", "X-High"),
+                            ModelVariant("xhigh", "Duplicate"),
+                            ModelVariant("", "Blank"),
+                        ),
+                    ),
+                ),
+            ),
+            capabilities = InstanceCapabilities(modelVariants = true, effortLevels = listOf("high")),
+        )
+        assertTrue(ModelRules.usesModelVariants(antigravity))
+        assertEquals(emptyList(), ModelRules.effortLevels(antigravity, "gemini-4-hydrogen"))
+        assertEquals(
+            listOf(ModelVariant("low", "Low"), ModelVariant("xhigh", "X-High")),
+            ModelRules.modelVariants(antigravity, "gemini-4-hydrogen"),
+        )
+        val agSaved = ModelSelection("antigravity", "gemini-4-hydrogen", variant = "xhigh")
+        assertEquals(
+            listOf(
+                ReasoningChoice("low", "Low", isVariant = true),
+                ReasoningChoice("xhigh", "X-High", isVariant = true),
+                ReasoningChoice(null, "Default", isVariant = true),
+            ),
+            ModelRules.reasoningChoices(antigravity, agSaved, isJa = false),
+        )
+        assertEquals("X-High", ModelRules.reasoningDisplayLabel(antigravity, agSaved, isJa = true))
+
+        // Unlisted saved variant stays visible at the front so it can be cleared.
+        val missingVariant = ModelSelection("antigravity", "gemini-4-hydrogen", variant = "legacy")
+        val missingChoices = ModelRules.reasoningChoices(antigravity, missingVariant, isJa = true)
+        assertEquals("legacy", missingChoices.first().value)
+        assertTrue(missingChoices.first().label.contains("利用不可"))
+        assertNull(missingChoices.last().value)
+
+        // opencodeGo "default" and openai-compat effort variant translations.
+        val opencode = Instance(
+            instanceId = "opencodeGo",
+            driverKind = "opencodeGo",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "m1",
+                options = listOf(ModelOption("m1", "M1", variants = listOf(ModelVariant("default", "default")))),
+            ),
+            capabilities = InstanceCapabilities(modelVariants = true),
+        )
+        val ocSel = ModelSelection("opencodeGo", "m1", variant = "default")
+        assertEquals("OpenCodeの既定", ModelRules.reasoningDisplayLabel(opencode, ocSel, isJa = true))
+        assertEquals("OpenCode default", ModelRules.reasoningDisplayLabel(opencode, ocSel, isJa = false))
+
+        val compat = Instance(
+            instanceId = "openai-compat",
+            driverKind = "openai-compat",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "m1",
+                options = listOf(ModelOption("m1", "M1", variants = listOf(ModelVariant("xhigh", "xhigh")))),
+            ),
+            capabilities = InstanceCapabilities(modelVariants = true),
+        )
+        val compatSel = ModelSelection("openai-compat", "m1", variant = "xhigh")
+        assertEquals("X-High", ModelRules.reasoningDisplayLabel(compat, compatSel, isJa = true))
+        assertEquals("X-High", ModelRules.reasoningDisplayLabel(compat, compatSel, isJa = false))
+    }
+
+    @Test
+    fun `canApply enforces effort-variant exclusivity, per-model effort, and valid variants`() {
+        val perModel = Instance(
+            instanceId = "codex",
+            driverKind = "codex",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gpt-5",
+                options = listOf(
+                    ModelOption("gpt-5", "GPT-5", effortLevels = listOf("low", "high")),
+                    ModelOption("gpt-5-nano", "GPT-5 nano", effortLevels = emptyList()),
+                ),
+            ),
+        )
+        val antigravity = Instance(
+            instanceId = "antigravity",
+            driverKind = "antigravity",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gemini-4-hydrogen",
+                options = listOf(
+                    ModelOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", variants = listOf(ModelVariant("xhigh", "X-High"))),
+                ),
+            ),
+            capabilities = InstanceCapabilities(modelVariants = true),
+        )
+        // Mutual exclusivity
+        assertFalse(
+            ModelRules.canApply(
+                loaded = true,
+                botBusy = false,
+                instance = codex,
+                draft = ModelSelection("codex", "gpt-5", effort = "high", variant = "xhigh"),
+                saved = saved,
+            ),
+        )
+        // Per-model effort validation
+        assertTrue(ModelRules.canApply(true, false, perModel, ModelSelection("codex", "gpt-5", effort = "high"), ModelSelection("codex", "gpt-5")))
+        assertFalse(ModelRules.canApply(true, false, perModel, ModelSelection("codex", "gpt-5-nano", effort = "low"), ModelSelection("codex", "gpt-5-nano")))
+        // Variant validation
+        assertFalse(ModelRules.canApply(true, false, codex, ModelSelection("codex", "gpt-5", variant = "high"), saved))
+        assertFalse(ModelRules.canApply(true, false, antigravity, ModelSelection("antigravity", "gemini-4-hydrogen", effort = "high"), ModelSelection("antigravity", "gemini-4-hydrogen")))
+        assertFalse(ModelRules.canApply(true, false, antigravity, ModelSelection("antigravity", "gemini-4-hydrogen", variant = "unknown"), ModelSelection("antigravity", "gemini-4-hydrogen")))
+        assertTrue(ModelRules.canApply(true, false, antigravity, ModelSelection("antigravity", "gemini-4-hydrogen", variant = "xhigh"), ModelSelection("antigravity", "gemini-4-hydrogen")))
+        assertTrue(ModelRules.canApply(true, false, antigravity, ModelSelection("antigravity", "gemini-4-hydrogen", variant = null), ModelSelection("antigravity", "gemini-4-hydrogen", variant = "xhigh")))
+    }
+
+    @Test
+    fun `selectionForModel clears variant, drops unsupported effort, and keeps supported effort`() {
+        val perModel = Instance(
+            instanceId = "codex",
+            driverKind = "codex",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gpt-5",
+                options = listOf(
+                    ModelOption("gpt-5", "GPT-5", effortLevels = listOf("low", "medium", "high")),
+                    ModelOption("gpt-5-mini", "GPT-5 mini", effortLevels = listOf("low", "medium")),
+                    ModelOption("gpt-5-nano", "GPT-5 nano", effortLevels = emptyList()),
+                ),
+            ),
+        )
+        assertEquals(
+            ModelSelection("codex", "gpt-5-mini", effort = "medium"),
+            ModelRules.selectionForModel(perModel, "gpt-5-mini", ModelSelection("codex", "gpt-5", effort = "medium")),
+        )
+        assertEquals(
+            ModelSelection("codex", "gpt-5-mini", effort = null),
+            ModelRules.selectionForModel(perModel, "gpt-5-mini", ModelSelection("codex", "gpt-5", effort = "high")),
+        )
+        assertEquals(
+            ModelSelection("codex", "gpt-5-nano", effort = null),
+            ModelRules.selectionForModel(perModel, "gpt-5-nano", ModelSelection("codex", "gpt-5", effort = "low")),
+        )
+
+        val antigravity = Instance(
+            instanceId = "antigravity",
+            driverKind = "antigravity",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "g1",
+                options = listOf(
+                    ModelOption("g1", "G1", variants = listOf(ModelVariant("xhigh", "X-High"))),
+                    ModelOption("g2", "G2", variants = listOf(ModelVariant("xhigh", "X-High"))),
+                ),
+            ),
+            capabilities = InstanceCapabilities(modelVariants = true),
+        )
+        val agSaved = ModelSelection("antigravity", "g1", variant = "xhigh")
+        assertEquals(agSaved, ModelRules.selectionForModel(antigravity, "g1", agSaved))
+        assertEquals(ModelSelection("antigravity", "g2"), ModelRules.selectionForModel(antigravity, "g2", agSaved))
+        assertEquals(ModelSelection("codex", "gpt-5"), ModelRules.selectionForModel(perModel, "gpt-5", agSaved))
+    }
+
+    @Test
+    fun `reasoningDisplayLabel returns Default when unset and keeps extended labels`() {
+        val unset = ModelSelection("codex", "gpt-5")
+        assertEquals("Default", ModelRules.reasoningDisplayLabel(codex, unset, isJa = false))
+        assertEquals("デフォルト", ModelRules.reasoningDisplayLabel(codex, unset, isJa = true))
+        assertEquals("deep", ModelRules.reasoningDisplayLabel(null, ModelSelection("x", "m", variant = "deep"), isJa = true))
+
+        // Unsupported model with no saved reasoning returns empty; with saved reasoning keeps clearable Default.
+        assertEquals(emptyList(), ModelRules.reasoningChoices(claude, ModelSelection("claude", "opus"), isJa = false))
+        assertEquals(
+            listOf(ReasoningChoice(null, "Default", isVariant = false)),
+            ModelRules.reasoningChoices(claude, ModelSelection("claude", "opus", effort = "high"), isJa = false),
+        )
+        assertEquals(
+            listOf(ReasoningChoice(null, "デフォルト", isVariant = false)),
+            ModelRules.reasoningChoices(claude, ModelSelection("claude", "opus", variant = "xhigh"), isJa = true),
+        )
+
+        val expectedEn = mapOf(
+            "none" to "None",
+            "off" to "Off",
+            "on" to "On",
+            "low" to "Low",
+            "medium" to "Medium",
+            "high" to "High",
+            "xhigh" to "X-High",
+            "max" to "Max",
+            "ultra" to "Ultra",
+            "persistent" to "Persistent",
+            "quick" to "Quick",
+            "balanced" to "Balanced",
+            "deep" to "Deep",
+            "deeper" to "Deeper",
+            "custom" to "Custom",
+        )
+        expectedEn.forEach { (raw, label) ->
+            assertEquals(label, ModelRules.effortLabel(raw, isJa = false))
+        }
+        assertEquals("なし (None)", ModelRules.effortLabel("none", isJa = true))
+        assertEquals("オフ (Off)", ModelRules.effortLabel("off", isJa = true))
+        assertEquals("X-High", ModelRules.effortLabel("xhigh", isJa = true))
+        assertEquals("最大 (Max)", ModelRules.effortLabel("max", isJa = true))
+        assertEquals("ウルトラ (Ultra)", ModelRules.effortLabel("ultra", isJa = true))
+        assertEquals("継続 (Persistent)", ModelRules.effortLabel("persistent", isJa = true))
+        assertEquals("速い (Quick)", ModelRules.effortLabel("quick", isJa = true))
+        assertEquals("バランス (Balanced)", ModelRules.effortLabel("balanced", isJa = true))
+        assertEquals("深い (Deep)", ModelRules.effortLabel("deep", isJa = true))
+        assertEquals("より深い (Deeper)", ModelRules.effortLabel("deeper", isJa = true))
     }
 
     private fun instance(

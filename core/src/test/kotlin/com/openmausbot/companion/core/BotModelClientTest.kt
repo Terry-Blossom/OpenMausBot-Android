@@ -110,6 +110,60 @@ class BotModelClientTest {
             """{"instanceId":"codex","model":"gpt-5","effort":"xhigh"}""",
         )
         assertEquals("xhigh", new.effort)
+        assertNull(new.variant)
+    }
+
+    @Test
+    fun decodesModelOptionEffortLevelsVariantsModelVariantsAndAdapterCapabilities() {
+        val antigravity = CompanionJson.decodeFromString<Instance>(
+            """
+            {"instanceId":"antigravity","driverKind":"antigravity","snapshot":{"state":"available"},
+             "models":{"default":"gemini-4-hydrogen","options":[
+               {"id":"gemini-4-hydrogen","label":"Gemini 4 Hydrogen","variants":[
+                 {"id":"low","label":"Low"},{"id":"xhigh","label":"X-High"}]}]},
+             "capabilities":{"images":true,"modelVariants":true}}
+            """.trimIndent(),
+        )
+        assertEquals(true, antigravity.capabilities?.modelVariants)
+        assertEquals(
+            listOf(ModelVariant("low", "Low"), ModelVariant("xhigh", "X-High")),
+            antigravity.models.options.single().variants,
+        )
+
+        val codexPerModel = CompanionJson.decodeFromString<Instance>(
+            """
+            {"instanceId":"codex","driverKind":"codex","snapshot":{"state":"available"},
+             "models":{"default":"gpt-5","options":[
+               {"id":"gpt-5","label":"GPT-5","effortLevels":["low","medium","high"]},
+               {"id":"gpt-5-nano","label":"GPT-5 nano","effortLevels":[]}]},
+             "adapter":{"capabilities":{"effortLevels":["low","high"]}}}
+            """.trimIndent(),
+        )
+        assertEquals(listOf("low", "medium", "high"), codexPerModel.models.options[0].effortLevels)
+        assertEquals(emptyList(), codexPerModel.models.options[1].effortLevels)
+        assertEquals(listOf("low", "high"), codexPerModel.adapter?.capabilities?.effortLevels)
+
+        val selected = CompanionJson.decodeFromString<ModelSelection>(
+            """{"instanceId":"antigravity","model":"gemini-4-hydrogen","variant":"xhigh"}""",
+        )
+        assertEquals("xhigh", selected.variant)
+        assertNull(selected.effort)
+    }
+
+    @Test
+    fun variantSelectionSendsOnlyVariantAndOmitsEffort() = runBlocking {
+        server.enqueue(json(botResponse(effort = null, variant = "\"xhigh\"", instanceId = "antigravity", model = "gemini-4-hydrogen")))
+
+        val updated = client.updateModel(
+            "bot-1",
+            ModelSelection(instanceId = "antigravity", model = "gemini-4-hydrogen", variant = "xhigh"),
+        )
+
+        val body = CompanionJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals(setOf("instanceId", "model", "variant"), body.keys)
+        assertEquals("xhigh", body.getValue("variant").jsonPrimitive.content)
+        assertNull(updated.modelSelection.effort)
+        assertEquals("xhigh", updated.modelSelection.variant)
     }
 
     private fun json(body: String): MockResponse = MockResponse()
@@ -117,12 +171,18 @@ class BotModelClientTest {
         .setHeader("Content-Type", "application/json")
         .setBody(body)
 
-    private fun botResponse(effort: String?): String {
+    private fun botResponse(
+        effort: String?,
+        variant: String? = null,
+        instanceId: String = "codex",
+        model: String = "gpt-5",
+    ): String {
         val effortField = effort?.let { ""","effort":$it""" }.orEmpty()
+        val variantField = variant?.let { ""","variant":$it""" }.orEmpty()
         return """
             {"bot":{"id":"bot-1","threadId":"thread-1","name":"Scout","title":"","description":"",
              "notifications":true,"color":"#3366ff","unread":false,"createdAt":1.0,
-             "modelSelection":{"instanceId":"codex","model":"gpt-5"$effortField}}}
+             "modelSelection":{"instanceId":"$instanceId","model":"$model"$effortField$variantField}}}
         """.trimIndent()
     }
 }

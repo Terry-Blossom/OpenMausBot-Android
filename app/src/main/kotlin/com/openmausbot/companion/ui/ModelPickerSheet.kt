@@ -180,22 +180,8 @@ fun ModelPickerBody(
                 )
             }
 
-            val effortLevels = ModelRules.effortLevels(currentInstance)
-            if (effortLevels.isNotEmpty()) {
-                val effortOptions = buildList<Pair<String?, String>> {
-                    effortLevels.forEach { level ->
-                        val label = if (isJa) when (level) {
-                            "low" -> "低"
-                            "medium" -> "中"
-                            "high" -> "高"
-                            else -> ModelRules.effortLabel(level)
-                        } else {
-                            ModelRules.effortLabel(level)
-                        }
-                        add(level to label)
-                    }
-                    add(null to ModelRules.defaultEffortLabel(isJa))
-                }
+            val reasoningChoices = ModelRules.reasoningChoices(currentInstance, savedSelection, isJa)
+            if (reasoningChoices.isNotEmpty()) {
                 Text(
                     text = strings.reasoningLabel,
                     style = MaterialTheme.typography.labelMedium,
@@ -207,9 +193,19 @@ fun ModelPickerBody(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    effortOptions.forEach { (value, label) ->
-                        val selected = savedSelection.effort?.takeIf { it.isNotEmpty() } == value
-                        val nextSelection = savedSelection.copy(effort = value)
+                    reasoningChoices.forEach { choice ->
+                        val selected = if (choice.value == null) {
+                            savedSelection.effort.isNullOrEmpty() && savedSelection.variant.isNullOrEmpty()
+                        } else if (choice.isVariant) {
+                            savedSelection.variant == choice.value
+                        } else {
+                            savedSelection.effort == choice.value
+                        }
+                        val nextSelection = if (choice.isVariant) {
+                            savedSelection.copy(effort = null, variant = choice.value)
+                        } else {
+                            savedSelection.copy(effort = choice.value, variant = null)
+                        }
                         val canSend = ModelRules.canApply(
                             loaded = modelsLoaded,
                             botBusy = botBusy,
@@ -220,6 +216,7 @@ fun ModelPickerBody(
                         val enabled = canSend || selected
                         Box(
                             modifier = Modifier
+                                .testTag("reasoning-option-${choice.value ?: "default"}")
                                 .alpha(if (enabled) 1f else 0.45f)
                                 .defaultMinSize(minHeight = 36.dp)
                                 .clip(CircleShape)
@@ -235,7 +232,7 @@ fun ModelPickerBody(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = label,
+                                text = choice.label,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -286,14 +283,7 @@ fun ModelPickerBody(
                             ) { choice ->
                                 val isSelected = savedSelection.instanceId == inst.instanceId &&
                                     savedSelection.model == choice.id
-                                // A provider change drops the saved effort (the `defaultsFor` rule);
-                                // staying on the provider keeps it only while the provider still offers it.
-                                val nextEffort = if (inst.instanceId == savedSelection.instanceId) {
-                                    savedSelection.effort?.takeIf { it in ModelRules.effortLevels(inst) }
-                                } else {
-                                    null
-                                }
-                                val nextSelection = ModelSelection(inst.instanceId, choice.id, nextEffort)
+                                val nextSelection = ModelRules.selectionForModel(inst, choice.id, savedSelection)
                                 val canSend = ModelRules.canApply(
                                     loaded = modelsLoaded,
                                     botBusy = botBusy,

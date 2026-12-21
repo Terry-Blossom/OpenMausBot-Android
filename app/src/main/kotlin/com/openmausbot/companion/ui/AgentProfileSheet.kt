@@ -160,8 +160,14 @@ internal fun AgentProfileSheet(
     var selectedModelId by rememberSaveable { mutableStateOf(openedTask.modelSelection.model) }
     // "" is the engine default; the picker has no null row.
     var selectedEffort by rememberSaveable { mutableStateOf(openedTask.modelSelection.effort.orEmpty()) }
+    var selectedVariant by rememberSaveable { mutableStateOf(openedTask.modelSelection.variant.orEmpty()) }
     val selectedInstance = instances.firstOrNull { it.instanceId == selectedInstanceId }
-    val modelDraft = ModelSelection(selectedInstanceId, selectedModelId, selectedEffort.ifEmpty { null })
+    val modelDraft = ModelSelection(
+        selectedInstanceId,
+        selectedModelId,
+        selectedEffort.ifEmpty { null },
+        selectedVariant.ifEmpty { null },
+    )
 
     fun liveBot(): Bot = session.state.value.bot(opened.id) ?: opened
 
@@ -169,6 +175,7 @@ internal fun AgentProfileSheet(
         selectedInstanceId = selection.instanceId
         selectedModelId = selection.model
         selectedEffort = selection.effort.orEmpty()
+        selectedVariant = selection.variant.orEmpty()
     }
 
     LaunchedEffect(Unit) {
@@ -359,8 +366,12 @@ internal fun AgentProfileSheet(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            val effortLabel = openedTask.modelSelection.effort?.takeIf { it.isNotEmpty() }
-                                ?.let { ModelRules.effortLabel(it, isJa) } ?: ModelRules.defaultEffortDisplay(isJa)
+                            val currentInstance = instances.firstOrNull { it.instanceId == openedTask.modelSelection.instanceId }
+                            val effortLabel = ModelRules.reasoningDisplayLabel(
+                                currentInstance,
+                                openedTask.modelSelection,
+                                isJa,
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -704,19 +715,18 @@ internal fun AgentProfileSheet(
                     val savedSelection = openedTask.modelSelection
                     val currentInstance = instances.firstOrNull { it.instanceId == savedSelection.instanceId }
                     val effortNote = if (modelsLoaded) ModelRules.note(openedTask.busy, currentInstance, isJa) else null
-                    val options = mutableListOf<Pair<String?, String>>().apply {
-                        ModelRules.effortLevels(currentInstance).forEach { level ->
-                            val label = if (isJa) when (level) {
-                                "low" -> "低 (Low)"
-                                "medium" -> "中 (Medium)"
-                                "high" -> "高 (High)"
-                                else -> ModelRules.effortLabel(level)
-                            } else {
-                                ModelRules.effortLabel(level)
-                            }
-                            add(level to label)
-                        }
-                        add(null to ModelRules.defaultEffortLabel(isJa))
+                    val choices = ModelRules.reasoningChoices(currentInstance, savedSelection, isJa)
+                    val unsupported = currentInstance != null && choices.isEmpty()
+                    val dialogChoices = if (choices.isEmpty()) {
+                        listOf(
+                            ReasoningChoice(
+                                value = null,
+                                label = ModelRules.defaultEffortLabel(isJa),
+                                isVariant = ModelRules.usesModelVariants(currentInstance),
+                            ),
+                        )
+                    } else {
+                        choices
                     }
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { pickingEffort = false },
@@ -733,9 +743,26 @@ internal fun AgentProfileSheet(
                                             color = secondaryTint,
                                         )
                                     }
-                                    options.forEach { (value, label) ->
-                                        val isSelected = savedSelection.effort?.takeIf { it.isNotEmpty() } == value
-                                        val nextSelection = savedSelection.copy(effort = value)
+                                    if (unsupported) {
+                                        Text(
+                                            text = ModelRules.noReasoningSupport(isJa),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = secondaryTint,
+                                        )
+                                    }
+                                    dialogChoices.forEach { choice ->
+                                        val isSelected = if (choice.value == null) {
+                                            savedSelection.effort.isNullOrEmpty() && savedSelection.variant.isNullOrEmpty()
+                                        } else if (choice.isVariant) {
+                                            savedSelection.variant == choice.value
+                                        } else {
+                                            savedSelection.effort == choice.value
+                                        }
+                                        val nextSelection = if (choice.isVariant) {
+                                            savedSelection.copy(effort = null, variant = choice.value)
+                                        } else {
+                                            savedSelection.copy(effort = choice.value, variant = null)
+                                        }
                                         val canSend = ModelRules.canApply(
                                             loaded = modelsLoaded,
                                             botBusy = openedTask.busy,
@@ -767,7 +794,7 @@ internal fun AgentProfileSheet(
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(label, modifier = Modifier.weight(1f))
+                                            Text(choice.label, modifier = Modifier.weight(1f))
                                             if (isSelected) {
                                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                             }

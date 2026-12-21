@@ -551,6 +551,12 @@ data class ModelSelection(
      * server's validator does not see a field it does not know.
      */
     val effort: String? = null,
+    /**
+     * Optional reasoning variant for engines whose capabilities set
+     * `modelVariants: true` (e.g. `antigravity`, `opencodeGo`). Mutually
+     * exclusive with [effort]; null is omitted on the wire.
+     */
+    val variant: String? = null,
 )
 
 /**
@@ -1079,12 +1085,25 @@ data class ProviderSnapshot(
 }
 
 @Serializable
-data class ModelOption(val id: String, val label: String)
+data class ModelVariant(val id: String, val label: String)
+
+@Serializable
+data class ModelOption(
+    val id: String,
+    val label: String,
+    val effortLevels: List<String>? = null,
+    val variants: List<ModelVariant>? = null,
+)
 
 @Serializable
 data class ModelCatalog(
     @SerialName("default") val defaultModel: String,
     val options: List<ModelOption>,
+)
+
+@Serializable
+data class InstanceAdapter(
+    val capabilities: InstanceCapabilities? = null,
 )
 
 @Serializable
@@ -1096,6 +1115,7 @@ data class Instance(
     val models: ModelCatalog,
     /** Older computers omit capabilities; omission is intentionally not permission. */
     val capabilities: InstanceCapabilities? = null,
+    val adapter: InstanceAdapter? = null,
 ) {
     val id: String get() = instanceId
 }
@@ -1108,6 +1128,7 @@ data class Instance(
 data class InstanceCapabilities(
     val images: Boolean? = null,
     val effortLevels: List<String>? = null,
+    val modelVariants: Boolean? = null,
     /**
      * The engine can take a message into a turn that is already running.
      * Engines without it hold mid-turn sends until the turn settles, which is
