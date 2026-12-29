@@ -136,6 +136,7 @@ fun TaskSheet(
     onDeletedCurrent: () -> Unit = {},
     nowMillis: () -> Long = System::currentTimeMillis,
     onOpenProfile: (() -> Unit)? = null,
+    allowSelectCurrent: Boolean = false,
 ) {
     val session = LocalCompanion.current.session
     val scope = rememberCoroutineScope()
@@ -166,7 +167,7 @@ fun TaskSheet(
     var pendingSnooze by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var selectedTab by rememberSaveable { mutableStateOf(THREAD_TAB_OPEN) }
+    var selectedTab by rememberSaveable(chat.id) { mutableStateOf(THREAD_TAB_OPEN) }
 
     fun failed() {
         error = session.actionError ?: if (isJa) {
@@ -380,6 +381,7 @@ fun TaskSheet(
                                 enabled = !saving,
                                 now = now,
                                 queued = task.threadId in state.queuedThreadIds,
+                                allowSelectCurrent = allowSelectCurrent,
                                 onSwitch = {
                                     saving = true
                                     error = null
@@ -387,8 +389,8 @@ fun TaskSheet(
                                         val selected = switchTask(session, task, current)
                                         saving = false
                                         if (selected == null) failed() else {
-                                            onSelectTask(selected.target)
                                             onDismiss()
+                                            onSelectTask(selected.target)
                                         }
                                     }
                                 },
@@ -417,6 +419,7 @@ fun TaskSheet(
                             now = now,
                             queued = task.threadId in state.queuedThreadIds,
                             showCompletionBadge = true,
+                            allowSelectCurrent = allowSelectCurrent,
                             onSwitch = {
                                 saving = true
                                 error = null
@@ -424,8 +427,8 @@ fun TaskSheet(
                                     val selected = switchTask(session, task, current)
                                     saving = false
                                     if (selected == null) failed() else {
-                                        onSelectTask(selected.target)
                                         onDismiss()
+                                        onSelectTask(selected.target)
                                     }
                                 }
                             },
@@ -697,11 +700,18 @@ private fun TaskRow(
     onArchive: ((BotTask) -> Unit)? = null,
     onPin: (BotTask) -> Unit,
     showCompletionBadge: Boolean = false,
+    allowSelectCurrent: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
     val isJa = strings.isJa
     val current = TaskRules.isCurrent(task, chat)
-    val canSwitch = enabled && TaskRules.canSwitch(task, chat)
+    val canSwitch = enabled && (
+        if (allowSelectCurrent) {
+            TaskRules.tasks(chat).any { it.threadId == task.threadId }
+        } else {
+            TaskRules.canSwitch(task, chat)
+        }
+    )
     val canRename = enabled && TaskRules.canRename(chat)
     val canSnooze = enabled && !TaskRules.isWorking(task)
     val canDelete = enabled && TaskRules.canDelete(task, chat)

@@ -2137,7 +2137,11 @@ fun WorkingBubble(
     var moving by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf(true) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner, teammatesWorking) {
+        if (teammatesWorking) {
+            moving = false
+            return@LaunchedEffect
+        }
         val durationScale = coroutineContext[MotionDurationScale]
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             snapshotFlow { shown && (durationScale?.scaleFactor ?: 1f) > 0f }
@@ -2156,13 +2160,13 @@ fun WorkingBubble(
         if (teammatesWorking) {
             HandoffCopy.teammatesWorking(isJa)
         } else {
-            pcActivityLabel(
+            WorkingSteps.formatLiveActivity(
                 activity = activity,
                 waitingOnTeammate = waitingOnTeammate,
-                isJa = isJa,
                 runtimeStatus = runtimeStatus,
                 threadTitle = threadTitle,
                 phraseIndex = phraseIndex,
+                isJa = isJa,
             )
         }
     }
@@ -2217,71 +2221,108 @@ fun WorkingBubble(
                     }
                     liveRegion = LiveRegionMode.Polite
                 },
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (teammatesWorking) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (chat != null) {
-                ChatAvatar(chat = chat, size = 30.dp, state = MausState.WORKING)
-            } else {
-                MausAvatar(color = color, size = 30.dp, state = MausState.WORKING)
-            }
-            Row(
-                modifier = Modifier.weight(1f, fill = false),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = bright,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            // Read in the draw phase: each frame repaints the sweep without
-                            // recomposing the row, let alone the transcript.
-                            val band = size.width * SHIMMER_BAND
-                            val travel = size.width + band * 2
-                            val t = if (moving) (clock.nanos.longValue / 1_000_000L % SHIMMER_PERIOD_MS) / SHIMMER_PERIOD_MS.toFloat() else 1f
-                            val x = -band + travel * t
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(dim, bright, dim),
-                                    startX = x - band,
-                                    endX = x + band,
-                                ),
-                                blendMode = BlendMode.SrcIn,
-                            )
-                        },
-                )
-                if (hasDetails) {
+            if (teammatesWorking) {
+                Row(
+                    modifier = Modifier.testTag("teammates-working-dots"),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(dim.copy(alpha = 0.7f)),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        color = dim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = null,
-                        tint = secondaryTint,
+                        tint = dim,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else {
+                if (chat != null) {
+                    ChatAvatar(chat = chat, size = 30.dp, state = MausState.WORKING)
+                } else {
+                    MausAvatar(color = color, size = 30.dp, state = MausState.WORKING)
+                }
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = bright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .size(16.dp)
-                            .rotate(chevronRotation),
+                            .weight(1f, fill = false)
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                // Read in the draw phase: each frame repaints the sweep without
+                                // recomposing the row, let alone the transcript.
+                                val band = size.width * SHIMMER_BAND
+                                val travel = size.width + band * 2
+                                val t = if (moving) (clock.nanos.longValue / 1_000_000L % SHIMMER_PERIOD_MS) / SHIMMER_PERIOD_MS.toFloat() else 1f
+                                val x = -band + travel * t
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(dim, bright, dim),
+                                        startX = x - band,
+                                        endX = x + band,
+                                    ),
+                                    blendMode = BlendMode.SrcIn,
+                                )
+                            },
                     )
-                }
-                elapsedText?.let { elapsed ->
-                    Text(
-                        text = elapsed,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = secondaryTint,
-                        maxLines = 1,
-                    )
-                }
-                if (showStepCount) {
-                    Text(
-                        text = WorkingPresence.stepCountLabel(stepCount, isJa),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = secondaryTint,
-                        maxLines = 1,
-                    )
+                    if (hasDetails) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = secondaryTint,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(chevronRotation),
+                        )
+                    }
+                    elapsedText?.let { elapsed ->
+                        Text(
+                            text = elapsed,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondaryTint,
+                            maxLines = 1,
+                        )
+                    }
+                    if (showStepCount) {
+                        Text(
+                            text = WorkingPresence.stepCountLabel(stepCount, isJa),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondaryTint,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -2375,84 +2416,6 @@ fun WorkingBubble(
                     )
                 }
             }
-        }
-    }
-}
-
-private fun pcActivityLabel(
-    activity: String?,
-    waitingOnTeammate: Boolean,
-    isJa: Boolean,
-    runtimeStatus: com.openmausbot.companion.core.ThreadRuntimeStatus? = null,
-    threadTitle: String? = null,
-    phraseIndex: Int = 0,
-): String {
-    if (waitingOnTeammate) return if (isJa) "チームと連絡中" else "Checking in with the team"
-
-    val tailText = runtimeStatus?.tail?.trim()?.takeIf { it.isNotEmpty() }
-    if (tailText != null && !tailText.startsWith("step:") && !tailText.startsWith("notice:")) {
-        return tailText
-    }
-
-    val toolRaw = runtimeStatus?.tool?.trim().orEmpty()
-    val toolLower = toolRaw.lowercase()
-    if (toolLower.startsWith("mcp__")) {
-        val parts = toolRaw.split("__")
-        val server = parts.getOrNull(1)?.trim().orEmpty()
-        val ignored = setOf("ogb", "agents", "omb", "openmausbot", "computer", "browser", "harness")
-        if (server.isNotEmpty() && server.lowercase() !in ignored) {
-            return if (isJa) "${server} で作業中" else "Working in $server"
-        }
-    }
-
-    val fileRaw = runtimeStatus?.file?.trim()?.lowercase().orEmpty()
-    if (("write" in toolLower || "edit" in toolLower) && fileRaw.isNotEmpty()) {
-        if (fileRaw.endsWith(".html") || fileRaw.endsWith(".htm")) {
-            return if (isJa) "ページを作成中" else "Putting the page together"
-        }
-        if (fileRaw.endsWith(".doc") || fileRaw.endsWith(".docx") || fileRaw.endsWith(".pdf") ||
-            fileRaw.endsWith(".md") || fileRaw.endsWith(".txt") || fileRaw.endsWith(".rtf")
-        ) {
-            return if (isJa) "文章にまとめ中" else "Writing it up"
-        }
-    }
-
-    val raw = runtimeStatus?.activity?.trim()?.takeIf { it.isNotEmpty() }
-        ?: activity?.trim().orEmpty()
-    val combined = "$raw $toolRaw".lowercase()
-    val cleanTitle = threadTitle?.trim()?.takeIf {
-        it.isNotEmpty() && it != "Main" && it != "メイン" && it != "Untitled" && it != "無題"
-    }
-
-    return when {
-        "reply" in combined || "typing" in combined -> if (isJa) "入力中…" else "Typing…"
-        "readfile" in combined || "searchweb" in combined || "readpage" in combined ||
-            "searching" in combined || "web_search" in combined || "search_web" in combined ||
-            "grep" in combined || "glob" in combined || "fetch" in combined || "read" in combined ->
-            if (isJa) "調べ物中" else "Digging around"
-        "writefile" in combined || "editfile" in combined || "write" in combined || "edit" in combined || "patch" in combined ->
-            if (cleanTitle != null) {
-                if (isJa) "「${cleanTitle}」に取り組み中" else "Working on \"$cleanTitle\""
-            } else {
-                if (isJa) "コードを作成中" else "Writing some code"
-            }
-        "runcommand" in combined || "bash" in combined || "shell" in combined || "command" in combined || "exec" in combined ->
-            if (cleanTitle != null) {
-                if (isJa) "「${cleanTitle}」に取り組み中" else "Working on \"$cleanTitle\""
-            } else {
-                if (isJa) "コマンドを実行中" else "Running a few commands"
-            }
-        "screen" in combined || "computer" in combined || "openpage" in combined || "click" in combined ->
-            if (isJa) "画面を操作中" else "Clicking around"
-        "handoff" in combined || "team" in combined ->
-            if (isJa) "チームと連絡中" else "Checking in with the team"
-        "summar" in combined || "compact" in combined ->
-            if (isJa) "以前のメッセージを要約中…" else "Summarizing earlier messages…"
-        else -> {
-            val jaPhrases = listOf("じっくり考え中", "あれこれ考え中", "作業中", "少しずつ作業中")
-            val enPhrases = listOf("Thinking it through", "Mulling it over", "Working on it", "Chipping away")
-            val list = if (isJa) jaPhrases else enPhrases
-            list[phraseIndex % list.size]
         }
     }
 }

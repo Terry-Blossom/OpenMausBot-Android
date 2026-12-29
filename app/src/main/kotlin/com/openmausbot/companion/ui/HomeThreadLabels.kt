@@ -137,7 +137,7 @@ object HomeThreadLabels {
         if (isJa) "他 ${count} 件" else "$count more"
 
     fun statusLabel(status: HomeThreadStatus, isJa: Boolean): String? = when (status) {
-        HomeThreadStatus.WORKING -> if (isJa) "作業中" else "Working"
+        HomeThreadStatus.WORKING -> null
         HomeThreadStatus.WAITING -> if (isJa) "対応待ち" else "Waiting on you"
         HomeThreadStatus.TEAMMATE -> if (isJa) "チーム待ち" else "With team"
         HomeThreadStatus.QUEUED -> if (isJa) "キュー中" else "Queued"

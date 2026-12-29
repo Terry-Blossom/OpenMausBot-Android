@@ -1,5 +1,6 @@
 package com.openmausbot.companion.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -244,12 +246,9 @@ fun TeammateWorkingPill(
                 }
             }
         }
-        Row(
+        Surface(
             modifier = Modifier
                 .height(32.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(Dp.Hairline, AppColors.hairline, CircleShape)
                 .then(
                     if (canExpand) {
                         Modifier.clickable(role = Role.Button) { expanded = !expanded }
@@ -258,113 +257,131 @@ fun TeammateWorkingPill(
                     },
                 )
                 .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-                .testTag("teammate-working-pill")
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .testTag("teammate-working-pill"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(Dp.Hairline, AppColors.status.hairline),
+            shadowElevation = 1.dp,
         ) {
-            if (hasPair) {
-                ExchangeAvatar(
-                    bot = requesterBot,
-                    name = requesterName,
-                    modifier = Modifier.testTag("teammate-requester-avatar"),
-                )
-                Text(
-                    text = requesterName,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .widthIn(max = 120.dp)
-                        .testTag("teammate-requester-name"),
-                )
-                Icon(
-                    imageVector = ExchangeArrowsIcon,
-                    contentDescription = null,
-                    tint = secondaryTint,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .testTag("teammate-exchange-arrow"),
-                )
-                ExchangeAvatar(
-                    bot = targetBot,
-                    name = targetName,
-                    modifier = Modifier.testTag("teammate-target-avatar"),
-                )
-                Text(
-                    text = targetName,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .widthIn(max = 120.dp)
-                        .testTag("teammate-target-name"),
-                )
-                Text(
-                    text = "·",
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                    color = secondaryTint,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                    color = statusColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("teammate-exchange-status"),
-                )
-            } else {
-                if (needsAttention) {
-                    Box(
+            Row(
+                modifier = Modifier.padding(start = 6.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasPair) {
+                    ExchangeAvatar(
+                        bot = requesterBot,
+                        name = requesterName,
+                        modifier = Modifier.testTag("teammate-requester-avatar"),
+                    )
+                    Text(
+                        text = requesterName,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(AppColors.status.warning),
+                            .weight(1f, fill = false)
+                            .widthIn(max = 120.dp)
+                            .testTag("teammate-requester-name"),
+                    )
+                    Icon(
+                        imageVector = ExchangeArrowsIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .testTag("teammate-exchange-arrow"),
+                    )
+                    ExchangeAvatar(
+                        bot = targetBot,
+                        name = targetName,
+                        modifier = Modifier.testTag("teammate-target-avatar"),
+                    )
+                    Text(
+                        text = targetName,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .widthIn(max = 120.dp)
+                            .testTag("teammate-target-name"),
+                    )
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        ),
+                        color = statusColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("teammate-exchange-status"),
                     )
                 } else {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 1.5.dp,
+                    if (needsAttention) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(AppColors.status.warning),
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                        )
+                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        ),
+                        color = statusColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .widthIn(max = 240.dp)
+                            .testTag("teammate-exchange-status"),
                     )
                 }
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                    color = statusColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .widthIn(max = 240.dp)
-                        .testTag("teammate-exchange-status"),
-                )
-            }
-            if (canExpand) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = if (expanded) {
-                        if (isJa) "チームメイトの作業の詳細を閉じる" else "Hide teammate hand-off details"
-                    } else {
-                        if (isJa) "チームメイトの作業の詳細を表示" else "Show teammate hand-off details"
-                    },
-                    tint = secondaryTint,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .rotate(if (expanded) 180f else 0f),
-                )
+                if (canExpand) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (expanded) {
+                            if (isJa) "チームメイトの作業の詳細を閉じる" else "Hide teammate hand-off details"
+                        } else {
+                            if (isJa) "チームメイトの作業の詳細を表示" else "Show teammate hand-off details"
+                        },
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .rotate(if (expanded) 180f else 0f),
+                    )
+                }
             }
         }
     }

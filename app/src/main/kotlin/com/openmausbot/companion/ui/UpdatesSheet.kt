@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -144,7 +143,36 @@ internal fun MascotStack(chats: List<Chat>, size: Dp = 28.dp, overlap: Dp = 12.d
     }
 }
 
-/** PC-style Inbox popup with 3 tabs: Inbox / Active threads / Done. */
+internal data class MergedInboxItems(
+    val items: List<ChatUpdate>,
+    val markableIds: Set<String>,
+)
+
+internal fun mergeInboxItems(
+    forYouItems: List<ChatUpdate>,
+    activityItems: List<ChatUpdate>,
+    readItems: List<ChatUpdate>,
+): MergedInboxItems {
+    val seen = mutableSetOf<String>()
+    val items = buildList {
+        for (item in forYouItems) {
+            if (seen.add(item.chat.conversationId)) add(item)
+        }
+        for (item in activityItems) {
+            if (seen.add(item.chat.conversationId)) add(item)
+        }
+        for (item in readItems) {
+            if (seen.add(item.chat.conversationId)) add(item)
+        }
+    }
+    val markableIds = buildSet {
+        for (item in forYouItems) add(item.chat.conversationId)
+        for (item in activityItems) add(item.chat.conversationId)
+    }
+    return MergedInboxItems(items = items, markableIds = markableIds)
+}
+
+/** Unified Inbox sheet combining needs-you, activity, and read items in priority order. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
@@ -155,7 +183,6 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
     val language by environment.chatPreferences.language.collectAsState()
     val isJa = language == com.openmausbot.companion.storage.AppLanguage.JA
     val strings = LocalAppStrings.current
-    var selectedTab by remember { mutableStateOf(0) }
     var inboxView by remember { mutableStateOf<InboxView?>(null) }
     var loadingInbox by remember { mutableStateOf(true) }
     var markedReadIds by remember { mutableStateOf(setOf<String>()) }
@@ -285,13 +312,13 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
         fromServerDone + fromMarked + settledSummaries
     }
 
-    val shown = when (selectedTab) {
-        0 -> forYouItems
-        1 -> activityItems
-        else -> readItems
+    val merged = remember(forYouItems, activityItems, readItems) {
+        mergeInboxItems(forYouItems, activityItems, readItems)
     }
-    val faces = remember(state, shown) {
-        shown.associate { it.id to MausState.forChat(it.chat, state) }
+    val allItems = merged.items
+    val markableIds = merged.markableIds
+    val faces = remember(state, allItems) {
+        allItems.associate { it.id to MausState.forChat(it.chat, state) }
     }
 
     ModalBottomSheet(
@@ -299,42 +326,24 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // 3-tab bar matching PC Inbox: あなた宛て / アクティビティ / 既読
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val tabs = listOf(
-                    Triple(0, if (isJa) "あなた宛て" else "For you", forYouItems.size),
-                    Triple(1, if (isJa) "アクティビティ" else "Activity", activityItems.size),
-                    Triple(2, if (isJa) "既読" else "Read", readItems.size),
+                Text(
+                    text = if (isJa) "受信ボックス" else "Inbox",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-                tabs.forEach { (index, title, count) ->
-                    val active = selectedTab == index
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (active) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-                            .clickable { selectedTab = index }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (count > 0 && index < 2) "$title ($count)" else title,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                if (loadingInbox) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
                 }
             }
 
@@ -342,25 +351,18 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                 modifier = Modifier.heightIn(min = 220.dp, max = 520.dp),
                 contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
             ) {
-                if (shown.isEmpty()) {
-                    item(key = "empty-$selectedTab") {
+                if (allItems.isEmpty()) {
+                    item(key = "empty-inbox") {
                         EmptyState(
-                            title = when (selectedTab) {
-                                0 -> if (isJa) "あなた宛て" else "For you"
-                                1 -> if (isJa) "アクティビティ" else "Activity"
-                                else -> if (isJa) "既読" else "Read"
-                            },
-                            description = when (selectedTab) {
-                                0 -> strings.nothingNeedsYouLabel
-                                1 -> if (isJa) "アクティビティはまだありません。" else "No recent activity."
-                                else -> if (isJa) "既読の項目はありません。" else "No read items."
-                            },
+                            title = if (isJa) "受信ボックス" else "Inbox",
+                            description = strings.nothingNeedsYouLabel,
                             modifier = Modifier.padding(top = 24.dp),
                         )
                     }
                 } else {
-                    items(shown, key = { "${selectedTab}-${it.id}" }) { update ->
-                        val canMarkRead = selectedTab < 2 && (update.card?.isPending != true)
+                    items(allItems, key = { it.chat.conversationId }) { update ->
+                        val canMarkRead = update.chat.conversationId in markableIds &&
+                            update.card?.isPending != true
                         UpdateRow(
                             update = update,
                             face = faces[update.id] ?: MausState.IDLE,

@@ -1704,11 +1704,10 @@ private fun LoadedChat(
             val onInterruptAction: (() -> Unit)? = interruptTarget?.let { target ->
                 { scope.launch { session.interrupt(target) } }
             }
-            // Active-turn step pill sits above the bottom-center exchange pill
-            // when this chat itself is busy. While idle with an active hand-off,
-            // suppress stale tool pills so only the exchange pill shows.
-            val showWorkingPopup = WorkingPopupPolicy.shouldShow(chat.busy, workingDetails) &&
-                (chat.busy || teammatePopup == null)
+            // Show the step pill above the bottom-center exchange pill whenever
+            // this chat is busy or an active hand-off already has steps/tail lines.
+            val showWorkingPopup = WorkingPopupPolicy.shouldShow(chat.busy, workingDetails) ||
+                (teammatePopup != null && (workingDetails.steps.isNotEmpty() || workingDetails.tailLines.isNotEmpty()))
             if (showWorkingPopup) {
                 WorkingPopupPill(
                     details = workingDetails,

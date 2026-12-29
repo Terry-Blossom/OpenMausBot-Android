@@ -148,9 +148,184 @@ class WorkingStepsTest {
             activityMessage("sw-run", ToolActivity(name = "searchWeb", ok = null, step = ToolStep(activity = "searchWeb", target = "Kotlin"))),
         )
         val ja = WorkingSteps.build(transcript, runtimeStatus = null, isJa = true).steps
-        assertEquals(listOf("コマンドを実行", "Main.kt を確認", "Web を検索"), ja.map(WorkingStep::label))
+        assertEquals(listOf("コマンドを実行中", "Main.kt を読み込み中", "ウェブで「Kotlin」を検索中"), ja.map(WorkingStep::label))
         val en = WorkingSteps.build(transcript, runtimeStatus = null, isJa = false).steps
-        assertEquals(listOf("Running command", "Reading Main.kt", "Searching the web"), en.map(WorkingStep::label))
+        assertEquals(listOf("Running a command", "Reading Main.kt", "Searching the web for “Kotlin”"), en.map(WorkingStep::label))
+    }
+
+    @Test
+    fun `formats additional PC tool step categories for Japanese and English`() {
+        val transcript = listOf(
+            userMessage("u1"),
+            activityMessage("rep", ToolActivity(name = "reply", ok = null, step = ToolStep(activity = "reply"))),
+            activityMessage("sum", ToolActivity(name = "compact", ok = null, step = ToolStep(activity = "summarizing"))),
+            activityMessage("pub", ToolActivity(name = "publish_page", ok = null, step = ToolStep(activity = "publishPage"))),
+            activityMessage("who", ToolActivity(name = "list_bots", ok = null, step = ToolStep(activity = "whosAround"))),
+            activityMessage("rm", ToolActivity(name = "list_rooms", ok = null, step = ToolStep(activity = "rooms"))),
+            activityMessage("pr", ToolActivity(name = "post_to_room", ok = null, step = ToolStep(activity = "postRoom"))),
+            activityMessage("mp", ToolActivity(name = "message_person", ok = null, step = ToolStep(activity = "messagePerson"))),
+            activityMessage("ho", ToolActivity(name = "delegate_bot", ok = null, step = ToolStep(activity = "handoff"))),
+            activityMessage("ask", ToolActivity(name = "send_message", ok = null, step = ToolStep(activity = "askTeammate"))),
+            activityMessage("op", ToolActivity(name = "navigate", ok = null, step = ToolStep(activity = "openPage"))),
+            activityMessage("rp", ToolActivity(name = "fetch", ok = null, step = ToolStep(activity = "readPage"))),
+            activityMessage("sr", ToolActivity(name = "grep", ok = null, step = ToolStep(activity = "searching"))),
+            activityMessage("sc", ToolActivity(name = "screen", ok = null, step = ToolStep(activity = "screen"))),
+            activityMessage("cm", ToolActivity(name = "click", ok = null, step = ToolStep(activity = "computer"))),
+            activityMessage("mcp", ToolActivity(name = "mcp__github__list_issues", ok = null)),
+        )
+
+        val ja = WorkingSteps.build(transcript, runtimeStatus = null, maxSteps = 20, isJa = true).steps
+        assertEquals(
+            listOf(
+                "返信を作成中",
+                "以前のメッセージを要約中…",
+                "ページを公開中",
+                "誰がいるか確認中",
+                "グループを確認中",
+                "グループに投稿中",
+                "メッセージを伝えています",
+                "タスクを引き継ぎ中",
+                "仲間に確認中",
+                "ページを開いています",
+                "ページを読み中",
+                "検索中",
+                "画面を確認中",
+                "画面を操作中",
+                "github で作業中",
+            ),
+            ja.map(WorkingStep::label),
+        )
+
+        val en = WorkingSteps.build(transcript, runtimeStatus = null, maxSteps = 20, isJa = false).steps
+        assertEquals(
+            listOf(
+                "Writing a reply",
+                "Summarizing earlier messages…",
+                "Publishing a page",
+                "Checking who's around",
+                "Checking the groups",
+                "Posting in a group",
+                "Passing on a message",
+                "Handing off a task",
+                "Asking a teammate",
+                "Opening a page",
+                "Reading a page",
+                "Searching",
+                "Looking at the screen",
+                "Using the screen",
+                "Working in github",
+            ),
+            en.map(WorkingStep::label),
+        )
+    }
+
+    @Test
+    fun `formatLiveActivity matches exact PC phrases, rotates alts, and handles mcp and file extensions`() {
+        assertEquals(
+            "チームと連絡中",
+            WorkingSteps.formatLiveActivity(activity = "thinking", waitingOnTeammate = true, isJa = true),
+        )
+        assertEquals(
+            "Checking in with the team",
+            WorkingSteps.formatLiveActivity(activity = "thinking", waitingOnTeammate = true, isJa = false),
+        )
+        assertEquals(
+            "ビルド中",
+            WorkingSteps.formatLiveActivity(
+                activity = "runCommand",
+                runtimeStatus = ThreadRuntimeStatus(tailLines = listOf("ビルド中")),
+                isJa = true,
+            ),
+        )
+        assertEquals(
+            "コマンドを実行中",
+            WorkingSteps.formatLiveActivity(
+                activity = "runCommand",
+                runtimeStatus = ThreadRuntimeStatus(activity = "runCommand", tailLines = listOf("step: 2")),
+                isJa = true,
+            ),
+        )
+        assertEquals(
+            "考え中",
+            WorkingSteps.formatLiveActivity(activity = null, phraseIndex = 0, isJa = true),
+        )
+        assertEquals(
+            "じっくり考え中",
+            WorkingSteps.formatLiveActivity(activity = null, phraseIndex = 1, isJa = true),
+        )
+        assertEquals(
+            "Thinking",
+            WorkingSteps.formatLiveActivity(activity = "thinking", phraseIndex = 0, isJa = false),
+        )
+        assertEquals(
+            "作業中",
+            WorkingSteps.formatLiveActivity(activity = "working", phraseIndex = 0, isJa = true),
+        )
+        assertEquals(
+            "少しずつ作業中",
+            WorkingSteps.formatLiveActivity(activity = "working", phraseIndex = 1, isJa = true),
+        )
+        assertEquals(
+            "出力を確認中",
+            WorkingSteps.formatLiveActivity(activity = "runCommand", phraseIndex = 1, isJa = true),
+        )
+        assertEquals(
+            "内容を読み込み中",
+            WorkingSteps.formatLiveActivity(activity = "readFile", phraseIndex = 1, isJa = true),
+        )
+        assertEquals(
+            "notion で作業中",
+            WorkingSteps.formatLiveActivity(
+                activity = null,
+                runtimeStatus = ThreadRuntimeStatus(tool = "mcp__notion__search"),
+                isJa = true,
+            ),
+        )
+        assertEquals(
+            "Working in notion",
+            WorkingSteps.formatLiveActivity(
+                activity = null,
+                runtimeStatus = ThreadRuntimeStatus(tool = "mcp__notion__search"),
+                isJa = false,
+            ),
+        )
+        assertEquals(
+            "ページを作成中",
+            WorkingSteps.formatLiveActivity(
+                activity = "writeFile",
+                runtimeStatus = ThreadRuntimeStatus(activity = "writeFile", file = "site/index.html"),
+                isJa = true,
+            ),
+        )
+        assertEquals(
+            "Putting the page together",
+            WorkingSteps.formatLiveActivity(
+                activity = "editFile",
+                runtimeStatus = ThreadRuntimeStatus(activity = "editFile", file = "site/index.htm"),
+                isJa = false,
+            ),
+        )
+        assertEquals(
+            "文章にまとめ中",
+            WorkingSteps.formatLiveActivity(
+                activity = "writeFile",
+                runtimeStatus = ThreadRuntimeStatus(activity = "writeFile", file = "docs/spec.md"),
+                isJa = true,
+            ),
+        )
+        assertEquals(
+            "Writing it up",
+            WorkingSteps.formatLiveActivity(
+                activity = "editFile",
+                runtimeStatus = ThreadRuntimeStatus(activity = "editFile", file = "notes.txt"),
+                isJa = false,
+            ),
+        )
+        // "thread" contains "read" and must fall back to thinking instead of readFile.
+        assertEquals(
+            "考え中",
+            WorkingSteps.formatLiveActivity(activity = "thread", isJa = true),
+        )
     }
 
     @Test
@@ -204,9 +379,9 @@ class WorkingStepsTest {
         val detailsNew = WorkingSteps.build(transcript, runtimeStatus = liveNew, isJa = false)
         assertEquals(2, detailsNew.steps.size)
         assertEquals("item-2", detailsNew.steps[1].id)
-        assertEquals("Running command", detailsNew.steps[1].label)
+        assertEquals("Running ./gradlew test", detailsNew.steps[1].label)
         assertEquals(WorkingStepState.RUNNING, detailsNew.steps[1].state)
-        assertEquals("./gradlew test", detailsNew.steps[1].detail)
+        assertNull(detailsNew.steps[1].detail)
 
         val liveDuplicate = liveNew.copy(itemId = "item-1")
         val detailsDup = WorkingSteps.build(transcript, runtimeStatus = liveDuplicate, isJa = false)
@@ -224,7 +399,7 @@ class WorkingStepsTest {
         val withLive = WorkingSteps.build(transcriptDone, runtimeStatus = status, isJa = true)
         assertEquals(2, withLive.steps.size)
         assertEquals("live", withLive.steps[1].id)
-        assertEquals("Main.kt を編集", withLive.steps[1].label)
+        assertEquals("Main.kt を編集中", withLive.steps[1].label)
         assertEquals(WorkingStepState.RUNNING, withLive.steps[1].state)
 
         val transcriptRunning = listOf(

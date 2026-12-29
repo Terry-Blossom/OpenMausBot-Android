@@ -200,6 +200,7 @@ class Issue53TeammateWorkingRenderTest {
             }
         }
         compose.onNodeWithTag("working-bubble").assertIsDisplayed()
+        compose.onNodeWithTag("teammates-working-dots", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("チームメイトが作業中", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("1 ステップ", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("0秒", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
@@ -283,6 +284,58 @@ class Issue53TeammateWorkingRenderTest {
         compose.onNodeWithTag("teammate-target-name", useUnmergedTree = true).assertTextEquals("Nova")
         compose.onNodeWithText("·", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("teammate-exchange-status", useUnmergedTree = true).assertTextEquals("作業中…")
+        assertTrue(compose.onAllNodesWithTag("working-popup-pill", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `chat screen shows working popup pill above exchange pill when handoff has steps`() {
+        val scout = Bot(id = "b-scout", threadId = "t-scout", name = "Scout", color = "blue")
+        val nova = Bot(
+            id = "b-nova",
+            threadId = "t-nova",
+            name = "Nova",
+            color = "green",
+            busy = false,
+            waitingForTeammates = false,
+        )
+        mountChat(
+            bots = listOf(nova, scout),
+            targetBot = nova,
+            threadBody = """
+                {
+                  "messages": [
+                    {
+                      "id": "peer-1",
+                      "role": "user",
+                      "kind": "text",
+                      "at": 1000,
+                      "text": "Please run the checks.",
+                      "peerAsk": {"botId": "b-scout", "name": "Scout"},
+                      "handoff": {"id": "h-1", "state": "working", "at": 1001}
+                    },
+                    {
+                      "id": "act-1",
+                      "parentId": "peer-1",
+                      "role": "bot",
+                      "kind": "activity",
+                      "at": 1002,
+                      "tool": {"name": "runCommand", "ok": true, "step": {"activity": "runCommand"}}
+                    }
+                  ],
+                  "hasMore": false,
+                  "activeLeafId": "act-1"
+                }
+            """.trimIndent(),
+        )
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("teammate-working-pill", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("working-popup-pill").assertIsDisplayed()
+        compose.onNodeWithText("1 ステップ", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-working-pill").assertIsDisplayed()
     }
 
     @Test

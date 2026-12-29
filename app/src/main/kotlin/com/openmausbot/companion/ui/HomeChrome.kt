@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -120,7 +121,14 @@ internal fun HomeHero(bot: Bot, face: MausState, chief: Boolean, onClick: () -> 
                         .offset(x = 2.dp, y = (-4).dp),
                 )
             }
-            val heroStatus = botVisualStatus(busy = bot.busy == true, unread = bot.unread)
+            val teammateWaiting = bot.waitingOnTeammate == true ||
+                bot.waitingForTeammates == true ||
+                bot.tasks.orEmpty().any { it.waitingOnTeammate == true || it.waitingForTeammates == true }
+            val heroStatus = botVisualStatus(
+                busy = bot.busy == true,
+                unread = bot.unread,
+                waitingOnTeammate = teammateWaiting,
+            )
             if (heroStatus != BotVisualStatus.IDLE) {
                 BotStatusBadge(
                     status = heroStatus,
@@ -128,7 +136,14 @@ internal fun HomeHero(bot: Bot, face: MausState, chief: Boolean, onClick: () -> 
                     ringColor = MaterialTheme.colorScheme.background,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-2).dp, y = 2.dp),
+                        .offset(x = (-2).dp, y = 2.dp)
+                        .then(
+                            if (heroStatus == BotVisualStatus.TEAMMATE) {
+                                Modifier.testTag("teammate-wait-dot")
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
         }
@@ -309,6 +324,10 @@ internal fun HomeRow(
     onNewThread: (() -> Unit)? = null,
     /** DM rows draw their member faces the way the PC sidebar does. */
     roomMembers: List<Bot> = emptyList(),
+    /** Live activity text shown beneath a busy bot row instead of a generic label. */
+    workingText: String? = null,
+    /** Whether this bot is currently collaborating with / waiting on a teammate. */
+    waitingOnTeammate: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -341,13 +360,27 @@ internal fun HomeRow(
             .padding(start = if (compact) 12.dp else 19.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatAvatar(
-            chat = chat,
-            size = if (compact) ROW_AVATAR_COMPACT else ROW_AVATAR,
-            state = face,
-            animated = false,
-            members = roomMembers,
-        )
+        val avatarSize = if (compact) ROW_AVATAR_COMPACT else ROW_AVATAR
+        Box(modifier = Modifier.size(avatarSize)) {
+            ChatAvatar(
+                chat = chat,
+                size = avatarSize,
+                state = face,
+                animated = false,
+                members = roomMembers,
+            )
+            if (chat is Chat.BotChat && waitingOnTeammate) {
+                BotStatusBadge(
+                    status = BotVisualStatus.TEAMMATE,
+                    size = if (compact) 11.dp else 12.dp,
+                    ringColor = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 1.dp, y = (-1).dp)
+                        .testTag("teammate-wait-dot"),
+                )
+            }
+        }
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,11 +417,13 @@ internal fun HomeRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val subtitle = when {
                     waiting -> strings.waitingOnYou
-                    preview.isNotEmpty() -> preview
-                    chat is Chat.RoomChat -> strings.noMessagesYet
+                    chat is Chat.BotChat && chat.busy ->
+                        workingText?.takeIf { it.isNotBlank() } ?: if (strings.isJa) "作業中" else "Working"
                     chat is Chat.BotChat -> chat.bot.title
                         .ifBlank { chat.bot.description }
                         .ifBlank { " " }
+                    preview.isNotEmpty() -> preview
+                    chat is Chat.RoomChat -> strings.noMessagesYet
                     else -> " "
                 }
                 Text(

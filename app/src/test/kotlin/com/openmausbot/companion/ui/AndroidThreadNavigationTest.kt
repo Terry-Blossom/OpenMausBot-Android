@@ -479,6 +479,115 @@ class AndroidThreadNavigationTest {
     }
 
     @Test
+    fun `task sheet with allowSelectCurrent navigates when tapping the current thread`() {
+        var selected: ChatTarget? = null
+        var dismissed = 0
+        mount(fixture) {
+            TaskSheet(
+                Chat.BotChat(fixture),
+                onDismiss = { dismissed++ },
+                onSelectTask = { selected = it },
+                allowSelectCurrent = true,
+            )
+        }
+        compose.onNodeWithText("First thread").performClick()
+        compose.waitUntil(5_000) { selected != null }
+        assertEquals(ChatTarget.Bot(fixture.id, "first"), selected)
+        assertEquals(1, dismissed)
+        assertTrue(requests.none { it.method == "POST" })
+    }
+
+    @Test
+    fun `completed tab thread click navigates to the closed or archived thread and dismisses`() {
+        val closer = ThreadCloser(botId = "pm", name = "Parker", at = 9.0)
+        val mixed = fixture.copy(
+            tasks = listOf(
+                BotTask(threadId = "first", title = "First thread", createdAt = 0.0),
+                BotTask(threadId = "closed-1", title = "Closed thread", createdAt = 0.0, closedBy = closer),
+                BotTask(threadId = "arch-1", title = "Archived thread", createdAt = 0.0, archivedAt = 1.0),
+            ),
+        )
+        var selected: ChatTarget? = null
+        var dismissed = 0
+        mount(mixed) {
+            TaskSheet(
+                Chat.BotChat(mixed),
+                onDismiss = { dismissed++ },
+                onSelectTask = { selected = it },
+                allowSelectCurrent = true,
+            )
+        }
+        compose.onNodeWithTag("task-sheet-tab-completed").performClick()
+        compose.onNodeWithText("Closed thread").performClick()
+        compose.waitUntil(5_000) { selected != null }
+        assertEquals(ChatTarget.Bot(mixed.id, "closed-1"), selected)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun `archived thread in completed tab navigates when allowSelectCurrent is enabled`() {
+        val mixed = fixture.copy(
+            tasks = listOf(
+                BotTask(threadId = "first", title = "First thread", createdAt = 0.0),
+                BotTask(threadId = "arch-1", title = "Archived thread", createdAt = 0.0, archivedAt = 1.0),
+            ),
+        )
+        var selected: ChatTarget? = null
+        var dismissed = 0
+        mount(mixed) {
+            TaskSheet(
+                Chat.BotChat(mixed),
+                onDismiss = { dismissed++ },
+                onSelectTask = { selected = it },
+                allowSelectCurrent = true,
+            )
+        }
+        compose.onNodeWithTag("task-sheet-tab-completed").performClick()
+        compose.onNodeWithText("Archived thread").performClick()
+        compose.waitUntil(5_000) { selected != null }
+        assertEquals(ChatTarget.Bot(mixed.id, "arch-1"), selected)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun `roster task sheet opens both the current thread and a completed thread`() {
+        val closer = ThreadCloser(botId = "pm", name = "Parker", at = 9.0)
+        val mixed = fixture.copy(
+            tasks = listOf(
+                BotTask(threadId = "first", title = "First thread", createdAt = 0.0),
+                BotTask(threadId = "closed-1", title = "Closed thread", createdAt = 0.0, closedBy = closer),
+            ),
+        )
+        val navigator = CompanionNavigator()
+        mount(mixed) {
+            when (val destination = navigator.current) {
+                is Destination.Conversation -> ChatScreen(
+                    destination,
+                    onResolved = { navigator.selectTask(destination, it) },
+                    onBack = navigator::pop,
+                    onOpenComputer = {},
+                    onOpenOverview = {},
+                )
+                else -> RosterScreen(navigator)
+            }
+        }
+        compose.onNodeWithText(mixed.name).performClick()
+        compose.onNodeWithTag("task-sheet").assertIsDisplayed()
+        compose.onNodeWithText("First thread").performClick()
+        compose.waitUntil(5_000) { (navigator.current as? Destination.Chat)?.target?.threadId == "first" }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithTag("task-sheet").fetchSemanticsNodes().isEmpty())
+
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText(mixed.name).performClick()
+        compose.onNodeWithTag("task-sheet-tab-completed").performClick()
+        compose.onNodeWithText("Closed thread").performClick()
+        compose.waitUntil(5_000) { (navigator.current as? Destination.Chat)?.target?.threadId == "closed-1" }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithTag("task-sheet").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun `the name pill opens the thread switcher and switches to the chosen thread`() {
         val navigator = CompanionNavigator(listOf(Destination.Roster, Destination.Chat(Chat.BotChat(fixture).target)))
         mount {

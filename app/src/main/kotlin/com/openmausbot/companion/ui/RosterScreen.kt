@@ -316,6 +316,30 @@ fun RosterScreen(navigator: CompanionNavigator) {
         val bot = botChat?.bot
         val room = (summary.chat as? Chat.RoomChat)?.room
         val isExpanded = !compact && bot != null && bot.id in expandedThreadBots
+        val waitingOnTeammate = bot?.let(::isWaitingOnTeammate) == true
+        val runtimeStatus = state.threadStatuses[summary.chat.threadId]
+        val workingText = remember(
+            bot?.activity,
+            waitingOnTeammate,
+            runtimeStatus,
+            bot?.tasks,
+            summary.chat.threadId,
+            summary.chat.busy,
+            isJa,
+        ) {
+            if (bot != null && summary.chat.busy) {
+                WorkingSteps.formatLiveActivity(
+                    activity = bot.activity,
+                    waitingOnTeammate = waitingOnTeammate,
+                    runtimeStatus = runtimeStatus,
+                    threadTitle = bot.tasks?.firstOrNull { it.threadId == summary.chat.threadId }?.localizedTitle(isJa),
+                    phraseIndex = 0,
+                    isJa = isJa,
+                )
+            } else {
+                null
+            }
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
             HomeRow(
                 chat = summary.chat,
@@ -327,6 +351,8 @@ fun RosterScreen(navigator: CompanionNavigator) {
                 },
                 face = faces[summary.id] ?: MausState.IDLE,
                 waiting = summary.id in waiting,
+                workingText = workingText,
+                waitingOnTeammate = waitingOnTeammate,
                 onClick = { openChat(summary.chat) },
                 onLongClick = when {
                     bot != null -> { { contextMenuBot = bot } }
@@ -1200,11 +1226,21 @@ fun RosterScreen(navigator: CompanionNavigator) {
             onDismiss = { managingThreads = null },
             onSelectTask = { target ->
                 managingThreads = null
-                session.state.value.chat(target)?.let(navigator::open)
+                val resolved = session.state.value.chat(target)
+                    ?: (chat as? Chat.BotChat)?.let { botChat ->
+                        botChat.bot.forTask(target.threadId)?.let(Chat::BotChat)
+                    }
+                resolved?.let(navigator::open)
             },
+            allowSelectCurrent = true,
         )
     }
 }
+
+private fun isWaitingOnTeammate(bot: Bot): Boolean =
+    bot.waitingOnTeammate == true ||
+        bot.waitingForTeammates == true ||
+        bot.tasks.orEmpty().any { it.waitingOnTeammate == true || it.waitingForTeammates == true }
 
 /** Two flags and a string: enough to survive a rotation with the search still up. */
 private val RosterBarSaver = listSaver<RosterBar, Any>(
@@ -1394,7 +1430,11 @@ private fun PinnedBotTile(
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
-            val tileStatus = botVisualStatus(busy = bot.busy == true, unread = bot.unread)
+            val tileStatus = botVisualStatus(
+                busy = bot.busy == true,
+                unread = bot.unread,
+                waitingOnTeammate = isWaitingOnTeammate(bot),
+            )
             if (tileStatus != BotVisualStatus.IDLE) {
                 BotStatusBadge(
                     status = tileStatus,
@@ -1454,19 +1494,13 @@ private fun HomeThreadLabelRows(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                when (label.status) {
-                    HomeThreadStatus.WORKING -> CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 1.5.dp,
-                        color = AppColors.status.success,
-                    )
-                    HomeThreadStatus.UNREAD -> Box(
+                if (label.status == HomeThreadStatus.UNREAD) {
+                    Box(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary),
                     )
-                    else -> Unit
                 }
                 Text(
                     text = label.title,
@@ -1476,17 +1510,24 @@ private fun HomeThreadLabelRows(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                HomeThreadLabels.statusLabel(label.status, isJa)?.let { status ->
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when (label.status) {
-                            HomeThreadStatus.WORKING -> AppColors.status.success
-                            HomeThreadStatus.WAITING -> AppColors.status.warning
-                            else -> secondaryTint
-                        },
-                        maxLines = 1,
+                if (label.status == HomeThreadStatus.WORKING) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.5.dp,
+                        color = AppColors.status.success,
                     )
+                } else {
+                    HomeThreadLabels.statusLabel(label.status, isJa)?.let { status ->
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (label.status) {
+                                HomeThreadStatus.WAITING -> AppColors.status.warning
+                                else -> secondaryTint
+                            },
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
