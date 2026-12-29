@@ -249,6 +249,7 @@ internal fun AgentProfileSheet(
         var showAllThreads by rememberSaveable { mutableStateOf(false) }
         var pickingModel by remember { mutableStateOf(false) }
         var pickingEffort by remember { mutableStateOf(false) }
+        var editingBackups by remember { mutableStateOf(false) }
         var editingProfileDialog by remember { mutableStateOf(false) }
         var skillsCount by remember(current.id) { mutableStateOf<Int?>(null) }
         var routinesCount by remember(current.id) { mutableStateOf<Int?>(null) }
@@ -436,7 +437,9 @@ internal fun AgentProfileSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { editingBackups = true }
+                                    .padding(horizontal = 6.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -447,9 +450,20 @@ internal fun AgentProfileSheet(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = if (isJa) "デスクトップで設定" else "Set on desktop",
+                                    text = ModelRules.fallbackSummary(
+                                        current.fallback.orEmpty(),
+                                        instances,
+                                        isJa,
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = secondaryTint,
+                                    maxLines = 1,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = secondaryTint,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
 
@@ -708,6 +722,17 @@ internal fun AgentProfileSheet(
                             }
                         },
                         onDismiss = { pickingModel = false },
+                    )
+                }
+
+                if (editingBackups) {
+                    BackupModelsSheet(
+                        bot = current,
+                        instances = instances,
+                        modelsLoaded = modelsLoaded,
+                        isJa = isJa,
+                        strings = strings,
+                        onDismiss = { editingBackups = false },
                     )
                 }
 

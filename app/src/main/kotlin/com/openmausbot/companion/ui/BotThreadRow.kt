@@ -54,6 +54,7 @@ internal fun BotThreadRow(
      * it, so the row derives it here rather than parsing activity. */
     queued: Boolean = false,
     isJa: Boolean = false,
+    hideArchivedByline: Boolean = false,
 ) {
     val runtime = task.runtimeLabel(queued, isJa)
     val snoozed = task.isSnoozed(now)
@@ -115,7 +116,7 @@ internal fun BotThreadRow(
             val byline = listOfNotNull(
                 RelativeStamp.updated(task.listStamp).takeIf { it.isNotEmpty() },
                 (if (isJa) "ピン留め" else "Pinned").takeIf { task.pinned == true },
-                task.bylineLabel(now),
+                task.bylineLabel(now).takeUnless { hideArchivedByline && it == "Archived" },
             ).joinToString(" · ")
             if (byline.isNotEmpty()) {
                 Text(

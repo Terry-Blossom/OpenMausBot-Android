@@ -2632,6 +2632,20 @@ class Session(
         }
     }
 
+    suspend fun updateFallback(forBot: Bot, chain: List<ModelSelection>): Bot? {
+        val activeClient = client ?: return null
+        return try {
+            val updated = activeClient.updateFallback(forBot.id, chain)
+            currentCoroutineContext().ensureActive()
+            _state.update { it.apply(Frame.Bot(updated)) }
+            updated
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            _actionError.value = error.message
+            null
+        }
+    }
+
     suspend fun uploadAvatar(
         data: ByteArray,
         mime: String,

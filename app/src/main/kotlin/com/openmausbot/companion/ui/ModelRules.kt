@@ -23,6 +23,8 @@ data class FilteredInstanceModels(val instance: Instance, val models: List<Model
  * allowed to send anything.
  */
 object ModelRules {
+    const val MAX_FALLBACK_MODELS: Int = 5
+
     const val FOOTER: String =
         "Provider accounts and API keys stay on your computer. Default sends no reasoning " +
             "level and lets the provider decide."
@@ -329,8 +331,53 @@ object ModelRules {
     /** Legacy display helper kept for compatibility; UI uses [reasoningDisplayLabel]. */
     fun defaultEffortDisplay(isJa: Boolean = false): String = if (isJa) "中 (Medium)" else "Medium"
 
+    /** Stable identity key for deduplicating primary and backup model entries. */
+    fun fallbackKey(selection: ModelSelection): String = "${selection.instanceId}\u0000${selection.model}"
+
+    /** Compact summary shown on the "Backup AIs" row in bot settings. */
+    fun fallbackSummary(
+        chain: List<ModelSelection>,
+        instances: List<Instance>,
+        isJa: Boolean,
+    ): String {
+        if (chain.isEmpty()) return if (isJa) "なし" else "None"
+        val firstModel = chain.first().model
+        val first = shortModelLabel(firstModel).ifEmpty { firstModel }
+        return if (isJa) "${chain.size} 件（$first）" else "${chain.size} ($first)"
+    }
+
     /**
-     * Filters available providers and their models by [query] (trimmed, case-insensitive).
+     * Whether [candidate] may be appended to [chain] for a bot whose primary
+     * model is [primary]: respects [MAX_FALLBACK_MODELS], non-blank ids,
+     * effort/variant exclusivity, and deduplicates by [fallbackKey].
+     */
+    fun canAddFallback(
+        chain: List<ModelSelection>,
+        primary: ModelSelection,
+        candidate: ModelSelection,
+    ): Boolean {
+        if (chain.size >= MAX_FALLBACK_MODELS) return false
+        if (candidate.instanceId.isBlank() || candidate.model.isBlank()) return false
+        if (candidate.effort != null && candidate.variant != null) return false
+        val key = fallbackKey(candidate)
+        if (key == fallbackKey(primary)) return false
+        return chain.none { fallbackKey(it) == key }
+    }
+
+    /** Swaps the item at [index] with [index] + [delta], or returns [chain] unchanged if out of bounds. */
+    fun moveFallback(chain: List<ModelSelection>, index: Int, delta: Int): List<ModelSelection> {
+        val target = index + delta
+        if (index !in chain.indices || target !in chain.indices || index == target) return chain
+        val next = chain.toMutableList()
+        val tmp = next[index]
+        next[index] = next[target]
+        next[target] = tmp
+        return next
+    }
+
+    /**
+     * Filters available providers and their models by [query] (trimmed, case-insensitive)
+     * and excludes any model whose [fallbackKey] is in [excludedKeys].
      * When [query] is blank, returns all providers from [instanceChoices] with all their models.
      * When [query] matches a provider's id or display name, keeps all of that provider's models;
      * otherwise keeps only models whose id or label matches [query], dropping providers with no matches.
@@ -339,12 +386,17 @@ object ModelRules {
         instances: List<Instance>,
         saved: ModelSelection,
         query: String,
+        excludedKeys: Set<String> = emptySet(),
     ): List<FilteredInstanceModels> {
         val q = query.trim()
         val choices = instanceChoices(instances, saved)
         return choices.mapNotNull { inst ->
             val selectedForInst = if (inst.instanceId == saved.instanceId) saved.model else ""
-            val allModels = modelChoices(inst, selectedForInst)
+            val allModels = modelChoices(inst, selectedForInst).filterNot { choice ->
+                excludedKeys.isNotEmpty() &&
+                    fallbackKey(ModelSelection(inst.instanceId, choice.id)) in excludedKeys
+            }
+            if (allModels.isEmpty()) return@mapNotNull null
             if (q.isEmpty()) {
                 FilteredInstanceModels(inst, allModels)
             } else {

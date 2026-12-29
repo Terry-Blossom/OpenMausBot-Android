@@ -406,6 +406,91 @@ class ModelRulesTest {
         assertEquals("より深い (Deeper)", ModelRules.effortLabel("deeper", isJa = true))
     }
 
+    @Test
+    fun `fallbackSummary formats empty, single, and multiple chains`() {
+        assertEquals("なし", ModelRules.fallbackSummary(emptyList(), listOf(codex), isJa = true))
+        assertEquals("None", ModelRules.fallbackSummary(emptyList(), listOf(codex), isJa = false))
+
+        val one = listOf(ModelSelection("openai", "openai/gpt-6-luna"))
+        assertEquals("1 件（gpt-6-luna）", ModelRules.fallbackSummary(one, listOf(codex), isJa = true))
+        assertEquals("1 (gpt-6-luna)", ModelRules.fallbackSummary(one, listOf(codex), isJa = false))
+
+        val two = listOf(
+            ModelSelection("openai", "gpt-6-luna"),
+            ModelSelection("claude", "sonnet"),
+        )
+        assertEquals("2 件（gpt-6-luna）", ModelRules.fallbackSummary(two, listOf(codex, claude), isJa = true))
+        assertEquals("2 (gpt-6-luna)", ModelRules.fallbackSummary(two, listOf(codex, claude), isJa = false))
+
+        // Trailing slash falls back to raw model id.
+        val trailingSlash = listOf(ModelSelection("deepseek", "deepseek/"))
+        assertEquals("1 件（deepseek/）", ModelRules.fallbackSummary(trailingSlash, listOf(codex), isJa = true))
+    }
+
+    @Test
+    fun `canAddFallback enforces max size, non-blank ids, exclusivity, and deduplication`() {
+        val primary = ModelSelection("codex", "gpt-5")
+        val candidate = ModelSelection("claude", "sonnet", effort = "high")
+        assertTrue(ModelRules.canAddFallback(emptyList(), primary, candidate))
+
+        // Primary duplicate
+        assertFalse(ModelRules.canAddFallback(emptyList(), primary, ModelSelection("codex", "gpt-5", effort = "low")))
+        // Existing duplicate (same instanceId + model regardless of reasoning)
+        assertFalse(
+            ModelRules.canAddFallback(
+                listOf(ModelSelection("claude", "sonnet", effort = "low")),
+                primary,
+                candidate,
+            ),
+        )
+        // Blank instanceId or model
+        assertFalse(ModelRules.canAddFallback(emptyList(), primary, ModelSelection("", "sonnet")))
+        assertFalse(ModelRules.canAddFallback(emptyList(), primary, ModelSelection("claude", "   ")))
+        // Mutual exclusivity violation
+        assertFalse(
+            ModelRules.canAddFallback(
+                emptyList(),
+                primary,
+                ModelSelection("claude", "sonnet", effort = "low", variant = "xhigh"),
+            ),
+        )
+        // Max 5 entries
+        val full = (1..ModelRules.MAX_FALLBACK_MODELS).map { ModelSelection("claude", "model-$it") }
+        assertFalse(ModelRules.canAddFallback(full, primary, ModelSelection("claude", "model-6")))
+        assertTrue(ModelRules.canAddFallback(full.dropLast(1), primary, ModelSelection("claude", "model-6")))
+    }
+
+    @Test
+    fun `moveFallback swaps in bounds and leaves out-of-bounds unchanged`() {
+        val a = ModelSelection("codex", "a")
+        val b = ModelSelection("codex", "b")
+        val c = ModelSelection("codex", "c")
+        val chain = listOf(a, b, c)
+
+        assertEquals(listOf(b, a, c), ModelRules.moveFallback(chain, 1, -1))
+        assertEquals(listOf(a, c, b), ModelRules.moveFallback(chain, 1, 1))
+        assertEquals(listOf(c, b, a), ModelRules.moveFallback(chain, 0, 2))
+        assertEquals(chain, ModelRules.moveFallback(chain, 0, -1))
+        assertEquals(chain, ModelRules.moveFallback(chain, 2, 1))
+        assertEquals(chain, ModelRules.moveFallback(chain, -1, 1))
+        assertEquals(chain, ModelRules.moveFallback(chain, 3, -1))
+        assertEquals(chain, ModelRules.moveFallback(chain, 1, 0))
+    }
+
+    @Test
+    fun `filterInstanceModels excludes keys and drops providers whose models are all excluded`() {
+        val excluded = setOf(
+            ModelRules.fallbackKey(ModelSelection("codex", "gpt-5")),
+            ModelRules.fallbackKey(ModelSelection("claude", "opus")),
+            ModelRules.fallbackKey(ModelSelection("claude", "sonnet")),
+        )
+        val result = ModelRules.filterInstanceModels(listOf(codex, claude), saved, "", excluded)
+        assertEquals(
+            listOf(FilteredInstanceModels(codex, listOf(ModelChoice("gpt-5-mini", "GPT-5 mini")))),
+            result,
+        )
+    }
+
     private fun instance(
         id: String,
         default: String,

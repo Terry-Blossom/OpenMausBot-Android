@@ -18,13 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -65,7 +65,6 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -78,10 +77,13 @@ import com.openmausbot.companion.core.ChatTarget
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.isArchived
+import com.openmausbot.companion.core.isClosed
 import com.openmausbot.companion.core.isSnoozed
 import com.openmausbot.companion.core.target
-import com.openmausbot.companion.core.threadGroups
 import kotlinx.coroutines.launch
+
+private const val THREAD_TAB_OPEN = 0
+private const val THREAD_TAB_COMPLETED = 1
 
 /**
  * Lightweight outlined folder glyph so section headers avoid emoji and do not
@@ -164,7 +166,7 @@ fun TaskSheet(
     var pendingSnooze by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var archivedExpanded by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(THREAD_TAB_OPEN) }
 
     fun failed() {
         error = session.actionError ?: if (isJa) {
@@ -188,28 +190,21 @@ fun TaskSheet(
         }
     }
 
-    // The person's own filing folds to the sheet's tail, out of the folders:
-    // an archived thread that starts demanding attention is back above.
-    val (groups, archived) = when (current) {
-        is Chat.BotChat -> {
-            val all = current.bot.threadGroups(
-                includingClosed = true,
-                queuedThreadIds = state.queuedThreadIds,
-            )
-            val folded = all.flatMap { it.tasks }.filter {
-                it.pinned != true &&
-                    it.isArchived &&
-                    !TaskRules.demandsAttention(it, queued = it.threadId in state.queuedThreadIds) &&
-                    !TaskRules.isCurrent(it, current)
-            }
-            val foldedIds = folded.map { it.threadId }.toSet()
-            all.mapNotNull { group ->
-                group.copy(tasks = group.tasks.filter { it.threadId !in foldedIds })
-                    .takeIf { it.tasks.isNotEmpty() }
-            } to folded
-        }
-        is Chat.RoomChat -> listOf(BotThreadGroup(null, TaskRules.tasks(current))) to emptyList()
+    val split = when (current) {
+        is Chat.BotChat -> TaskRules.splitBotThreads(current.bot, state.queuedThreadIds)
+        is Chat.RoomChat -> TaskRules.SplitThreads(
+            openGroups = listOf(BotThreadGroup(null, TaskRules.tasks(current))),
+            completedTasks = emptyList(),
+        )
     }
+    val groups = split.openGroups
+    val completedTasks = split.completedTasks
+    val openCount = groups.sumOf { it.tasks.size }
+
+    LaunchedEffect(completedTasks.isEmpty()) {
+        if (completedTasks.isEmpty()) selectedTab = THREAD_TAB_OPEN
+    }
+    val activeTab = if (completedTasks.isEmpty()) THREAD_TAB_OPEN else selectedTab
 
     val pinHandler: (BotTask) -> Unit = { task ->
         saving = true
@@ -235,7 +230,7 @@ fun TaskSheet(
 
     // A timed snooze can end while the sheet is open; the rows and the Stop
     // snoozing offer must notice without waiting for the next snapshot.
-    val now = rememberSnoozeNow(groups.flatMap { it.tasks })
+    val now = rememberSnoozeNow(groups.flatMap { it.tasks } + completedTasks)
 
     val dismissGate = remember {
         { value: SheetValue -> value != SheetValue.Hidden || !saving }
@@ -327,6 +322,16 @@ fun TaskSheet(
                 )
             }
 
+            if (completedTasks.isNotEmpty()) {
+                TaskSheetTabs(
+                    openCount = openCount,
+                    completedCount = completedTasks.size,
+                    selectedTab = activeTab,
+                    isJa = isJa,
+                    onSelectTab = { selectedTab = it },
+                )
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -336,126 +341,39 @@ fun TaskSheet(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                groups.forEachIndexed { index, group ->
-                    group.project?.let { project ->
-                        item(key = "group-${group.id}") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        start = 20.dp,
-                                        end = 20.dp,
-                                        top = if (index == 0) 4.dp else 12.dp,
-                                        bottom = 4.dp,
-                                    ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = FolderOutlineIcon,
-                                    contentDescription = null,
-                                    tint = secondaryTint,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = project.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = secondaryTint,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                if (activeTab == THREAD_TAB_OPEN) {
+                    groups.forEachIndexed { index, group ->
+                        group.project?.let { project ->
+                            item(key = "group-${group.id}") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 20.dp,
+                                            end = 20.dp,
+                                            top = if (index == 0) 4.dp else 12.dp,
+                                            bottom = 4.dp,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = FolderOutlineIcon,
+                                        contentDescription = null,
+                                        tint = secondaryTint,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = project.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = secondaryTint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
-                    }
-                    items(group.tasks, key = { it.threadId }) { task ->
-                        TaskRow(
-                            task = task,
-                            chat = current,
-                            enabled = !saving,
-                            now = now,
-                            queued = task.threadId in state.queuedThreadIds,
-                            onSwitch = {
-                                saving = true
-                                error = null
-                                scope.launch {
-                                    val selected = switchTask(session, task, current)
-                                    saving = false
-                                    if (selected == null) failed() else {
-                                        onSelectTask(selected.target)
-                                        onDismiss()
-                                    }
-                                }
-                            },
-                            onRename = {
-                                title = task.title
-                                error = null
-                                renaming = task
-                            },
-                            onSnooze = if (current is Chat.BotChat) {
-                                { error = null; pendingSnooze = task.threadId }
-                            } else {
-                                null
-                            },
-                            onDelete = { error = null; pendingDelete = task },
-                            onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
-                            onPin = pinHandler,
-                        )
-                    }
-                }
-
-                if (archived.isNotEmpty()) {
-                    if (groups.isNotEmpty()) {
-                        item(key = "archived-divider") {
-                            HorizontalDivider(
-                                color = AppColors.status.hairline,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                    item(key = "archived") {
-                        val archivedLabel = if (isJa) "アーカイブ" else "Archived"
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("task-sheet-archived-toggle")
-                                .semantics(mergeDescendants = true) {
-                                    stateDescription = if (isJa) {
-                                        if (archivedExpanded) "展開済み" else "折りたたみ済み"
-                                    } else {
-                                        if (archivedExpanded) "Expanded" else "Collapsed"
-                                    }
-                                }
-                                .clickable(role = Role.Button) { archivedExpanded = !archivedExpanded }
-                                .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
-                                .padding(horizontal = 20.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = archivedLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = secondaryTint,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = archived.size.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = secondaryTint,
-                            )
-                            Icon(
-                                imageVector = if (archivedExpanded) {
-                                    Icons.Filled.KeyboardArrowUp
-                                } else {
-                                    Icons.Filled.KeyboardArrowDown
-                                },
-                                contentDescription = null,
-                                tint = secondaryTint,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    if (archivedExpanded) {
-                        items(archived, key = { it.threadId }) { task ->
+                        items(group.tasks, key = { it.threadId }) { task ->
                             TaskRow(
                                 task = task,
                                 chat = current,
@@ -479,12 +397,48 @@ fun TaskSheet(
                                     error = null
                                     renaming = task
                                 },
-                                onSnooze = null,
+                                onSnooze = if (current is Chat.BotChat) {
+                                    { error = null; pendingSnooze = task.threadId }
+                                } else {
+                                    null
+                                },
                                 onDelete = { error = null; pendingDelete = task },
                                 onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
                                 onPin = pinHandler,
                             )
                         }
+                    }
+                } else {
+                    items(completedTasks, key = { it.threadId }) { task ->
+                        TaskRow(
+                            task = task,
+                            chat = current,
+                            enabled = !saving,
+                            now = now,
+                            queued = task.threadId in state.queuedThreadIds,
+                            showCompletionBadge = true,
+                            onSwitch = {
+                                saving = true
+                                error = null
+                                scope.launch {
+                                    val selected = switchTask(session, task, current)
+                                    saving = false
+                                    if (selected == null) failed() else {
+                                        onSelectTask(selected.target)
+                                        onDismiss()
+                                    }
+                                }
+                            },
+                            onRename = {
+                                title = task.title
+                                error = null
+                                renaming = task
+                            },
+                            onSnooze = null,
+                            onDelete = { error = null; pendingDelete = task },
+                            onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
+                            onPin = pinHandler,
+                        )
                     }
                 }
 
@@ -657,6 +611,79 @@ internal fun snoozeTarget(bot: Bot?, threadId: String): BotTask? =
     bot?.tasks.orEmpty().firstOrNull { it.threadId == threadId && it.routineRunId == null }
 
 @Composable
+private fun TaskSheetTabs(
+    openCount: Int,
+    completedCount: Int,
+    selectedTab: Int,
+    isJa: Boolean,
+    onSelectTab: (Int) -> Unit,
+) {
+    val openLabel = if (isJa) "通常 ($openCount)" else "Open ($openCount)"
+    val completedLabel = if (isJa) "完了済み ($completedCount)" else "Completed ($completedCount)"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(3.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TaskSheetTabPill(
+            label = openLabel,
+            selected = selectedTab == THREAD_TAB_OPEN,
+            tag = "task-sheet-tab-open",
+            onClick = { onSelectTab(THREAD_TAB_OPEN) },
+            modifier = Modifier.weight(1f),
+        )
+        TaskSheetTabPill(
+            label = completedLabel,
+            selected = selectedTab == THREAD_TAB_COMPLETED,
+            tag = "task-sheet-tab-completed",
+            onClick = { onSelectTab(THREAD_TAB_COMPLETED) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun TaskSheetTabPill(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.surfaceContainerLowest
+                else Color.Transparent,
+            )
+            .testTag(tag)
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else secondaryTint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun TaskRow(
     task: BotTask,
     chat: Chat,
@@ -669,6 +696,7 @@ private fun TaskRow(
     onDelete: () -> Unit,
     onArchive: ((BotTask) -> Unit)? = null,
     onPin: (BotTask) -> Unit,
+    showCompletionBadge: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
     val isJa = strings.isJa
@@ -703,7 +731,32 @@ private fun TaskRow(
             now = now,
             queued = queued,
             isJa = isJa,
+            hideArchivedByline = showCompletionBadge,
         )
+
+        if (showCompletionBadge) {
+            val badgeLabel = when {
+                task.isArchived -> if (isJa) "アーカイブ" else "Archived"
+                task.isClosed -> if (isJa) "完了" else "Completed"
+                else -> null
+            }
+            if (badgeLabel != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondaryTint,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
 
         Box {
             IconButton(

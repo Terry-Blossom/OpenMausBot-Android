@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.core.Instance
 import com.openmausbot.companion.core.ModelSelection
@@ -61,6 +62,10 @@ fun ModelPickerModalSheet(
     strings: AppStrings,
     onSelect: (nextSelection: ModelSelection, closeSheet: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    title: String? = null,
+    showCurrentSummary: Boolean = true,
+    excludedKeys: Set<String> = emptySet(),
+    allowReasoningOnly: Boolean = true,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -88,6 +93,10 @@ fun ModelPickerModalSheet(
                 onSelect = onSelect,
                 onDismiss = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
+                title = title,
+                showCurrentSummary = showCurrentSummary,
+                excludedKeys = excludedKeys,
+                allowReasoningOnly = allowReasoningOnly,
             )
         }
     }
@@ -104,27 +113,70 @@ fun ModelPickerBody(
     onSelect: (nextSelection: ModelSelection, closeSheet: Boolean) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String? = null,
+    showCurrentSummary: Boolean = true,
+    excludedKeys: Set<String> = emptySet(),
+    allowReasoningOnly: Boolean = true,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    val hasCurrentModel = savedSelection.model.isNotBlank()
+    val currentInstance = instances.firstOrNull { it.instanceId == savedSelection.instanceId }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Fixed header: title, search field, status note, and reasoning chips never scroll away.
+        // Fixed header: title, current model summary, search field, status note, and reasoning chips never scroll away.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = strings.modelLabel,
+                text = title ?: strings.modelLabel,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
+        }
+
+        if (showCurrentSummary && hasCurrentModel) {
+            val providerText = currentInstance?.let { ModelRules.instanceLabel(it, isJa) }
+                ?: savedSelection.instanceId.takeIf { it.isNotBlank() }
+            val reasoningText = ModelRules.reasoningDisplayLabel(currentInstance, savedSelection, isJa)
+            val metaText = listOfNotNull(providerText, reasoningText).joinToString(" · ")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("model-picker-current-summary")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = if (isJa) "現在" else "Current",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = secondaryTint,
+                )
+                Text(
+                    text = savedSelection.model,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metaText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = secondaryTint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         OutlinedTextField(
@@ -170,8 +222,11 @@ fun ModelPickerBody(
                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             }
         } else {
-            val currentInstance = instances.firstOrNull { it.instanceId == savedSelection.instanceId }
-            val modelNote = ModelRules.note(botBusy, currentInstance, isJa)
+            val modelNote = if (hasCurrentModel) {
+                ModelRules.note(botBusy, currentInstance, isJa)
+            } else {
+                null
+            }
             modelNote?.let {
                 Text(
                     text = it,
@@ -180,7 +235,11 @@ fun ModelPickerBody(
                 )
             }
 
-            val reasoningChoices = ModelRules.reasoningChoices(currentInstance, savedSelection, isJa)
+            val reasoningChoices = if (hasCurrentModel && allowReasoningOnly) {
+                ModelRules.reasoningChoices(currentInstance, savedSelection, isJa)
+            } else {
+                emptyList()
+            }
             if (reasoningChoices.isNotEmpty()) {
                 Text(
                     text = strings.reasoningLabel,
@@ -251,10 +310,15 @@ fun ModelPickerBody(
                     modifier = Modifier.padding(bottom = 28.dp),
                 )
             } else {
-                val filtered = ModelRules.filterInstanceModels(instances, savedSelection, query)
+                val filtered = ModelRules.filterInstanceModels(instances, savedSelection, query, excludedKeys)
                 if (filtered.isEmpty()) {
+                    val emptyMessage = if (query.isNotBlank()) {
+                        if (isJa) "該当するモデルがありません" else "No matching models"
+                    } else {
+                        if (isJa) "追加できるモデルがありません" else "No models available to add"
+                    }
                     Text(
-                        text = if (isJa) "該当するモデルがありません" else "No matching models",
+                        text = emptyMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = secondaryTint,
                         modifier = Modifier.padding(top = 12.dp, bottom = 28.dp),
@@ -281,7 +345,8 @@ fun ModelPickerBody(
                                 items = models,
                                 key = { choice -> "model-${inst.instanceId}-${choice.id}" },
                             ) { choice ->
-                                val isSelected = savedSelection.instanceId == inst.instanceId &&
+                                val isSelected = hasCurrentModel &&
+                                    savedSelection.instanceId == inst.instanceId &&
                                     savedSelection.model == choice.id
                                 val nextSelection = ModelRules.selectionForModel(inst, choice.id, savedSelection)
                                 val canSend = ModelRules.canApply(

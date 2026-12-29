@@ -37,6 +37,7 @@ import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.BotProject
 import com.openmausbot.companion.core.SearchHit
 import com.openmausbot.companion.core.StreamFrame
+import com.openmausbot.companion.core.ThreadCloser
 import com.openmausbot.companion.core.target
 import java.util.Calendar
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -412,12 +413,24 @@ class AndroidThreadNavigationTest {
         assertTrue(compose.onAllNodesWithText("📁 Alpha").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Alpha").assertIsDisplayed()
 
-        // Archived threads start collapsed behind a toggle showing the count.
-        compose.onNodeWithTag("task-sheet-archived-toggle").assertIsDisplayed()
+        // Completed threads live behind the two-tab header showing counts.
+        compose.onNodeWithTag("task-sheet-tab-open").assertIsDisplayed()
+        compose.onNodeWithTag("task-sheet-tab-completed").assertIsDisplayed()
+        compose.onNodeWithText("Open (1)").assertIsDisplayed()
+        compose.onNodeWithText("Completed (1)").assertIsDisplayed()
+        compose.onNodeWithText("First thread").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("Archived thread").fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithTag("task-sheet-archived-toggle").performClick()
+
+        compose.onNodeWithTag("task-sheet-tab-completed").performClick()
         compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Archived thread"))
         compose.onNodeWithText("Archived thread").assertIsDisplayed()
+        compose.onNodeWithText("Archived").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("First thread").fetchSemanticsNodes().isEmpty())
+
+        // Switching back to Open restores the active thread list.
+        compose.onNodeWithTag("task-sheet-tab-open").performClick()
+        compose.onNodeWithText("First thread").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Archived thread").fetchSemanticsNodes().isEmpty())
 
         // Overflow menu disables Snooze/Archive/Delete while the thread is working.
         compose.onNodeWithContentDescription("More options for First thread").performClick()
@@ -432,6 +445,37 @@ class AndroidThreadNavigationTest {
         // Profile shortcut in header invokes the callback.
         compose.onNodeWithContentDescription("Profile & settings").performClick()
         assertEquals(1, openedProfile)
+    }
+
+    @Test
+    fun `task sheet hides tabs when there are no completed threads`() {
+        mount(fixture) {
+            TaskSheet(Chat.BotChat(fixture), onDismiss = {}, onSelectTask = {})
+        }
+        assertTrue(compose.onAllNodesWithTag("task-sheet-tab-open").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithTag("task-sheet-tab-completed").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `completed tab distinguishes closed and archived badges`() {
+        val closer = ThreadCloser(botId = "pm", name = "Parker", at = 9.0)
+        val mixed = fixture.copy(
+            tasks = listOf(
+                BotTask(threadId = "first", title = "First thread", createdAt = 0.0),
+                BotTask(threadId = "closed-1", title = "Closed thread", createdAt = 0.0, closedBy = closer),
+                BotTask(threadId = "arch-1", title = "Archived thread", createdAt = 0.0, archivedAt = 1.0),
+            ),
+        )
+        mount(mixed) {
+            TaskSheet(Chat.BotChat(mixed), onDismiss = {}, onSelectTask = {})
+        }
+        compose.onNodeWithText("Open (1)").assertIsDisplayed()
+        compose.onNodeWithText("Completed (2)").assertIsDisplayed()
+        compose.onNodeWithTag("task-sheet-tab-completed").performClick()
+        compose.onNodeWithText("Closed thread").assertIsDisplayed()
+        compose.onNodeWithText("Completed").assertIsDisplayed()
+        compose.onNodeWithText("Archived thread").assertIsDisplayed()
+        compose.onNodeWithText("Archived").assertIsDisplayed()
     }
 
     @Test

@@ -741,6 +741,8 @@ data class Bot(
     val lastReadMessageId: String? = null,
     /** Current desktops send this spelling on the bot (and task); [waitingOnTeammate] is the older one. */
     val waitingForTeammates: Boolean? = null,
+    /** Ordered fallback model chain tried when the primary model fails (at most 5 entries). */
+    val fallback: List<ModelSelection>? = null,
 )
 
 /** Project only task-local controls; the original fleet record stays profile-global. */

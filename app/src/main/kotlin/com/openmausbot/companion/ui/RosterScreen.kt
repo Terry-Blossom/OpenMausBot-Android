@@ -299,9 +299,16 @@ fun RosterScreen(navigator: CompanionNavigator) {
     val pinnedIds = remember(pinnedTiles) { pinnedTiles.map { it.id }.toSet() }
 
     val openChat: (Chat) -> Unit = { chat ->
-        navigator.open(
-            if (chat is Chat.BotChat) environment.chatPreferences.restoringThread(chat, connection?.id) else chat,
-        )
+        if (chat is Chat.BotChat) {
+            val liveBot = state.bot(chat.bot.id) ?: chat.bot
+            if (TaskRules.hasCompletedThreads(liveBot, state.queuedThreadIds)) {
+                managingThreads = Chat.BotChat(liveBot)
+            } else {
+                navigator.open(environment.chatPreferences.restoringThread(Chat.BotChat(liveBot), connection?.id))
+            }
+        } else {
+            navigator.open(chat)
+        }
     }
 
     val row: @Composable (ChatSummary, Boolean) -> Unit = { summary, compact ->

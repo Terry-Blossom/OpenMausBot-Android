@@ -26,6 +26,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -497,6 +498,33 @@ class CompanionClient(
         return send<BotResponse>(
             makeRequest("PATCH", path, body = body),
         ).bot
+    }
+
+    /**
+     * Replace the bot's ordered fallback model chain (maximum 5 entries; pass an empty list to
+     * clear). Each entry treats [ModelSelection.effort] and [ModelSelection.variant] as mutually
+     * exclusive, and null fields are omitted from the payload.
+     */
+    suspend fun updateFallback(botId: String, chain: List<ModelSelection>): Bot {
+        require(chain.size <= MAX_FALLBACK_ENTRIES) {
+            "Fallback chain cannot exceed $MAX_FALLBACK_ENTRIES entries"
+        }
+        chain.forEach { entry ->
+            require(entry.effort == null || entry.variant == null) {
+                "Fallback entry cannot specify both effort and variant"
+            }
+        }
+        val body = buildJsonObject {
+            put(
+                "fallback",
+                buildJsonArray {
+                    chain.forEach { entry ->
+                        add(CompanionJson.encodeToJsonElement(ModelSelection.serializer(), entry))
+                    }
+                },
+            )
+        }
+        return patchBot(botId, body)
     }
 
     /** Upload a shared image as raw bytes; [uploadId] makes an interrupted retry idempotent. */
@@ -1778,5 +1806,6 @@ class CompanionClient(
 
         private const val PROBE_TIMEOUT_SECONDS = 4L
         private const val PAIR_TIMEOUT_SECONDS = 8L
+        private const val MAX_FALLBACK_ENTRIES = 5
     }
 }

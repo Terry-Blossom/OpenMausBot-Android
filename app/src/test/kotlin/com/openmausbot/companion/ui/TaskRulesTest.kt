@@ -1,6 +1,7 @@
 package com.openmausbot.companion.ui
 
 import com.openmausbot.companion.core.Bot
+import com.openmausbot.companion.core.BotProject
 import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.ThreadCloser
@@ -222,6 +223,77 @@ class TaskRulesTest {
         // The wire type is shared, but routine execution markers are bot-only.
         val group = Chat.RoomChat(room().copy(tasks = listOf(legacy, execution)))
         assertEquals(listOf(legacy, execution), TaskRules.tasks(group))
+    }
+
+    @Test
+    fun `splitBotThreads separates closed and archived threads into completed while keeping attention pinned and current open`() {
+        val closer = ThreadCloser(botId = "pm", name = "Parker", at = 9.0)
+
+        // Open only -> hasCompletedThreads is false
+        val openOnly = bot(listOf(task("t1", "Active"), task("t2", "Other")))
+        assertFalse(TaskRules.hasCompletedThreads(openOnly))
+        assertEquals(emptyList(), TaskRules.splitBotThreads(openOnly).completedTasks)
+
+        // Closed only
+        val closedOnly = bot(
+            listOf(
+                task("t1", "Active"),
+                task("c1", "Done 1").copy(closedBy = closer, updatedAt = 10.0),
+            ),
+        )
+        assertTrue(TaskRules.hasCompletedThreads(closedOnly))
+        val closedSplit = TaskRules.splitBotThreads(closedOnly)
+        assertEquals(listOf("t1"), closedSplit.openGroups.flatMap { it.tasks }.map { it.threadId })
+        assertEquals(listOf("c1"), closedSplit.completedTasks.map { it.threadId })
+
+        // Archived only
+        val archivedOnly = bot(
+            listOf(
+                task("t1", "Active"),
+                task("a1", "Old 1").copy(archivedAt = 1.0, updatedAt = 20.0),
+            ),
+        )
+        assertTrue(TaskRules.hasCompletedThreads(archivedOnly))
+        val archivedSplit = TaskRules.splitBotThreads(archivedOnly)
+        assertEquals(listOf("t1"), archivedSplit.openGroups.flatMap { it.tasks }.map { it.threadId })
+        assertEquals(listOf("a1"), archivedSplit.completedTasks.map { it.threadId })
+
+        // Mixed: closed precedes archived; both-closed-and-archived lands in archived band;
+        // empty project groups are omitted from openGroups;
+        // attention, pinned, and current threads stay in openGroups.
+        val mixed = bot(
+            listOf(
+                task("t1", "Current closed").copy(closedBy = closer, projectId = "proj-open"),
+                task("c-old", "Closed older").copy(closedBy = closer, updatedAt = 10.0, projectId = "proj-empty"),
+                task("c-new", "Closed newer").copy(closedBy = closer, updatedAt = 30.0),
+                task("a-old", "Archived older").copy(archivedAt = 1.0, updatedAt = 5.0),
+                task("a-both", "Closed and archived").copy(closedBy = closer, archivedAt = 2.0, updatedAt = 50.0),
+                task("pinned", "Pinned closed").copy(pinned = true, closedBy = closer),
+                task("unread", "Unread archived").copy(unread = true, archivedAt = 3.0),
+                task("busy", "Busy closed").copy(busy = true, closedBy = closer),
+                task("waiting", "Waiting closed").copy(activity = "waiting-on-you", closedBy = closer),
+                task("queued-wire", "Queued wire archived").copy(activity = "queued", archivedAt = 4.0),
+                task("queued-local", "Queued local closed").copy(closedBy = closer),
+                task("teammate", "Teammate wait archived").copy(waitingOnTeammate = true, archivedAt = 5.0),
+            ),
+            current = "t1",
+        ).copy(
+            projects = listOf(
+                BotProject(id = "proj-open", name = "Open group"),
+                BotProject(id = "proj-empty", name = "Empty group"),
+            ),
+        )
+        val mixedSplit = TaskRules.splitBotThreads(mixed, queuedThreadIds = setOf("queued-local"))
+        assertTrue(TaskRules.hasCompletedThreads(mixed, queuedThreadIds = setOf("queued-local")))
+        assertEquals(
+            setOf("t1", "pinned", "unread", "busy", "waiting", "queued-wire", "queued-local", "teammate"),
+            mixedSplit.openGroups.flatMap { it.tasks }.map { it.threadId }.toSet(),
+        )
+        assertTrue(mixedSplit.openGroups.none { it.project?.id == "proj-empty" })
+        assertEquals(
+            listOf("c-new", "c-old", "a-both", "a-old"),
+            mixedSplit.completedTasks.map { it.threadId },
+        )
     }
 
     @Test

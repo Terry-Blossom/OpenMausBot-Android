@@ -6,7 +6,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -86,8 +88,12 @@ class ModelPickerRenderTest {
             }
         }
         compose.onNodeWithText("DeepSeek").assertIsDisplayed()
-        compose.onNodeWithText("deepseek/deepseek-v4.1").assertIsDisplayed()
-        compose.onNodeWithText("deepseek/deepseek-r2").assertIsDisplayed()
+        compose.onNode(
+            hasText("deepseek/deepseek-v4.1") and hasAnyAncestor(hasTestTag("model-picker-list")),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasText("deepseek/deepseek-r2") and hasAnyAncestor(hasTestTag("model-picker-list")),
+        ).assertIsDisplayed()
         // The alias is not what the row shows while a picker is open.
         assertTrue(compose.onAllNodesWithText("DeepSeek V4.1").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("DeepSeek R2").fetchSemanticsNodes().isEmpty())
@@ -165,16 +171,26 @@ class ModelPickerRenderTest {
         }
         compose.onNodeWithText("Model").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
-        compose.onNodeWithText("acme/model-0").assertHeightIsAtLeast(MIN_TOUCH_TARGET)
+        compose.onNode(
+            hasText("acme/model-0") and hasAnyAncestor(hasTestTag("model-picker-list")),
+        ).assertHeightIsAtLeast(MIN_TOUCH_TARGET)
 
         compose.onNodeWithTag("model-picker-list").performScrollToNode(hasText("acme/model-29"))
         compose.onNodeWithText("acme/model-29").assertIsDisplayed()
         compose.onNodeWithText("Model").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithTag("model-picker-current-summary").assertIsDisplayed()
 
         compose.onNode(hasSetTextAction()).performTextInput("model-17")
         compose.onNodeWithText("acme/model-17").assertIsDisplayed()
-        assertTrue(compose.onAllNodesWithText("acme/model-0").fetchSemanticsNodes().isEmpty())
+        assertTrue(
+            compose.onAllNodes(
+                hasText("acme/model-0") and hasAnyAncestor(hasTestTag("model-picker-list")),
+            ).fetchSemanticsNodes().isEmpty(),
+        )
+        compose.onNode(
+            hasText("acme/model-0") and hasAnyAncestor(hasTestTag("model-picker-current-summary")),
+        ).assertIsDisplayed()
     }
 
     @Test
@@ -211,6 +227,7 @@ class ModelPickerRenderTest {
         assertEquals(listOf(ModelSelection("codex", "gpt-5", effort = "high", variant = null) to false), emitted)
 
         // Switching to a model that still supports "medium" preserves effort.
+        compose.onNodeWithTag("model-picker-list").performScrollToNode(hasText("gpt-5-mini"))
         compose.onNodeWithText("gpt-5-mini").performClick()
         assertEquals(ModelSelection("codex", "gpt-5-mini", effort = "medium", variant = null) to true, emitted.last())
     }
@@ -260,9 +277,75 @@ class ModelPickerRenderTest {
         assertNull(picked.first.effort)
         assertEquals(false, picked.second)
 
+        compose.onNodeWithTag("model-picker-list").performScrollToNode(hasText("gemini-3-flash"))
         compose.onNodeWithText("gemini-3-flash").performClick()
         val switched = emitted.last()
         assertEquals(ModelSelection("antigravity", "gemini-3-flash", effort = null, variant = null), switched.first)
         assertEquals(true, switched.second)
+    }
+
+    @Test
+    fun `current summary stays visible with model and reasoning when search matches nothing`() {
+        val codex = Instance(
+            instanceId = "codex",
+            driverKind = "codex",
+            displayName = "Codex",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gpt-5",
+                options = listOf(ModelOption("gpt-5", "GPT-5", effortLevels = listOf("low", "high"))),
+            ),
+        )
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                ModelPickerBody(
+                    botBusy = false,
+                    savedSelection = ModelSelection("codex", "gpt-5", effort = "high"),
+                    instances = listOf(codex),
+                    modelsLoaded = true,
+                    isJa = false,
+                    strings = AppStrings.forLanguage(AppLanguage.EN),
+                    onSelect = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("no-such-model-xyz")
+        compose.onNodeWithText("No matching models").assertIsDisplayed()
+        compose.onNodeWithTag("model-picker-current-summary").assertIsDisplayed()
+        compose.onNode(
+            hasText("gpt-5") and hasAnyAncestor(hasTestTag("model-picker-current-summary")),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasText("Codex · High") and hasAnyAncestor(hasTestTag("model-picker-current-summary")),
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun `excludedKeys omits matching models from the picker list`() {
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                ModelPickerBody(
+                    botBusy = false,
+                    savedSelection = ModelSelection(),
+                    instances = listOf(deepseek),
+                    modelsLoaded = true,
+                    isJa = false,
+                    strings = AppStrings.forLanguage(AppLanguage.EN),
+                    onSelect = { _, _ -> },
+                    onDismiss = {},
+                    title = "Add backup model",
+                    showCurrentSummary = false,
+                    excludedKeys = setOf(
+                        ModelRules.fallbackKey(ModelSelection("deepseek", "deepseek/deepseek-v4.1")),
+                    ),
+                    allowReasoningOnly = false,
+                )
+            }
+        }
+        compose.onNodeWithText("Add backup model").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("deepseek/deepseek-v4.1").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("deepseek/deepseek-r2").assertIsDisplayed()
+        assertTrue(compose.onAllNodes(hasTestTag("model-picker-current-summary")).fetchSemanticsNodes().isEmpty())
     }
 }

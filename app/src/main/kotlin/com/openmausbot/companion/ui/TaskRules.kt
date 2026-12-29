@@ -2,6 +2,7 @@ package com.openmausbot.companion.ui
 
 import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotTask
+import com.openmausbot.companion.core.BotThreadGroup
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.demandsAttention
 import com.openmausbot.companion.core.isClosed
@@ -41,6 +42,44 @@ object TaskRules {
         is Chat.BotChat -> subtitle(chat.bot, isJa)
         is Chat.RoomChat -> if (isJa) "グループのスレッド" else "Group threads"
     }
+
+    data class SplitThreads(
+        val openGroups: List<BotThreadGroup>,
+        val completedTasks: List<BotTask>,
+    )
+
+    fun isFoldedCompleted(
+        task: BotTask,
+        bot: Bot,
+        queuedThreadIds: Set<String> = emptySet(),
+    ): Boolean =
+        task.pinned != true &&
+            (task.isClosed || task.isArchived) &&
+            !demandsAttention(task, queued = task.threadId in queuedThreadIds) &&
+            !isCurrent(task, bot)
+
+    fun splitBotThreads(
+        bot: Bot,
+        queuedThreadIds: Set<String> = emptySet(),
+    ): SplitThreads {
+        val all = bot.threadGroups(includingClosed = true, queuedThreadIds = queuedThreadIds)
+        val folded = all.flatMap { it.tasks }.filter { isFoldedCompleted(it, bot, queuedThreadIds) }
+        val foldedIds = folded.map { it.threadId }.toSet()
+        val openGroups = all.mapNotNull { group ->
+            group.copy(tasks = group.tasks.filter { it.threadId !in foldedIds })
+                .takeIf { it.tasks.isNotEmpty() }
+        }
+        val (closed, archived) = folded.partition { !it.isArchived }
+        return SplitThreads(
+            openGroups = openGroups,
+            completedTasks = listedThreads(closed) + listedThreads(archived),
+        )
+    }
+
+    fun hasCompletedThreads(
+        bot: Bot,
+        queuedThreadIds: Set<String> = emptySet(),
+    ): Boolean = splitBotThreads(bot, queuedThreadIds).completedTasks.isNotEmpty()
 
     /**
      * Filter navigation only; full task state still resolves run logs and approvals.
