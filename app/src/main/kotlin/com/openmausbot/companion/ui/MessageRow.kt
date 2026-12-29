@@ -6,7 +6,13 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.asAndroidBitmap
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -2111,6 +2117,7 @@ fun WorkingBubble(
     threadTitle: String? = null,
     rawTranscript: List<Message> = emptyList(),
     busySince: Long? = null,
+    onTeammatesClick: (() -> Unit)? = null,
 ) {
     val clock = remember { MausFrameClock() }
     val haptics = rememberHaptics()
@@ -2138,16 +2145,12 @@ fun WorkingBubble(
     var shown by remember { mutableStateOf(true) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, teammatesWorking) {
-        if (teammatesWorking) {
-            moving = false
-            return@LaunchedEffect
-        }
         val durationScale = coroutineContext[MotionDurationScale]
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             snapshotFlow { shown && (durationScale?.scaleFactor ?: 1f) > 0f }
                 .collectLatest { live ->
                     moving = live
-                    if (!live) return@collectLatest
+                    if (!live || teammatesWorking) return@collectLatest
                     while (true) {
                         withFrameNanos(clock.onFrame)
                         delay(MausFrameClock.FRAME_INTERVAL_MILLIS)
@@ -2183,10 +2186,12 @@ fun WorkingBubble(
         null
     }
     val showStepCount = !teammatesWorking && busySince != null && stepCount > 0
-    val hasDetails = !teammatesWorking && (details.steps.isNotEmpty() || details.tailLines.isNotEmpty())
+    val hasStepDetails = details.steps.isNotEmpty() || details.tailLines.isNotEmpty()
+    val opensExchangePopup = teammatesWorking && onTeammatesClick != null
+    val hasDetails = if (teammatesWorking) (onTeammatesClick != null || hasStepDetails) else hasStepDetails
     var expanded by remember(chat?.threadId ?: name) { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
+        targetValue = if (expanded && !opensExchangePopup) 180f else 0f,
         label = "workingChevron",
     )
     val bright = MaterialTheme.colorScheme.onSurface
@@ -2206,7 +2211,11 @@ fun WorkingBubble(
                     if (hasDetails) {
                         Modifier.clickable(role = Role.Button) {
                             haptics.play(TactileAction.TOGGLE_ACTIVITY_RUN)
-                            expanded = !expanded
+                            if (opensExchangePopup) {
+                                onTeammatesClick()
+                            } else {
+                                expanded = !expanded
+                            }
                         }
                     } else {
                         Modifier
@@ -2225,20 +2234,11 @@ fun WorkingBubble(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (teammatesWorking) {
-                Row(
+                TeammatesWorkingDots(
+                    color = dim,
+                    animated = moving,
                     modifier = Modifier.testTag("teammates-working-dots"),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    repeat(3) {
-                        Box(
-                            modifier = Modifier
-                                .size(4.dp)
-                                .clip(CircleShape)
-                                .background(dim.copy(alpha = 0.7f)),
-                        )
-                    }
-                }
+                )
                 Row(
                     modifier = Modifier.weight(1f, fill = false),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2252,12 +2252,16 @@ fun WorkingBubble(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = dim,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    if (hasDetails) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = dim,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(chevronRotation),
+                        )
+                    }
                 }
             } else {
                 if (chat != null) {
@@ -2326,7 +2330,7 @@ fun WorkingBubble(
                 }
             }
         }
-        if (hasDetails && expanded) {
+        if (hasStepDetails && expanded && !opensExchangePopup) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2423,6 +2427,58 @@ fun WorkingBubble(
 /** One sweep of light across the status line, and how wide the light is. */
 private const val SHIMMER_PERIOD_MS = 1_600L
 private const val SHIMMER_BAND = 0.35f
+private const val TEAMMATES_DOT_CYCLE_MS = 1_200
+
+@Composable
+private fun TeammatesWorkingDots(
+    color: Color,
+    animated: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val phase = if (animated) {
+        val transition = rememberInfiniteTransition(label = "teammatesWorkingDots")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = TEAMMATES_DOT_CYCLE_MS, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "teammatesWorkingDotPhase",
+        )
+        value
+    } else {
+        null
+    }
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { index ->
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .graphicsLayer {
+                        if (phase != null) {
+                            val angle = phase * 2.0 * kotlin.math.PI - index * 0.9
+                            val wave = ((kotlin.math.sin(angle) + 1.0) * 0.5).toFloat()
+                            alpha = 0.25f + 0.65f * wave
+                            val s = 0.82f + 0.30f * wave
+                            scaleX = s
+                            scaleY = s
+                        } else {
+                            alpha = 0.7f
+                            scaleX = 1f
+                            scaleY = 1f
+                        }
+                    }
+                    .clip(CircleShape)
+                    .background(color),
+            )
+        }
+    }
+}
 
 /**
  * Credential / password input card (`kind == "secret"`), matching the desktop

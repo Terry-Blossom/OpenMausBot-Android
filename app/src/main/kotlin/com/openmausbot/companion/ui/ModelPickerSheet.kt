@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +39,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,8 +51,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.openmausbot.companion.core.Instance
 import com.openmausbot.companion.core.ModelSelection
+import com.openmausbot.companion.core.PlanUsageDisplayWindow
+import com.openmausbot.companion.core.PlanUsageReport
+import com.openmausbot.companion.core.UsageTone
+import com.openmausbot.companion.core.displayWindows
+import com.openmausbot.companion.core.forInstance
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +80,7 @@ fun ModelPickerModalSheet(
     showCurrentSummary: Boolean = true,
     excludedKeys: Set<String> = emptySet(),
     allowReasoningOnly: Boolean = true,
+    planUsage: PlanUsageReport? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -97,6 +112,7 @@ fun ModelPickerModalSheet(
                 showCurrentSummary = showCurrentSummary,
                 excludedKeys = excludedKeys,
                 allowReasoningOnly = allowReasoningOnly,
+                planUsage = planUsage,
             )
         }
     }
@@ -117,6 +133,7 @@ fun ModelPickerBody(
     showCurrentSummary: Boolean = true,
     excludedKeys: Set<String> = emptySet(),
     allowReasoningOnly: Boolean = true,
+    planUsage: PlanUsageReport? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val hasCurrentModel = savedSelection.model.isNotBlank()
@@ -176,6 +193,18 @@ fun ModelPickerBody(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val currentUsageWindows = remember(planUsage, savedSelection.instanceId) {
+                    planUsage?.forInstance(savedSelection.instanceId)?.displayWindows().orEmpty()
+                }
+                if (currentUsageWindows.isNotEmpty()) {
+                    ProviderUsageBars(
+                        windows = currentUsageWindows,
+                        isJa = isJa,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .testTag("model-picker-current-usage"),
+                    )
+                }
             }
         }
 
@@ -334,12 +363,40 @@ fun ModelPickerBody(
                     ) {
                         filtered.forEach { (inst, models) ->
                             item(key = "header-${inst.instanceId}") {
-                                Text(
-                                    text = ModelRules.instanceLabel(inst, isJa),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = secondaryTint,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                                )
+                                val usageWindows = remember(planUsage, inst.instanceId) {
+                                    planUsage?.forInstance(inst.instanceId)?.displayWindows().orEmpty()
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp, bottom = 2.dp)
+                                        .testTag("model-picker-header-${inst.instanceId}"),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        ProviderBadge(
+                                            provider = "${inst.instanceId} ${inst.driverKind} ${inst.displayName.orEmpty()}",
+                                            size = 16.dp,
+                                        )
+                                        Text(
+                                            text = ModelRules.instanceLabel(inst, isJa),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = secondaryTint,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (usageWindows.isNotEmpty()) {
+                                        ProviderUsageBars(
+                                            windows = usageWindows,
+                                            isJa = isJa,
+                                            modifier = Modifier.testTag("model-picker-usage-${inst.instanceId}"),
+                                        )
+                                    }
+                                }
                             }
                             items(
                                 items = models,
@@ -397,6 +454,97 @@ fun ModelPickerBody(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private val USAGE_RESET_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val USAGE_RESET_DATE_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d HH:mm")
+
+internal fun formatUsageResetHint(resetsAt: String?, isJa: Boolean): String? {
+    val raw = resetsAt?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val instant = runCatching { OffsetDateTime.parse(raw).toInstant() }
+        .getOrElse { runCatching { Instant.parse(raw) }.getOrNull() }
+        ?: return null
+    val zone = ZoneId.systemDefault()
+    val local = instant.atZone(zone)
+    val sameDay = local.toLocalDate() == LocalDate.now(zone)
+    val stamp = local.format(if (sameDay) USAGE_RESET_TIME_FMT else USAGE_RESET_DATE_TIME_FMT)
+    return if (isJa) "$stamp リセット" else "Resets $stamp"
+}
+
+@Composable
+private fun ProviderUsageBars(
+    windows: List<PlanUsageDisplayWindow>,
+    isJa: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        windows.forEach { window ->
+            val barColor = when (window.tone) {
+                UsageTone.PLENTY -> AppColors.status.success
+                UsageTone.LOW -> AppColors.status.warning
+                UsageTone.OUT -> MaterialTheme.colorScheme.error
+            }
+            val label = if (isJa) window.labelJa else window.label
+            val remainingText = if (isJa) {
+                "残 ${window.remainingPercent}%"
+            } else {
+                "${window.remainingPercent}% left"
+            }
+            val resetText = formatUsageResetHint(window.resetsAt, isJa)
+            val fraction = (window.remainingPercent / 100f).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = secondaryTint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(min = 52.dp, max = 96.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(fraction)
+                            .clip(CircleShape)
+                            .background(barColor),
+                    )
+                }
+                Text(
+                    text = remainingText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (window.tone == UsageTone.PLENTY) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        barColor
+                    },
+                    maxLines = 1,
+                )
+                if (resetText != null) {
+                    Text(
+                        text = resetText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = secondaryTint.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
                 }
             }
         }

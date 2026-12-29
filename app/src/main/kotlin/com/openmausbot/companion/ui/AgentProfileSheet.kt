@@ -152,9 +152,13 @@ internal fun AgentProfileSheet(
     var busy by remember { mutableStateOf(false) }
     var switchingEngine by remember { mutableStateOf(false) }
 
-    // The Model section. The draft survives rotation; the catalog is reloaded.
-    var instances by remember { mutableStateOf<List<Instance>>(emptyList()) }
-    var modelsLoaded by remember { mutableStateOf(false) }
+    // The Model section. The draft survives rotation; starts immediately from
+    // Session's cached catalog and refreshes quietly in the background.
+    val cachedInstances by session.modelInstances.collectAsState()
+    val cachedModelsLoaded by session.modelInstancesLoaded.collectAsState()
+    val planUsage by session.planUsage.collectAsState()
+    var instances by remember { mutableStateOf(cachedInstances) }
+    var modelsLoaded by remember { mutableStateOf(cachedModelsLoaded) }
     var savedModel by remember { mutableStateOf(openedTask.modelSelection) }
     var selectedInstanceId by rememberSaveable { mutableStateOf(openedTask.modelSelection.instanceId) }
     var selectedModelId by rememberSaveable { mutableStateOf(openedTask.modelSelection.model) }
@@ -178,11 +182,19 @@ internal fun AgentProfileSheet(
         selectedVariant = selection.variant.orEmpty()
     }
 
+    LaunchedEffect(cachedInstances, cachedModelsLoaded) {
+        if (cachedModelsLoaded || cachedInstances.isNotEmpty()) {
+            instances = cachedInstances
+            modelsLoaded = cachedModelsLoaded
+        }
+    }
+
     LaunchedEffect(Unit) {
+        launch { session.refreshPlanUsage(refresh = false) }
         val loaded = coroutineScope {
             val status = async { session.configStatus() }
             val options = async { session.voiceOptions() }
-            val catalog = async { session.modelInstances() }
+            val catalog = async { session.refreshModelInstances(forceRefresh = true) }
             Triple(status.await(), options.await(), catalog.await())
         }
         config = loaded.first
@@ -722,6 +734,7 @@ internal fun AgentProfileSheet(
                             }
                         },
                         onDismiss = { pickingModel = false },
+                        planUsage = planUsage,
                     )
                 }
 

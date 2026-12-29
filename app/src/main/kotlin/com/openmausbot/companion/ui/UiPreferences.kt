@@ -98,7 +98,58 @@ internal object UiPreferences {
 }
 
 /**
- * Exact PC provider SVG icon shown beside a bot's name or model selector.
+ * Resolves a provider/driver id or alias to its monochrome Android drawable resource.
+ * Returns null for `commandcode` (rendered inline by [CommandCodeBadge]) and unknown providers.
+ */
+internal fun resolveProviderDrawable(provider: String?): Int? {
+    val raw = provider?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val key = raw.lowercase()
+    val normalized = key.filter { it != ' ' && it != '-' && it != '_' }
+    if ("commandcode" in normalized) return null
+    return when {
+        // Specific OpenAI-adjacent names must be checked before generic "openai".
+        "openaicompat" in normalized -> R.drawable.ic_provider_custom
+        "openrouter" in normalized -> R.drawable.ic_provider_openrouter
+        "opencode" in normalized -> R.drawable.ic_provider_opencode
+        "antigravity" in normalized -> R.drawable.ic_provider_antigravity
+        "deepseek" in normalized -> R.drawable.ic_provider_deepseek
+        "copilot" in normalized || "github" in normalized -> R.drawable.ic_provider_copilot
+        "cursor" in normalized -> R.drawable.ic_provider_cursor
+        "anthropic" in normalized || "claude" in normalized -> R.drawable.ic_provider_claude
+        "gemini" in normalized || "google" in normalized -> R.drawable.ic_provider_gemini
+        // Keep "groq" and "grok" distinct.
+        "groq" in normalized -> R.drawable.ic_provider_groq
+        "grok" in normalized || "xai" in normalized -> R.drawable.ic_provider_grok
+        "openai" in normalized || "codex" in normalized || "gpt" in normalized -> R.drawable.ic_provider_openai
+        "ollama" in normalized -> R.drawable.ic_provider_ollama
+        "mistral" in normalized -> R.drawable.ic_provider_mistral
+        "meta" in normalized || "llama" in normalized || "musecode" in normalized -> R.drawable.ic_provider_meta
+        "qwen" in normalized || "alibaba" in normalized || "dashscope" in normalized -> R.drawable.ic_provider_qwen
+        "moonshot" in normalized || "kimi" in normalized -> R.drawable.ic_provider_moonshot
+        "z.ai" in key || "zai" in normalized || "zhipu" in normalized || "glm" in normalized -> R.drawable.ic_provider_zai
+        "minimax" in normalized -> R.drawable.ic_provider_minimax
+        "cerebras" in normalized -> R.drawable.ic_provider_cerebras
+        "modelgo" in normalized -> R.drawable.ic_provider_modelgo
+        "bedrock" in normalized || "aws" in normalized -> R.drawable.ic_provider_bedrock
+        "greenference" in normalized -> R.drawable.ic_provider_greenference
+        "perplexity" in normalized -> R.drawable.ic_provider_perplexity
+        "cohere" in normalized -> R.drawable.ic_provider_cohere
+        "azure" in normalized -> R.drawable.ic_provider_azure
+        "droid" in normalized -> R.drawable.ic_provider_droid
+        "devin" in normalized -> R.drawable.ic_provider_devin
+        "kiro" in normalized -> R.drawable.ic_provider_kiro
+        "hermes" in normalized -> R.drawable.ic_provider_hermes
+        normalized == "pi" || "piagent" in normalized ||
+            key.startsWith("pi-") || key.startsWith("pi ") || key.startsWith("pi_") -> R.drawable.ic_provider_pi
+        "lmstudio" in normalized || "vllm" in normalized ||
+            "custom" in normalized || "local" in normalized -> R.drawable.ic_provider_custom
+        else -> null
+    }
+}
+
+/**
+ * Monochrome PC provider icon shown beside a bot's name or model selector.
  */
 @Composable
 internal fun ProviderBadge(
@@ -107,28 +158,18 @@ internal fun ProviderBadge(
     modifier: Modifier = Modifier,
 ) {
     val raw = provider?.trim().orEmpty()
-    val key = raw.lowercase()
-    val normalized = key.filter { it != ' ' && it != '-' && it != '_' }
+    val normalized = raw.lowercase().filter { it != ' ' && it != '-' && it != '_' }
     if ("commandcode" in normalized) {
         CommandCodeBadge(size = size, modifier = modifier)
         return
     }
     val monoTint = MaterialTheme.colorScheme.onSurfaceVariant
-    val drawableAndTint: Pair<Int, Color>? = when {
-        "antigravity" in key -> R.drawable.ic_provider_antigravity to monoTint
-        "anthropic" in key || "claude" in key -> R.drawable.ic_provider_claude to Color(0xFFD97757)
-        "openai" in key || "codex" in key || "gpt" in key -> R.drawable.ic_provider_openai to monoTint
-        "xai" in key || "grok" in key -> R.drawable.ic_provider_grok to monoTint
-        "opencode" in key -> R.drawable.ic_provider_opencode to monoTint
-        "cursor" in key -> R.drawable.ic_provider_cursor to monoTint
-        "gemini" in key || "google" in key -> R.drawable.ic_provider_gemini to Color.Unspecified
-        else -> null
-    }
-    if (drawableAndTint != null) {
+    val drawableRes = resolveProviderDrawable(raw)
+    if (drawableRes != null) {
         Icon(
-            painter = painterResource(drawableAndTint.first),
+            painter = painterResource(drawableRes),
             contentDescription = null,
-            tint = drawableAndTint.second,
+            tint = monoTint,
             modifier = modifier.size(size),
         )
     } else {

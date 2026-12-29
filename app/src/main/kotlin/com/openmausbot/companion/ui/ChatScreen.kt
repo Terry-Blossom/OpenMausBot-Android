@@ -133,6 +133,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.openmausbot.companion.R
 import com.openmausbot.companion.core.AttachmentPolicy
 import com.openmausbot.companion.core.Bot
+import com.openmausbot.companion.core.BotExchange
+import com.openmausbot.companion.core.BotExchangeState
 import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.ChatTarget
@@ -140,7 +142,10 @@ import com.openmausbot.companion.core.CompanionState
 import com.openmausbot.companion.core.Dictation
 import com.openmausbot.companion.core.DisplayedMessageAttachment
 import com.openmausbot.companion.core.DownloadedFile
+import com.openmausbot.companion.core.HandoffCopy
+import com.openmausbot.companion.core.HandoffState
 import com.openmausbot.companion.core.Instance
+import com.openmausbot.companion.core.JobGraph
 import com.openmausbot.companion.core.LocalMessageLink
 import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.ModelSelection
@@ -151,13 +156,16 @@ import com.openmausbot.companion.core.TeammateWorkingPolicy
 import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.TranscriptRow
 import com.openmausbot.companion.core.canonicalMainThreadId
+import com.openmausbot.companion.core.exchanges
 import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.isPlanLive
 import com.openmausbot.companion.core.localizedTitle
 import com.openmausbot.companion.core.planCard
+import com.openmausbot.companion.core.scopeExchangeMessages
 import com.openmausbot.companion.core.sidebarTabs
 import com.openmausbot.companion.core.target
 import com.openmausbot.companion.core.taskPlans
+import com.openmausbot.companion.core.toPopupState
 import com.openmausbot.companion.core.transcriptRows
 import com.openmausbot.companion.core.visibleTasks
 import com.openmausbot.companion.core.waitingForTeammates
@@ -641,13 +649,194 @@ private fun LoadedChat(
         }
     }
     val workingDetails = remember(rawTranscript, state.threadStatuses[threadId], isJa) {
-        WorkingSteps.build(rawTranscript, state.threadStatuses[threadId], maxSteps = 12, isJa = isJa)
+        WorkingSteps.build(rawTranscript, state.threadStatuses[threadId], maxSteps = 100, isJa = isJa)
     }
     // Issue #58 parity with PC Simple mode: idle `waitingForTeammates` folds
     // into the bottom-left `WorkingBubble`, while the bottom-center pill shows
-    // only concrete in-flight peer hand-offs (no duplicate header status chip).
+    // concrete in-flight exchanges from `/api/threads/{id}/job` (falling back
+    // to transcript hand-off lines when the job graph has none).
     val teammatesWorking = !chat.busy && chat.waitingForTeammates
-    val teammatePopup = remember(chat, rawTranscript) { TeammateWorkingPolicy.popup(chat, rawTranscript) }
+    val transcriptPopup = remember(chat, rawTranscript) { TeammateWorkingPolicy.popup(chat, rawTranscript) }
+    var jobGraph by remember(threadId) { mutableStateOf<JobGraph?>(null) }
+    val activeExchange = remember(jobGraph, chat.name) {
+        jobGraph?.exchanges(fallbackAskerName = chat.name)?.firstOrNull { !it.state.isSettled }
+    }
+    val teammatePopup = remember(activeExchange, transcriptPopup, chat.name, chat) {
+        activeExchange?.toPopupState()?.let { popup ->
+            if (popup.requester.isNullOrBlank() && chat.name.isNotBlank()) {
+                popup.copy(
+                    requester = chat.name,
+                    requesterBotId = popup.requesterBotId ?: (chat as? Chat.BotChat)?.bot?.id,
+                )
+            } else {
+                popup
+            }
+        } ?: transcriptPopup
+    }
+    var openExchangePopup by remember(threadId) { mutableStateOf<BotExchangePopupTarget?>(null) }
+    var exchangeMessages by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+        mutableStateOf<List<Message>>(emptyList())
+    }
+    var exchangeLoading by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+        mutableStateOf(false)
+    }
+    var exchangeError by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+        mutableStateOf<String?>(null)
+    }
+    var exchangeRetryTick by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+        mutableIntStateOf(0)
+    }
+    val shouldPollJob = chat.busy ||
+        chat.waitingForTeammates ||
+        transcriptPopup != null ||
+        activeExchange != null ||
+        openExchangePopup != null
+    LaunchedEffect(threadId, shouldPollJob) {
+        val fetched = session.fetchThreadJob(threadId)
+        if (fetched != null) jobGraph = fetched
+        val fetchedActive = fetched?.exchanges(fallbackAskerName = chat.name)?.any { !it.state.isSettled } == true
+        if (!shouldPollJob && !fetchedActive) return@LaunchedEffect
+        while (true) {
+            delay(3_000L)
+            val next = session.fetchThreadJob(threadId)
+            if (next != null) jobGraph = next
+        }
+    }
+    LaunchedEffect(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId, exchangeRetryTick) {
+        val target = openExchangePopup ?: return@LaunchedEffect
+        val helperTid = target.helperThreadId?.takeIf { it.isNotBlank() }
+        if (helperTid == null) {
+            exchangeLoading = false
+            exchangeError = null
+            exchangeMessages = target.fallbackQuestion?.takeIf { it.isNotBlank() }?.let { question ->
+                listOf(
+                    Message(
+                        id = target.exchangeId ?: "fallback-request",
+                        role = Message.Role.USER,
+                        kind = Message.Kind.TEXT,
+                        at = target.fallbackAt,
+                        text = question,
+                    ),
+                )
+            } ?: emptyList()
+            return@LaunchedEffect
+        }
+        exchangeLoading = exchangeMessages.isEmpty()
+        exchangeError = null
+        while (true) {
+            val result = session.fetchExchangeMessages(helperTid, limit = 60)
+            result.onSuccess { fetched ->
+                val scoped = target.exchange?.let { scopeExchangeMessages(fetched, it) } ?: fetched.takeLast(20)
+                exchangeMessages = if (scoped.isNotEmpty()) {
+                    scoped
+                } else if (!target.fallbackQuestion.isNullOrBlank()) {
+                    listOf(
+                        Message(
+                            id = target.exchangeId ?: "fallback-request",
+                            role = Message.Role.USER,
+                            kind = Message.Kind.TEXT,
+                            at = target.fallbackAt,
+                            text = target.fallbackQuestion,
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+                exchangeError = null
+            }.onFailure { err ->
+                if (exchangeMessages.isEmpty()) {
+                    exchangeError = err.message ?: "error"
+                }
+            }
+            exchangeLoading = false
+            if (target.state?.isSettled == true) break
+            delay(3_000L)
+        }
+    }
+    val openExchangeDialog: () -> Unit = {
+        val exchange = activeExchange
+        val popup = teammatePopup
+        val target = when {
+            exchange != null -> {
+                val exchangePopup = exchange.toPopupState()
+                val askerName = exchange.asker.name.ifBlank { chat.name }
+                val helperName = exchange.helper.name.ifBlank {
+                    popup?.target?.takeIf { it.isNotBlank() }
+                        ?: if (isJa) "チームメイト" else "Teammate"
+                }
+                val helperBotId = exchange.helper.botId
+                val resolvedThreadId = exchange.threadId.takeIf { it.isNotBlank() }
+                    ?: helperBotId?.let { id -> state.bots.firstOrNull { it.id == id }?.threadId }
+                    ?: state.bots.firstOrNull { it.name.equals(helperName, ignoreCase = true) }?.threadId
+                BotExchangePopupTarget(
+                    exchangeId = exchange.id,
+                    askerName = askerName,
+                    helperName = helperName,
+                    askerBotId = exchange.asker.botId ?: (chat as? Chat.BotChat)?.bot?.id,
+                    helperBotId = helperBotId,
+                    helperThreadId = resolvedThreadId,
+                    statusLabel = exchangePopup.statusLabel(isJa),
+                    needsAttention = exchange.state == BotExchangeState.NEEDS_YOU,
+                    state = exchange.state,
+                    doneWhen = popup?.doneWhen,
+                    exchange = exchange,
+                    fallbackQuestion = exchange.question,
+                    fallbackAt = exchange.createdAt,
+                )
+            }
+            popup != null -> {
+                val chatBotId = (chat as? Chat.BotChat)?.bot?.id
+                val askerName = popup.requester?.takeIf { it.isNotBlank() } ?: chat.name
+                val helperName = popup.target?.takeIf { it.isNotBlank() }
+                    ?: popup.handoff?.waitingOn?.name?.takeIf { it.isNotBlank() }
+                    ?: if (isJa) "チームメイト" else "Teammate"
+                val helperBotId = popup.targetBotId
+                    ?: state.bots.firstOrNull {
+                        it.name.equals(helperName, ignoreCase = true) && it.id != chatBotId
+                    }?.id
+                val helperThreadId = helperBotId?.let { id ->
+                    state.bots.firstOrNull { it.id == id }?.threadId
+                }
+                val handoffMessage = popup.handoff?.id?.takeIf { it.isNotBlank() }?.let { hid ->
+                    rawTranscript.firstOrNull { it.handoff?.id == hid }
+                } ?: TeammateWorkingPolicy.activeHandoffMessage(rawTranscript)
+                val waitingOn = popup.handoff?.waitingOn
+                val waitingOnYou = popup.handoff?.state == HandoffState.WAITING &&
+                    waitingOn?.isPerson == true &&
+                    waitingOn.name.isBlank()
+                BotExchangePopupTarget(
+                    exchangeId = popup.handoff?.id,
+                    askerName = askerName,
+                    helperName = helperName,
+                    askerBotId = popup.requesterBotId ?: chatBotId,
+                    helperBotId = helperBotId,
+                    helperThreadId = helperThreadId,
+                    statusLabel = popup.statusLabel(isJa),
+                    needsAttention = waitingOnYou,
+                    state = when (popup.handoff?.state) {
+                        HandoffState.CLAIMED -> BotExchangeState.ASKING
+                        HandoffState.WORKING -> BotExchangeState.WORKING
+                        HandoffState.WAITING -> if (waitingOnYou) {
+                            BotExchangeState.NEEDS_YOU
+                        } else {
+                            BotExchangeState.WORKING
+                        }
+                        HandoffState.DONE -> BotExchangeState.ANSWERED
+                        HandoffState.FAILED -> BotExchangeState.FAILED
+                        else -> null
+                    },
+                    doneWhen = popup.doneWhen,
+                    exchange = null,
+                    fallbackQuestion = handoffMessage?.text,
+                    fallbackAt = handoffMessage?.at ?: 0.0,
+                )
+            }
+            else -> null
+        }
+        if (target != null) {
+            openExchangePopup = target
+        }
+    }
     val hasMore = state.hasMore[threadId] == true
     var loadingOlder by remember(threadId) { mutableStateOf(false) }
     var olderError by remember(threadId) { mutableStateOf<String?>(null) }
@@ -1586,6 +1775,11 @@ private fun LoadedChat(
                                         threadTitle = activeTaskTitle,
                                         rawTranscript = rawTranscript,
                                         busySince = busySince,
+                                        onTeammatesClick = if (activeExchange != null || teammatePopup != null) {
+                                            openExchangeDialog
+                                        } else {
+                                            null
+                                        },
                                     )
                                 }
                             }
@@ -1725,6 +1919,7 @@ private fun LoadedChat(
                     state = popup,
                     isJa = isJa,
                     bots = state.bots,
+                    onClick = openExchangeDialog,
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
                         .widthIn(max = contentMaxWidth)
@@ -1954,6 +2149,26 @@ private fun LoadedChat(
         ChatModelPickerSheet(
             bot = bot,
             onDismiss = { pickingModelSheet = false },
+        )
+    }
+
+    openExchangePopup?.let { target ->
+        BotExchangeDialog(
+            askerName = target.askerName,
+            helperName = target.helperName,
+            bots = state.bots,
+            askerBotId = target.askerBotId,
+            helperBotId = target.helperBotId,
+            statusLabel = target.statusLabel,
+            needsAttention = target.needsAttention,
+            state = target.state,
+            doneWhen = target.doneWhen,
+            messages = exchangeMessages,
+            loading = exchangeLoading,
+            error = exchangeError,
+            isJa = isJa,
+            onRetry = { exchangeRetryTick++ },
+            onDismiss = { openExchangePopup = null },
         )
     }
 
@@ -2265,6 +2480,9 @@ private fun ChatModelPickerSheet(
     val environment = LocalCompanion.current
     val session = environment.session
     val state by session.state.collectAsState()
+    val instances by session.modelInstances.collectAsState()
+    val modelsLoaded by session.modelInstancesLoaded.collectAsState()
+    val planUsage by session.planUsage.collectAsState()
     val scope = rememberCoroutineScope()
     val isJa = environment.chatPreferences.language.collectAsState().value ==
         com.openmausbot.companion.storage.AppLanguage.JA
@@ -2272,12 +2490,10 @@ private fun ChatModelPickerSheet(
 
     val liveBot = state.bot(bot.id)?.forTask(bot.threadId) ?: bot
     val savedSelection = liveBot.modelSelection
-    var instances by remember { mutableStateOf<List<Instance>>(emptyList()) }
-    var modelsLoaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(bot.id, bot.threadId) {
-        instances = session.modelInstances()
-        modelsLoaded = true
+        launch { session.refreshModelInstances() }
+        launch { session.refreshPlanUsage() }
     }
 
     ModelPickerModalSheet(
@@ -2287,6 +2503,7 @@ private fun ChatModelPickerSheet(
         modelsLoaded = modelsLoaded,
         isJa = isJa,
         strings = strings,
+        planUsage = planUsage,
         onSelect = { nextSelection, closeSheet ->
             scope.launch {
                 session.updateModel(nextSelection, forBot = liveBot)

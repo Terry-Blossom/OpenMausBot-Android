@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.openmausbot.companion.core.Bot
+import com.openmausbot.companion.core.BotExchangeState
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.Fleet
@@ -25,6 +26,7 @@ import com.openmausbot.companion.core.HandoffState
 import com.openmausbot.companion.core.HandoffStatus
 import com.openmausbot.companion.core.HandoffWaitingOn
 import com.openmausbot.companion.core.Message
+import com.openmausbot.companion.core.PeerAsk
 import com.openmausbot.companion.core.StreamFrame
 import com.openmausbot.companion.core.TeammatePopupState
 import com.openmausbot.companion.core.ToolActivity
@@ -368,6 +370,113 @@ class Issue53TeammateWorkingRenderTest {
         compose.onNodeWithText("Failed: timed out").assertIsDisplayed()
     }
 
+    @Test
+    fun `exchange pill calls onClick instead of expanding done-when when onClick is provided`() {
+        var clicks = 0
+        val state = TeammatePopupState(
+            requester = "Scout",
+            target = "Nova",
+            handoff = HandoffStatus(
+                id = "h-click",
+                state = HandoffState.WORKING,
+                at = 1.0,
+                doneWhen = "All tests pass",
+            ),
+            doneWhen = "All tests pass",
+        )
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                TeammateWorkingPill(
+                    state = state,
+                    isJa = false,
+                    onClick = { clicks++ },
+                )
+            }
+        }
+        compose.onNodeWithTag("teammate-working-pill").performClick()
+        assertEquals(1, clicks)
+        compose.onNodeWithText("Teammate hand-off").assertDoesNotExist()
+    }
+
+    @Test
+    fun `working bubble with teammatesWorking invokes onTeammatesClick when tapped`() {
+        val nova = Bot(id = "b-nova", threadId = "t-nova", name = "Nova", color = "green")
+        val wiring = WiringScene(language = AppLanguage.JA).also { scene = it }
+        var clicks = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    WorkingBubble(
+                        name = nova.name,
+                        color = nova.color,
+                        chat = Chat.BotChat(nova),
+                        waitingOnTeammate = true,
+                        teammatesWorking = true,
+                        busySince = null,
+                        onTeammatesClick = { clicks++ },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("チームメイトが作業中", useUnmergedTree = true).performClick()
+        assertEquals(1, clicks)
+    }
+
+    @Test
+    fun `bot exchange dialog displays rounded pair header with avatars, scoped messages, and dismisses on close`() {
+        val scout = Bot(id = "b-scout", threadId = "t-scout", name = "Scout", color = "blue")
+        val nova = Bot(id = "b-nova", threadId = "t-nova", name = "Nova", color = "green")
+        val wiring = WiringScene(language = AppLanguage.JA).also { scene = it }
+        var dismissed = false
+        val messages = listOf(
+            Message(
+                id = "m-ask",
+                role = Message.Role.USER,
+                kind = Message.Kind.TEXT,
+                at = 1_700_000_000_000.0,
+                text = "リリース手順を確認してください。",
+                peerAsk = PeerAsk(botId = scout.id, name = scout.name),
+            ),
+            Message(
+                id = "m-reply",
+                role = Message.Role.BOT,
+                kind = Message.Kind.TEXT,
+                at = 1_700_000_030_000.0,
+                text = "チェックリストを確認しています。",
+            ),
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    BotExchangeDialog(
+                        askerName = scout.name,
+                        helperName = nova.name,
+                        bots = listOf(scout, nova),
+                        askerBotId = scout.id,
+                        helperBotId = nova.id,
+                        statusLabel = "作業中…",
+                        state = BotExchangeState.WORKING,
+                        messages = messages,
+                        isJa = true,
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("bot-exchange-dialog").assertIsDisplayed()
+        compose.onNodeWithTag("bot-exchange-dialog-header").assertIsDisplayed()
+        compose.onNodeWithTag("bot-exchange-asker-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("bot-exchange-helper-avatar", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Scout", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithText("Nova", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("リリース手順を確認してください。").assertIsDisplayed()
+        compose.onNodeWithText("チェックリストを確認しています。").assertIsDisplayed()
+
+        compose.onNodeWithTag("bot-exchange-dialog-close").performClick()
+        assertTrue(dismissed)
+    }
+
     private fun mountChat(
         bots: List<Bot>,
         targetBot: Bot,
@@ -379,6 +488,8 @@ class Issue53TeammateWorkingRenderTest {
                 request.path == "/api/instances" -> MockResponse()
                     .setHeader("Content-Type", "application/json")
                     .setBody("""{"instances":[]}""")
+                request.path?.substringBefore('?')?.endsWith("/job") == true ->
+                    MockResponse().setResponseCode(404)
                 request.path?.startsWith("/api/threads/") == true -> MockResponse()
                     .setHeader("Content-Type", "application/json")
                     .setBody(threadBody)

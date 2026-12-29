@@ -419,6 +419,56 @@ class WorkingStepsTest {
         val details = WorkingSteps.build(transcript, runtimeStatus = null, maxSteps = 4, isJa = false)
         assertEquals(listOf("a-3", "a-4", "a-5", "a-6"), details.steps.map(WorkingStep::id))
         assertEquals(listOf("Step 3", "Step 4", "Step 5", "Step 6"), details.steps.map(WorkingStep::label))
+        assertEquals(6, details.totalStepCount)
+    }
+
+    @Test
+    fun `deduplicates repeated itemIds in place without double counting`() {
+        val transcript = listOf(
+            userMessage("u1", "Check build"),
+            activityMessage("a-1-start", ToolActivity(name = "runCommand", ok = null, itemId = "cmd-1")),
+            activityMessage("a-2", ToolActivity(name = "readFile", ok = true, itemId = "file-1", step = ToolStep(activity = "readFile", file = "Main.kt"))),
+            activityMessage("a-1-done", ToolActivity(name = "runCommand", ok = true, itemId = "cmd-1")),
+        )
+
+        val details = WorkingSteps.build(transcript, runtimeStatus = null, maxSteps = 4, isJa = false)
+        assertEquals(2, details.totalStepCount)
+        assertEquals(listOf("cmd-1", "file-1"), details.steps.map(WorkingStep::id))
+        assertEquals(WorkingStepState.DONE, details.steps[0].state)
+        assertEquals("Ran a command", details.steps[0].label)
+        assertEquals(WorkingStepState.DONE, details.steps[1].state)
+    }
+
+    @Test
+    fun `extracts inputSummary and outcomeSummary from current turn`() {
+        val transcript = listOf(
+            userMessage("u-old", "Earlier task"),
+            Message(id = "b-old", role = Message.Role.BOT, kind = Message.Kind.TEXT, at = 1.5, text = "Old answer"),
+            userMessage("u-cur", "  Fix the step counter in chat  "),
+            activityMessage("a-1", ToolActivity(name = "editFile", ok = true, step = ToolStep(activity = "editFile", file = "ChatScreen.kt"))),
+            userMessage("u-steer", "Also keep tests green", steered = true),
+            Message(id = "b-cur", role = Message.Role.BOT, kind = Message.Kind.TEXT, at = 3.0, text = "Updated step counter and tests."),
+        )
+
+        val details = WorkingSteps.build(transcript, runtimeStatus = null, isJa = false)
+        assertEquals("Fix the step counter in chat", details.inputSummary)
+        assertEquals("Updated step counter and tests.", details.outcomeSummary)
+    }
+
+    @Test
+    fun `clips long inputSummary and outcomeSummary`() {
+        val longInput = "a".repeat(300)
+        val longOutcome = "b".repeat(700)
+        val transcript = listOf(
+            userMessage("u1", longInput),
+            Message(id = "b1", role = Message.Role.BOT, kind = Message.Kind.TEXT, at = 2.0, text = longOutcome),
+        )
+
+        val details = WorkingSteps.build(transcript, runtimeStatus = null, isJa = false)
+        assertEquals(241, details.inputSummary?.length)
+        assertTrue(details.inputSummary?.endsWith("…") == true)
+        assertEquals(601, details.outcomeSummary?.length)
+        assertTrue(details.outcomeSummary?.endsWith("…") == true)
     }
 
     @Test

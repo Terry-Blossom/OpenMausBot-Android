@@ -94,28 +94,30 @@ internal val ExchangeArrowsIcon: ImageVector by lazy {
     }.build()
 }
 
-private fun resolveExchangeBot(bots: List<Bot>, botId: String?, name: String): Bot? =
+internal fun resolveExchangeBot(bots: List<Bot>, botId: String?, name: String): Bot? =
     botId?.trim()?.takeIf { it.isNotEmpty() }?.let { id -> bots.firstOrNull { it.id == id } }
         ?: bots.firstOrNull { it.name.trim().equals(name.trim(), ignoreCase = true) }
 
 @Composable
-private fun ExchangeAvatar(
+internal fun ExchangeAvatar(
     bot: Bot?,
     name: String,
     modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
 ) {
     if (bot != null) {
         BotAvatar(
             bot = bot,
-            size = 20.dp,
+            size = size,
             animated = false,
             modifier = modifier,
         )
     } else {
         val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        val fontSize = (size.value * 0.5f).coerceAtLeast(9f).sp
         Box(
             modifier = modifier
-                .size(20.dp)
+                .size(size)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
@@ -123,9 +125,9 @@ private fun ExchangeAvatar(
             Text(
                 text = initial,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
+                    fontSize = fontSize,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 10.sp,
+                    lineHeight = fontSize,
                 ),
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                 maxLines = 1,
@@ -191,6 +193,7 @@ fun TeammateWorkingPill(
     isJa: Boolean,
     modifier: Modifier = Modifier,
     bots: List<Bot> = emptyList(),
+    onClick: (() -> Unit)? = null,
 ) {
     val handoff = state.handoff
     if (state.generic || handoff == null || !handoff.state.isActive) return
@@ -205,7 +208,9 @@ fun TeammateWorkingPill(
         mutableStateOf(false)
     }
     val details = remember(state, isJa) { state.details(isJa) }
-    val canExpand = remember(state, isJa) { state.hasDetails(isJa) } && details.isNotEmpty()
+    val hasDetails = remember(state, isJa) { state.hasDetails(isJa) }
+    val canExpand = onClick == null && hasDetails && details.isNotEmpty()
+    val isClickable = onClick != null || canExpand
 
     val requesterName = state.requester?.trim().orEmpty()
     val targetName = state.target?.trim().orEmpty()
@@ -222,7 +227,7 @@ fun TeammateWorkingPill(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (expanded && details.isNotEmpty()) {
+        if (onClick == null && expanded && details.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .widthIn(max = 340.dp)
@@ -250,8 +255,14 @@ fun TeammateWorkingPill(
             modifier = Modifier
                 .height(32.dp)
                 .then(
-                    if (canExpand) {
-                        Modifier.clickable(role = Role.Button) { expanded = !expanded }
+                    if (isClickable) {
+                        Modifier.clickable(role = Role.Button) {
+                            if (onClick != null) {
+                                onClick()
+                            } else {
+                                expanded = !expanded
+                            }
+                        }
                     } else {
                         Modifier
                     },

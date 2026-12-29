@@ -102,6 +102,7 @@ class AndroidThreadNavigationTest {
                     request.method != "GET" -> answerAction(request)
                     request.path == "/api/instances" -> json("""{"instances":[]}""")
                     request.path?.startsWith("/api/search") == true -> answerSearch(request)
+                    request.path?.substringBefore('?')?.endsWith("/job") == true -> MockResponse().setResponseCode(404)
                     request.path?.startsWith("/api/threads/") == true -> answerHistory()
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -207,7 +208,10 @@ class AndroidThreadNavigationTest {
         compose.onNodeWithText("Recovered after reconnect").assertIsDisplayed()
         assertEquals(2, reads.get())
         assertTrue(requests.filter { it.path?.startsWith("/api/threads/") == true }
-            .all { it.path?.startsWith("/api/threads/second/messages") == true })
+            .all {
+                it.path?.startsWith("/api/threads/second/messages") == true ||
+                    it.path?.substringBefore('?') == "/api/threads/second/job"
+            })
         assertEquals("first", scene.session.state.value.bot(fixture.id)?.threadId)
     }
 

@@ -120,6 +120,15 @@ class Session(
     private val _steeringInstanceIds = MutableStateFlow<Set<String>>(emptySet())
     val steeringInstanceIds: StateFlow<Set<String>> = _steeringInstanceIds.asStateFlow()
 
+    private val _modelInstances = MutableStateFlow<List<Instance>>(emptyList())
+    val modelInstances: StateFlow<List<Instance>> = _modelInstances.asStateFlow()
+
+    private val _modelInstancesLoaded = MutableStateFlow(false)
+    val modelInstancesLoaded: StateFlow<Boolean> = _modelInstancesLoaded.asStateFlow()
+
+    private val _planUsage = MutableStateFlow<PlanUsageReport?>(null)
+    val planUsage: StateFlow<PlanUsageReport?> = _planUsage.asStateFlow()
+
     private val _connection = MutableStateFlow<Connection?>(null)
     val connection: StateFlow<Connection?> = _connection.asStateFlow()
 
@@ -605,6 +614,9 @@ class Session(
         token = null
         rotation = CandidateRotation(emptyList())
         _state.value = CompanionState()
+        _modelInstances.value = emptyList()
+        _modelInstancesLoaded.value = false
+        _planUsage.value = null
         notificationSink.setBadge(0)
     }
 
@@ -873,6 +885,9 @@ class Session(
         streamJob = null
         endpointRefreshJob?.cancel()
         endpointRefreshJob = null
+        _modelInstances.value = emptyList()
+        _modelInstancesLoaded.value = false
+        _planUsage.value = null
     }
 
     /** Frames whose application can move the unread badge. */
@@ -931,6 +946,7 @@ class Session(
                                 if (!payload.resumed) {
                                     hydrate()
                                     _state.update { it.resetCursor(payload.cursor) }
+                                    scope.launch { refreshPlanUsage(false) }
                                 }
                                 _status.value = Status.Live
                                 promoteWorkingRoute()
@@ -1064,18 +1080,7 @@ class Session(
         // An older harness omits the flag and every engine reads as
         // non-steering, which is the conservative wording.
         scope.launch {
-            val ids = try {
-                instancesFn(activeClient)
-                    .filter { it.capabilities?.queueing == true }
-                    .map { it.instanceId }
-                    .toSet()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                emptySet()
-            }
-            if (client !== activeClient || _connection.value?.id != connectionId) return@launch
-            _steeringInstanceIds.value = ids
+            refreshModelInstances(forceRefresh = true)
         }
     }
 
@@ -2607,14 +2612,85 @@ class Session(
      * The model catalog lives on the paired computer because availability
      * depends on which engines are installed and signed in there.
      */
-    suspend fun modelInstances(): List<Instance> {
-        val activeClient = client ?: return emptyList()
+    suspend fun modelInstances(forceRefresh: Boolean = false): List<Instance> {
+        if (!forceRefresh && _modelInstancesLoaded.value) return _modelInstances.value
+        val activeClient = client ?: return _modelInstances.value
+        val connectionId = _connection.value?.id
         return try {
-            activeClient.instances()
+            val fetched = instancesFn(activeClient)
+            currentCoroutineContext().ensureActive()
+            if (client === activeClient && _connection.value?.id == connectionId) {
+                _modelInstances.value = fetched
+                _modelInstancesLoaded.value = true
+                _steeringInstanceIds.value = fetched
+                    .filter { it.capabilities?.queueing == true }
+                    .map { it.instanceId }
+                    .toSet()
+            }
+            fetched
         } catch (error: Throwable) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             _actionError.value = error.message
-            emptyList()
+            _modelInstances.value
+        }
+    }
+
+    suspend fun refreshModelInstances(forceRefresh: Boolean = true): List<Instance> {
+        if (!forceRefresh && _modelInstancesLoaded.value) return _modelInstances.value
+        val activeClient = client ?: return _modelInstances.value
+        val connectionId = _connection.value?.id
+        return try {
+            val fetched = instancesFn(activeClient)
+            currentCoroutineContext().ensureActive()
+            if (client === activeClient && _connection.value?.id == connectionId) {
+                _modelInstances.value = fetched
+                _modelInstancesLoaded.value = true
+                _steeringInstanceIds.value = fetched
+                    .filter { it.capabilities?.queueing == true }
+                    .map { it.instanceId }
+                    .toSet()
+            }
+            fetched
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            _modelInstances.value
+        }
+    }
+
+    suspend fun refreshPlanUsage(refresh: Boolean = false): PlanUsageReport? {
+        val activeClient = client ?: return _planUsage.value
+        val connectionId = _connection.value?.id
+        return try {
+            val report = activeClient.planUsage(refresh)
+            currentCoroutineContext().ensureActive()
+            if (report != null && client === activeClient && _connection.value?.id == connectionId) {
+                _planUsage.value = report
+            }
+            report ?: _planUsage.value
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            _planUsage.value
+        }
+    }
+
+    suspend fun fetchThreadJob(threadId: String, since: Double? = null): JobGraph? {
+        val activeClient = client ?: return null
+        return try {
+            activeClient.threadJob(threadId, since)
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            null
+        }
+    }
+
+    suspend fun fetchExchangeMessages(threadId: String, limit: Int = 60): Result<List<Message>> {
+        val activeClient = client
+            ?: return Result.failure(IllegalStateException("Not connected"))
+        return try {
+            Result.success(activeClient.messages(threadId, limit = limit).messages)
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            Result.failure(error)
         }
     }
 

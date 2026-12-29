@@ -20,9 +20,15 @@ data class WorkingStep(
 data class WorkingDetails(
     val steps: List<WorkingStep>,
     val tailLines: List<String>,
+    val totalStepCount: Int = steps.size,
+    val inputSummary: String? = null,
+    val outcomeSummary: String? = null,
 )
 
 object WorkingSteps {
+    private const val MAX_INPUT_SUMMARY_CHARS = 240
+    private const val MAX_OUTCOME_SUMMARY_CHARS = 600
+
     fun build(
         rawTranscript: List<Message>,
         runtimeStatus: ThreadRuntimeStatus?,
@@ -38,15 +44,31 @@ object WorkingSteps {
             rawTranscript
         }
 
+        val inputSummary = if (lastUserIndex >= 0) {
+            clipSummary(rawTranscript[lastUserIndex].text, MAX_INPUT_SUMMARY_CHARS)
+        } else {
+            null
+        }
+
         val steps = mutableListOf<WorkingStep>()
-        val knownItemIds = mutableSetOf<String>()
+        val stepIndexByItemId = mutableMapOf<String, Int>()
 
         currentTurn.forEach { msg ->
             val tool = msg.tool
             if (msg.kind == Message.Kind.ACTIVITY && msg.comm == null && tool != null && tool.rescue != true) {
                 val itemId = tool.itemId?.trim()?.takeIf { it.isNotEmpty() }
-                if (itemId != null) knownItemIds += itemId
-                steps += mapToolActivity(msg.id, tool, isJa)
+                val mapped = mapToolActivity(msg.id, tool, isJa)
+                if (itemId != null) {
+                    val existingIndex = stepIndexByItemId[itemId]
+                    if (existingIndex != null) {
+                        steps[existingIndex] = mapped
+                    } else {
+                        stepIndexByItemId[itemId] = steps.size
+                        steps += mapped
+                    }
+                } else {
+                    steps += mapped
+                }
             }
         }
 
@@ -57,7 +79,7 @@ object WorkingSteps {
                 !runtimeStatus.target.isNullOrBlank() ||
                 !runtimeStatus.file.isNullOrBlank()
             val shouldAppendLive = when {
-                liveItemId != null -> liveItemId !in knownItemIds && hasLiveContent
+                liveItemId != null -> liveItemId !in stepIndexByItemId && hasLiveContent
                 else -> hasLiveContent && steps.none { it.state == WorkingStepState.RUNNING }
             }
             if (shouldAppendLive) {
@@ -86,6 +108,11 @@ object WorkingSteps {
             }
         }
 
+        val outcomeSummary = currentTurn
+            .lastOrNull { it.role == Message.Role.BOT && it.kind == Message.Kind.TEXT && !it.text.isNullOrBlank() }
+            ?.let { clipSummary(it.text, MAX_OUTCOME_SUMMARY_CHARS) }
+
+        val totalStepCount = steps.size
         val cappedSteps = if (maxSteps > 0) steps.takeLast(maxSteps) else emptyList()
         val tailLines = runtimeStatus?.tailLines.orEmpty()
             .map { it.trimEnd() }
@@ -94,6 +121,9 @@ object WorkingSteps {
         return WorkingDetails(
             steps = cappedSteps,
             tailLines = tailLines,
+            totalStepCount = totalStepCount,
+            inputSummary = inputSummary,
+            outcomeSummary = outcomeSummary,
         )
     }
 
@@ -575,5 +605,17 @@ object WorkingSteps {
         val trimmed = path.trim().trimEnd('/', '\\')
         val idx = maxOf(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
         return if (idx >= 0 && idx + 1 < trimmed.length) trimmed.substring(idx + 1) else trimmed
+    }
+
+    private fun clipSummary(raw: String?, maxChars: Int): String? {
+        val normalized = raw
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return if (normalized.length > maxChars) {
+            normalized.take(maxChars).trimEnd() + "…"
+        } else {
+            normalized
+        }
     }
 }

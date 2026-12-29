@@ -24,8 +24,12 @@ import com.openmausbot.companion.core.ModelCatalog
 import com.openmausbot.companion.core.ModelOption
 import com.openmausbot.companion.core.ModelSelection
 import com.openmausbot.companion.core.ModelVariant
+import com.openmausbot.companion.core.PlanUsageProvider
+import com.openmausbot.companion.core.PlanUsageReport
+import com.openmausbot.companion.core.PlanUsageSlot
 import com.openmausbot.companion.core.ProviderSnapshot
 import com.openmausbot.companion.storage.AppLanguage
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -72,7 +76,7 @@ class ModelPickerRenderTest {
     }
 
     @Test
-    fun `the picker lists full model ids without provider badges`() {
+    fun `the picker lists full model ids with provider header`() {
         compose.setContent {
             CompanionTheme(darkTheme = false) {
                 ModelPickerBody(
@@ -87,6 +91,7 @@ class ModelPickerRenderTest {
                 )
             }
         }
+        compose.onNodeWithTag("model-picker-header-deepseek").assertIsDisplayed()
         compose.onNodeWithText("DeepSeek").assertIsDisplayed()
         compose.onNode(
             hasText("deepseek/deepseek-v4.1") and hasAnyAncestor(hasTestTag("model-picker-list")),
@@ -97,8 +102,75 @@ class ModelPickerRenderTest {
         // The alias is not what the row shows while a picker is open.
         assertTrue(compose.onAllNodesWithText("DeepSeek V4.1").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("DeepSeek R2").fetchSemanticsNodes().isEmpty())
-        // No provider badge (its fallback initial is a standalone "D") in the header or rows.
-        assertTrue(compose.onAllNodesWithText("D").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `shows provider usage bars remaining percentages and reset hint when planUsage is provided`() {
+        val resetInstant = Instant.parse("2026-12-30T15:30:00Z")
+        val codex = Instance(
+            instanceId = "codex",
+            driverKind = "codex",
+            displayName = "Codex",
+            snapshot = ProviderSnapshot(state = "available"),
+            models = ModelCatalog(
+                defaultModel = "gpt-5",
+                options = listOf(ModelOption("gpt-5", "GPT-5")),
+            ),
+        )
+        val usage = PlanUsageReport(
+            providers = listOf(
+                PlanUsageProvider(
+                    id = "codex",
+                    name = "Codex",
+                    driver = "codex",
+                    ok = true,
+                    fiveHour = PlanUsageSlot(
+                        available = true,
+                        usedPercent = 28.0,
+                        remainingPercent = 72.0,
+                        resetsAt = resetInstant.toString(),
+                    ),
+                    weekly = PlanUsageSlot(
+                        available = true,
+                        usedPercent = 85.0,
+                        remainingPercent = 15.0,
+                    ),
+                ),
+            ),
+        )
+        val expectedReset = formatUsageResetHint(resetInstant.toString(), isJa = true)!!
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                ModelPickerBody(
+                    botBusy = false,
+                    savedSelection = ModelSelection("codex", "gpt-5"),
+                    instances = listOf(codex),
+                    modelsLoaded = true,
+                    isJa = true,
+                    strings = AppStrings.forLanguage(AppLanguage.JA),
+                    onSelect = { _, _ -> },
+                    onDismiss = {},
+                    planUsage = usage,
+                )
+            }
+        }
+        compose.onNodeWithTag("model-picker-current-usage").assertIsDisplayed()
+        compose.onNodeWithTag("model-picker-usage-codex").assertIsDisplayed()
+        compose.onNode(
+            hasText("5時間枠") and hasAnyAncestor(hasTestTag("model-picker-current-usage")),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasText("残 72%") and hasAnyAncestor(hasTestTag("model-picker-current-usage")),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasText(expectedReset) and hasAnyAncestor(hasTestTag("model-picker-current-usage")),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasText("週間枠") and hasAnyAncestor(hasTestTag("model-picker-usage-codex")),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasText("残 15%") and hasAnyAncestor(hasTestTag("model-picker-usage-codex")),
+        ).assertIsDisplayed()
     }
 
     @Test
@@ -118,8 +190,27 @@ class ModelPickerRenderTest {
         }
         compose.onNodeWithText("deepseek-v4.1").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("deepseek/deepseek-v4.1").fetchSemanticsNodes().isEmpty())
-        // The badge initial for "deepseek" stays on the pill.
-        compose.onNodeWithText("D").assertIsDisplayed()
+        // DeepSeek now renders ic_provider_deepseek.xml instead of the fallback "D" initial.
+        assertTrue(compose.onAllNodesWithText("D").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `the chat header pill shows fallback initial for an unknown provider`() {
+        val scene = WiringScene(language = AppLanguage.EN)
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides scene.environment) {
+                CompanionTheme(darkTheme = false) {
+                    ModelPickerPill(
+                        bot = bot().copy(
+                            modelSelection = ModelSelection("unknown-provider", "unknown/model-x"),
+                        ),
+                        onClick = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("model-x").assertIsDisplayed()
+        compose.onNodeWithText("U").assertIsDisplayed()
     }
 
     @Test

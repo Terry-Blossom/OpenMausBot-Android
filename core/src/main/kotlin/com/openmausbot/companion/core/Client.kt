@@ -1209,6 +1209,34 @@ class CompanionClient(
     suspend fun threadEvents(threadId: String, limit: Int = 400): ThreadEventsResponse =
         send(makeRequest("GET", "/api/threads/${segment(threadId)}/events", listOf("limit" to limit.toString())))
 
+    suspend fun threadJob(threadId: String, since: Double? = null): JobGraph? {
+        val query = buildList {
+            if (since != null && since.isFinite()) {
+                val formatted = if (since % 1.0 == 0.0) since.toLong().toString() else since.toString()
+                add("since" to formatted)
+            }
+        }
+        return try {
+            send<JobGraph>(makeRequest("GET", "/api/threads/${segment(threadId)}/job", query))
+        } catch (error: APIError.Status) {
+            if (error.isUnavailableRoute()) null else throw error
+        }
+    }
+
+    suspend fun planUsage(refresh: Boolean = false): PlanUsageReport? {
+        val query = if (refresh) listOf("refresh" to "1") else emptyList()
+        return try {
+            send<PlanUsageReport>(makeRequest("GET", "/api/plan-usage", query))
+        } catch (error: APIError.Status) {
+            if (error.isUnavailableRoute()) null else throw error
+        }
+    }
+
+    private fun APIError.Status.isUnavailableRoute(): Boolean =
+        code == 404 || code == 405 ||
+            serverMessage?.contains("no route", ignoreCase = true) == true ||
+            message?.contains("no route", ignoreCase = true) == true
+
     suspend fun botLibrary(botId: String): BotLibraryResponse =
         send(makeRequest("GET", "/api/bots/${segment(botId)}/library"))
 
