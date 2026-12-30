@@ -9,12 +9,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.storage.AppLanguage
+import com.openmausbot.companion.update.ApkInstaller
 import com.openmausbot.companion.update.AppUpdateChecker
 import com.openmausbot.companion.update.AppUpdater
 import com.openmausbot.companion.update.Checksum
 import com.openmausbot.companion.update.DownloadFailureReason
 import com.openmausbot.companion.update.DownloadOutcome
 import com.openmausbot.companion.update.InstallOutcome
+import com.openmausbot.companion.update.InstallStatusEvent
 import com.openmausbot.companion.update.ReleaseFixtures
 import com.openmausbot.companion.update.UpdateDownloader
 import com.openmausbot.companion.update.UpdateInstaller
@@ -216,6 +218,38 @@ class AppUpdateSectionTest {
         compose.onNodeWithText("再試行").assertIsDisplayed().performClick()
 
         assertEquals(listOf(UpdateAction.CHECK), actions)
+    }
+
+    @Test
+    fun `InstallLaunched shows reopen and release buttons and transitions to InstallFailed on status error`() {
+        val downloader = FakeDownloader()
+        val installer = FakeInstaller(InstallOutcome.Launched, InstallOutcome.Launched)
+        val updater = updater(downloader, installer)
+
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                AppUpdateSection(
+                    versionName = "0.11.30",
+                    isJa = true,
+                    updaterFactory = { _, _ -> updater },
+                )
+            }
+        }
+
+        compose.onNodeWithText("アップデートを確認").performClick()
+        compose.waitUntil(5_000) { hasText("v0.11.31 が利用可能") }
+        compose.onNodeWithText("アップデート").performClick()
+        compose.waitUntil(5_000) { hasText("インストール画面を開きました") }
+
+        compose.onNodeWithText("リリースを開く").assertIsDisplayed()
+        compose.onNodeWithText("インストーラーをもう一度開く").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { installer.calls == 2 }
+        compose.waitForIdle()
+
+        ApkInstaller.emitStatus(InstallStatusEvent.Failed("STATUS_FAILURE_ABORTED: cancelled"))
+        compose.waitUntil(5_000) { hasText("インストーラーを開けませんでした") }
+        compose.onNodeWithText("インストーラーを開けませんでした").assertIsDisplayed()
+        compose.onNodeWithText("再試行").assertIsDisplayed()
     }
 
     @Test

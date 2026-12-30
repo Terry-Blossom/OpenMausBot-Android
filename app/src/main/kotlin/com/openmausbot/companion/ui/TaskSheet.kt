@@ -1,8 +1,10 @@
 package com.openmausbot.companion.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +29,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +65,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +84,8 @@ import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.isArchived
 import com.openmausbot.companion.core.isClosed
 import com.openmausbot.companion.core.isSnoozed
+import com.openmausbot.companion.core.isWaitingOnTeammate
+import com.openmausbot.companion.core.isWorking
 import com.openmausbot.companion.core.target
 import kotlinx.coroutines.launch
 
@@ -349,14 +355,24 @@ fun TaskSheet(
                             .takeIf { it.tasks.isNotEmpty() }
                     }
                     val workingCount = workingGroups.sumOf { it.tasks.size }
+                    val unreadGroups = groups.mapNotNull { group ->
+                        group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread == true })
+                            .takeIf { it.tasks.isNotEmpty() }
+                    }
+                    val unreadCount = unreadGroups.sumOf { it.tasks.size }
                     val doneGroups = groups.mapNotNull { group ->
-                        group.copy(tasks = group.tasks.filterNot(TaskRules::isWorking))
+                        group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread != true })
                             .takeIf { it.tasks.isNotEmpty() }
                     }
                     val doneCount = doneGroups.sumOf { it.tasks.size }
-                    val openSections = if (workingCount > 0) {
+                    val openSections = if (workingCount > 0 || unreadCount > 0) {
                         buildList {
-                            add("working" to workingGroups)
+                            if (workingCount > 0) {
+                                add("working" to workingGroups)
+                            }
+                            if (unreadCount > 0) {
+                                add("unread" to unreadGroups)
+                            }
                             if (doneCount > 0) {
                                 add("done" to doneGroups)
                             }
@@ -385,6 +401,34 @@ fun TaskSheet(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = AppColors.status.success,
+                                    )
+                                }
+                            }
+                        } else if (sectionKey == "unread") {
+                            item(key = "section-header-unread") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 20.dp,
+                                            end = 20.dp,
+                                            top = if (workingCount > 0) 12.dp else 4.dp,
+                                            bottom = 4.dp,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                    Text(
+                                        text = if (isJa) "未読 ($unreadCount)" else "Unread ($unreadCount)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                             }
@@ -749,61 +793,46 @@ private fun TaskSheetTabPill(
 }
 
 @Composable
-private fun TaskRow(
+internal fun ThreadPopupRow(
     task: BotTask,
-    chat: Chat,
-    enabled: Boolean,
+    selected: Boolean,
     now: Long,
     queued: Boolean,
-    onSwitch: () -> Unit,
-    onRename: () -> Unit,
-    onSnooze: (() -> Unit)?,
-    onDelete: () -> Unit,
-    onArchive: ((BotTask) -> Unit)? = null,
-    onPin: (BotTask) -> Unit,
+    isJa: Boolean,
+    rowTag: String,
+    spinnerTag: String,
+    interactionModifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
     showCompletionBadge: Boolean = false,
-    allowSelectCurrent: Boolean = false,
 ) {
-    val strings = LocalAppStrings.current
-    val isJa = strings.isJa
-    val current = TaskRules.isCurrent(task, chat)
-    val canSwitch = enabled && (
-        if (allowSelectCurrent) {
-            TaskRules.tasks(chat).any { it.threadId == task.threadId }
-        } else {
-            TaskRules.canSwitch(task, chat)
-        }
-    )
-    val canRename = enabled && TaskRules.canRename(chat)
-    val canSnooze = enabled && !TaskRules.isWorking(task)
-    val canDelete = enabled && TaskRules.canDelete(task, chat)
-    val canArchive = enabled && TaskRules.canArchive(task, chat)
-    val taskTitle = TaskRules.title(task, isJa)
-    var menuExpanded by remember { mutableStateOf(false) }
+    val showWorkingSpinner = task.isWorking &&
+        task.activity != "waiting-on-you" &&
+        !task.isWaitingOnTeammate
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (current) MaterialTheme.colorScheme.surfaceContainerHigh
+                if (selected) MaterialTheme.colorScheme.surfaceContainerHigh
                 else Color.Transparent,
             )
-            .clickable(enabled = canSwitch, onClick = onSwitch)
+            .testTag(rowTag)
+            .then(interactionModifier)
             .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
-            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         BotThreadRow(
             task = task,
-            selected = current,
+            selected = selected,
             modifier = Modifier.weight(1f),
             now = now,
             queued = queued,
             isJa = isJa,
             hideArchivedByline = showCompletionBadge,
+            showWorkingInline = false,
         )
 
         if (showCompletionBadge) {
@@ -830,27 +859,90 @@ private fun TaskRow(
             }
         }
 
-        Box {
-            IconButton(
-                onClick = { menuExpanded = true },
-                enabled = enabled,
-                modifier = Modifier.size(MIN_TOUCH_TARGET),
+        if (showWorkingSpinner) {
+            Box(
+                modifier = Modifier.size(28.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Filled.MoreVert,
-                    contentDescription = if (isJa) "「$taskTitle」の操作" else "More options for $taskTitle",
-                    tint = if (enabled) secondaryTint else secondaryTint.copy(alpha = 0.4f),
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .testTag(spinnerTag),
+                    strokeWidth = 2.dp,
+                    color = AppColors.status.success,
                 )
             }
+        }
+    }
+}
 
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                shape = RoundedCornerShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 0.dp,
-                border = BorderStroke(Dp.Hairline, AppColors.status.hairline),
-            ) {
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TaskRow(
+    task: BotTask,
+    chat: Chat,
+    enabled: Boolean,
+    now: Long,
+    queued: Boolean,
+    onSwitch: () -> Unit,
+    onRename: () -> Unit,
+    onSnooze: (() -> Unit)?,
+    onDelete: () -> Unit,
+    onArchive: ((BotTask) -> Unit)? = null,
+    onPin: (BotTask) -> Unit,
+    showCompletionBadge: Boolean = false,
+    allowSelectCurrent: Boolean = false,
+) {
+    val strings = LocalAppStrings.current
+    val isJa = strings.isJa
+    val haptic = LocalHapticFeedback.current
+    val current = TaskRules.isCurrent(task, chat)
+    val canSwitch = enabled && (
+        if (allowSelectCurrent) {
+            TaskRules.tasks(chat).any { it.threadId == task.threadId }
+        } else {
+            TaskRules.canSwitch(task, chat)
+        }
+    )
+    val canRename = enabled && TaskRules.canRename(chat)
+    val canSnooze = enabled && !TaskRules.isWorking(task)
+    val canDelete = enabled && TaskRules.canDelete(task, chat)
+    val canArchive = enabled && TaskRules.canArchive(task, chat)
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+    ) {
+        ThreadPopupRow(
+            task = task,
+            selected = current,
+            now = now,
+            queued = queued,
+            isJa = isJa,
+            rowTag = "task-row.${task.threadId}",
+            spinnerTag = "task-row-spinner.${task.threadId}",
+            showCompletionBadge = showCompletionBadge,
+            interactionModifier = Modifier.combinedClickable(
+                enabled = enabled,
+                onClick = { if (canSwitch) onSwitch() },
+                onLongClickLabel = if (isJa) "操作を表示" else "Show options",
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    menuExpanded = true
+                },
+            ),
+        )
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            shape = RoundedCornerShape(12.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            border = BorderStroke(Dp.Hairline, AppColors.status.hairline),
+        ) {
                 val pinLabel = if (task.pinned == true) {
                     if (isJa) "ピン留めを解除" else strings.unpin
                 } else {
@@ -989,7 +1081,6 @@ private fun TaskRow(
                         onDelete()
                     },
                 )
-            }
         }
     }
 }

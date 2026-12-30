@@ -297,6 +297,61 @@ class TaskRulesTest {
     }
 
     @Test
+    fun `shouldOpenThreadPopup requires more than one open thread and at least one completed thread`() {
+        val closer = ThreadCloser(botId = "pm", name = "Parker", at = 9.0)
+
+        // Single Main thread only -> false
+        assertFalse(TaskRules.shouldOpenThreadPopup(bot(listOf(task("main", "Main")), current = "main")))
+
+        // Main + open2 (no completed) -> false
+        assertFalse(
+            TaskRules.shouldOpenThreadPopup(
+                bot(listOf(task("main", "Main"), task("open2", "Second")), current = "main"),
+            ),
+        )
+
+        // Main + closed/archived only (1 open thread) -> false
+        assertFalse(
+            TaskRules.shouldOpenThreadPopup(
+                bot(
+                    listOf(
+                        task("main", "Main"),
+                        task("closed-1", "Closed").copy(closedBy = closer),
+                        task("archived-1", "Archived").copy(archivedAt = 1.0),
+                    ),
+                    current = "main",
+                ),
+            ),
+        )
+
+        // Main + open2 + closed/archived -> true
+        assertTrue(
+            TaskRules.shouldOpenThreadPopup(
+                bot(
+                    listOf(
+                        task("main", "Main"),
+                        task("open2", "Second"),
+                        task("closed-1", "Closed").copy(closedBy = closer),
+                    ),
+                    current = "main",
+                ),
+            ),
+        )
+        assertTrue(
+            TaskRules.shouldOpenThreadPopup(
+                bot(
+                    listOf(
+                        task("main", "Main"),
+                        task("open2", "Second"),
+                        task("archived-1", "Archived").copy(archivedAt = 1.0),
+                    ),
+                    current = "main",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `room tasks use the same navigation rules as bot tasks`() {
         val tasks = listOf(task("t1"), task("t2"))
         val room = Chat.RoomChat(room().copy(threadId = "t1", tasks = tasks))

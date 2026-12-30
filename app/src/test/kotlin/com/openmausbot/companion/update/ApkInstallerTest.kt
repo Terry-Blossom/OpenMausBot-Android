@@ -1,8 +1,10 @@
 package com.openmausbot.companion.update
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.net.Uri
@@ -15,8 +17,13 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -262,5 +269,119 @@ class ApkInstallerTest {
         assertTrue(ApkInstaller.verifyPackageInfo(pkg, wrongPkgArchive, matchingInstalled, sdkInt = 27)!!.contains("package name"))
         assertTrue(ApkInstaller.verifyPackageInfo(pkg, wrongCertArchive, matchingInstalled, sdkInt = 27)!!.contains("signature"))
         assertTrue(ApkInstaller.verifyPackageInfo(pkg, matchingArchive, null, sdkInt = 27)!!.contains("certificate"))
+    }
+
+    @Test
+    fun `when launchSessionInstaller succeeds it does not fall back to ACTION_VIEW`() {
+        var sessionCalled = false
+        var viewCalled = false
+        val uri = Uri.parse("content://${app.packageName}.updates/updates/${ReleaseFixtures.APK_NAME}")
+        val installer = ApkInstaller(
+            app,
+            canInstallPackages = { true },
+            launchInstaller = { viewCalled = true },
+            uriFor = { uri },
+            verifyApk = { null },
+            launchSessionInstaller = { sessionCalled = true },
+        )
+
+        val outcome = installer.install(apkFile())
+
+        assertEquals(InstallOutcome.Launched, outcome)
+        assertTrue(sessionCalled)
+        assertFalse(viewCalled)
+        assertNull(shadowOf(app).peekNextStartedActivity())
+    }
+
+    @Test
+    fun `when launchSessionInstaller throws it falls back cleanly to ACTION_VIEW with ClipData`() {
+        var sessionCalled = false
+        val uri = Uri.parse("content://${app.packageName}.updates/updates/${ReleaseFixtures.APK_NAME}")
+        val installer = ApkInstaller(
+            app,
+            canInstallPackages = { true },
+            uriFor = { uri },
+            verifyApk = { null },
+            launchSessionInstaller = {
+                sessionCalled = true
+                throw IllegalStateException("session rejected")
+            },
+        )
+
+        val outcome = installer.install(apkFile())
+
+        assertEquals(InstallOutcome.Launched, outcome)
+        assertTrue(sessionCalled)
+        val intent = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(ApkInstaller.APK_MIME_TYPE, intent.type)
+        assertEquals(uri, intent.data)
+        assertEquals(uri, intent.clipData?.getItemAt(0)?.uri)
+        assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    }
+
+    @Test
+    fun `the manifest registers ApkInstallStatusReceiver as non-exported`() {
+        val component = android.content.ComponentName(app, ApkInstallStatusReceiver::class.java)
+        val receiverInfo = app.packageManager.getReceiverInfo(component, 0)
+        assertFalse(receiverInfo.exported, "ApkInstallStatusReceiver must not be exported")
+    }
+
+    @Test
+    fun `ApkInstallStatusReceiver launches confirmation intent via foreground activity when present`() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        ApkInstaller.setForegroundActivity(activity)
+        try {
+            val confirmIntent = Intent("com.android.packageinstaller.CONFIRM")
+            val broadcast = Intent(app, ApkInstallStatusReceiver::class.java).apply {
+                action = ApkInstaller.ACTION_INSTALL_STATUS
+                putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+                putExtra(Intent.EXTRA_INTENT, confirmIntent)
+            }
+
+            ApkInstallStatusReceiver().onReceive(app, broadcast)
+
+            val startedByActivity = shadowOf(activity).nextStartedActivity
+            assertNotNull(startedByActivity)
+            assertEquals("com.android.packageinstaller.CONFIRM", startedByActivity.action)
+            assertNull(shadowOf(app).peekNextStartedActivity())
+        } finally {
+            ApkInstaller.clearForegroundActivity(activity)
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `ApkInstallStatusReceiver falls back to context with NEW_TASK when no foreground activity is set`() {
+        val confirmIntent = Intent("com.android.packageinstaller.CONFIRM")
+        val broadcast = Intent(app, ApkInstallStatusReceiver::class.java).apply {
+            action = ApkInstaller.ACTION_INSTALL_STATUS
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+            putExtra(Intent.EXTRA_INTENT, confirmIntent)
+        }
+
+        ApkInstallStatusReceiver().onReceive(app, broadcast)
+
+        val startedByContext = shadowOf(app).nextStartedActivity
+        assertNotNull(startedByContext)
+        assertEquals("com.android.packageinstaller.CONFIRM", startedByContext.action)
+        assertTrue(startedByContext.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
+
+    @Test
+    fun `ApkInstallStatusReceiver emits InstallStatusEvent Failed on STATUS_FAILURE_INVALID`() = runTest {
+        val deferred = async(start = CoroutineStart.UNDISPATCHED) { ApkInstaller.statusEvents.first() }
+
+        val broadcast = Intent(app, ApkInstallStatusReceiver::class.java).apply {
+            action = ApkInstaller.ACTION_INSTALL_STATUS
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_INVALID)
+            putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "bad archive")
+        }
+        ApkInstallStatusReceiver().onReceive(app, broadcast)
+
+        val event = assertIs<InstallStatusEvent.Failed>(deferred.await())
+        assertTrue(event.message.contains("STATUS_FAILURE_INVALID"))
+        assertTrue(event.message.contains("bad archive"))
     }
 }

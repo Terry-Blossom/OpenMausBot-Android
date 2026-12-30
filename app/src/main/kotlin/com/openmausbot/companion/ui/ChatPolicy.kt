@@ -627,7 +627,7 @@ object MessageActions {
 }
 
 /** The message the composer will quote. [snippet] is already collapsed. */
-data class ReplyTarget(val messageId: String, val snippet: String)
+data class ReplyTarget(val messageId: String, val snippet: String, val rawText: String = snippet)
 
 /**
  * The quote prefixed to an outgoing chat message. Pure: the composer calls

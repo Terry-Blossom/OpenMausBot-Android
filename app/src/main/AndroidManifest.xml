@@ -270,6 +270,15 @@
         </receiver>
 
         <!--
+          Receives PackageInstaller.Session commit status callbacks for in-app
+          APK updates. Non-exported so only this app and the system installer
+          may deliver status broadcasts.
+        -->
+        <receiver
+            android:name=".update.ApkInstallStatusReceiver"
+            android:exported="false" />
+
+        <!--
           Share sheet hand-off for exported transcripts. Not exported, no
           granted URI permissions by default: each share grants read access to
           one file for one Intent, and only for the receiving app.

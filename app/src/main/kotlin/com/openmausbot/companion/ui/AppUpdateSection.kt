@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,7 @@ import com.openmausbot.companion.update.AppUpdater
 import com.openmausbot.companion.update.DownloadOutcome
 import com.openmausbot.companion.update.GitHubReleaseApi
 import com.openmausbot.companion.update.InstallOutcome
+import com.openmausbot.companion.update.InstallStatusEvent
 import com.openmausbot.companion.update.UpdateCheckResult
 import com.openmausbot.companion.update.UpdateInstaller
 import kotlin.math.roundToInt
@@ -170,6 +172,10 @@ internal object UpdateUiPolicy {
             } else {
                 "Finish installing from the screen that just opened."
             },
+            primaryLabel = if (isJa) "インストーラーをもう一度開く" else "Open installer again",
+            primaryAction = UpdateAction.INSTALL,
+            secondaryLabel = releaseLinkLabel(state.release, isJa),
+            secondaryAction = releaseLinkAction(state.release),
         )
 
         is UpdateUiState.CheckFailed -> UpdateUiCopy(
@@ -254,7 +260,7 @@ internal fun AppUpdateSection(
     isJa: Boolean,
     modifier: Modifier = Modifier,
     updaterFactory: (Context, String) -> AppUpdater = defaultUpdaterFactory,
-    installerFactory: (Context) -> UpdateInstaller = { ApkInstaller(it) },
+    installerFactory: (Context) -> UpdateInstaller = { ApkInstaller.create(it) },
 ) {
     val context = LocalContext.current
     val launchContext = remember(context) { context.findActivity() ?: context }
@@ -310,6 +316,18 @@ internal fun AppUpdateSection(
 
     val latestRunInstall by rememberUpdatedState<(AppRelease) -> Unit> { release ->
         runInstall(release)
+    }
+    val launchedRelease = (state as? UpdateUiState.InstallLaunched)?.release
+    LaunchedEffect(launchedRelease) {
+        if (launchedRelease == null) return@LaunchedEffect
+        ApkInstaller.statusEvents.collect { event ->
+            if (event is InstallStatusEvent.Failed) {
+                val current = state
+                if (current is UpdateUiState.InstallLaunched && current.release == launchedRelease) {
+                    state = UpdateUiState.InstallFailed(current.release, event.message)
+                }
+            }
+        }
     }
     val permissionRelease = (state as? UpdateUiState.PermissionRequired)?.release
     DisposableEffect(lifecycleOwner, permissionRelease, context) {
@@ -384,11 +402,13 @@ internal fun AppUpdateSection(
                 }
                 UpdateAction.INSTALL -> when (val current = state) {
                     is UpdateUiState.PermissionRequired -> runInstall(current.release)
+                    is UpdateUiState.InstallLaunched -> runInstall(current.release)
                     is UpdateUiState.InstallFailed -> runInstall(current.release)
                     else -> Unit
                 }
                 UpdateAction.OPEN_RELEASE -> when (val current = state) {
                     is UpdateUiState.UpdateAvailable -> openReleasePage(context, current.release.htmlUrl)
+                    is UpdateUiState.InstallLaunched -> openReleasePage(context, current.release.htmlUrl)
                     is UpdateUiState.DownloadFailed -> openReleasePage(context, current.release.htmlUrl)
                     else -> Unit
                 }

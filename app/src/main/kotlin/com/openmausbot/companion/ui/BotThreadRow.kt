@@ -53,10 +53,15 @@ internal fun BotThreadRow(
     queued: Boolean = false,
     isJa: Boolean = false,
     hideArchivedByline: Boolean = false,
+    showWorkingInline: Boolean = true,
 ) {
     val runtime = task.runtimeLabel(queued, isJa)
     val snoozed = task.isSnoozed(now)
     val dimmed = (task.isClosed || task.isArchived || snoozed) && runtime == null && task.unread != true
+    val isActivelyWorking = task.isWorking &&
+        task.activity != "waiting-on-you" &&
+        !task.isWaitingOnTeammate
+    val visibleRuntime = runtime.takeUnless { !showWorkingInline && isActivelyWorking }
     val foldedState = when {
         task.isClosed -> if (isJa) "終了" else "Closed"
         task.isArchived -> if (isJa) "アーカイブ" else "Archived"
@@ -88,15 +93,13 @@ internal fun BotThreadRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (runtime != null || task.unread == true) {
-                val showWorkingSpinner = task.isWorking &&
-                    task.activity != "waiting-on-you" &&
-                    !task.isWaitingOnTeammate
+            if (visibleRuntime != null || task.unread == true) {
+                val showWorkingSpinner = showWorkingInline && isActivelyWorking
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (runtime != null) {
+                    if (visibleRuntime != null) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -109,7 +112,7 @@ internal fun BotThreadRow(
                                 )
                             }
                             Text(
-                                text = runtime,
+                                text = visibleRuntime,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = when {
                                     task.activity == "waiting-on-you" -> MaterialTheme.colorScheme.error

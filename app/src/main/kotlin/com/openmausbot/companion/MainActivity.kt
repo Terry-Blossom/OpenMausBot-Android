@@ -35,6 +35,7 @@ import com.openmausbot.companion.ui.NotificationPermissionController
 import com.openmausbot.companion.ui.PermissionPreferences
 import com.openmausbot.companion.ui.PermissionRequests
 import com.openmausbot.companion.ui.PendingThreadNavigation
+import com.openmausbot.companion.update.ApkInstaller
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -231,12 +232,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ApkInstaller.setForegroundActivity(this)
         // Permissions can change while the app is in the background — a grant
         // made in Settings should take effect on return, not on next launch.
         app.permissions.refresh()
         camera.refresh()
         mic.refresh()
         notifications.refresh()
+    }
+
+    override fun onStop() {
+        ApkInstaller.clearForegroundActivity(this)
+        super.onStop()
     }
 
     override fun onDestroy() {

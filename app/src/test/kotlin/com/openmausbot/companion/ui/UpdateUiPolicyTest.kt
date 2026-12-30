@@ -156,12 +156,19 @@ class UpdateUiPolicyTest {
 
         val ja = UpdateUiPolicy.copy(state, true)
         assertEquals("インストール画面を開きました", ja.status)
-        assertNull(ja.primaryLabel)
-        assertNull(ja.secondaryLabel)
+        assertEquals("インストーラーをもう一度開く", ja.primaryLabel)
+        assertEquals(UpdateAction.INSTALL, ja.primaryAction)
+        assertEquals("リリースを開く", ja.secondaryLabel)
+        assertEquals(UpdateAction.OPEN_RELEASE, ja.secondaryAction)
         assertFalse(ja.isError)
 
         val en = UpdateUiPolicy.copy(state, false)
         assertEquals("Opened the installer", en.status)
+        assertEquals("Open installer again", en.primaryLabel)
+        assertEquals(UpdateAction.INSTALL, en.primaryAction)
+        assertEquals("Open release", en.secondaryLabel)
+        assertEquals(UpdateAction.OPEN_RELEASE, en.secondaryAction)
+        assertFalse(en.isError)
     }
 
     @Test

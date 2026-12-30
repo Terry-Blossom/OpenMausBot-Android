@@ -7,6 +7,7 @@ import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.demandsAttention
 import com.openmausbot.companion.core.isClosed
 import com.openmausbot.companion.core.isArchived
+import com.openmausbot.companion.core.isWorking
 import com.openmausbot.companion.core.localizedTitle
 import com.openmausbot.companion.core.listedThreads
 import com.openmausbot.companion.core.threadGroups
@@ -81,6 +82,15 @@ object TaskRules {
         queuedThreadIds: Set<String> = emptySet(),
     ): Boolean = splitBotThreads(bot, queuedThreadIds).completedTasks.isNotEmpty()
 
+    fun shouldOpenThreadPopup(
+        bot: Bot,
+        queuedThreadIds: Set<String> = emptySet(),
+    ): Boolean {
+        val split = splitBotThreads(bot, queuedThreadIds)
+        val openTasks = split.openGroups.flatMap { it.tasks }
+        return openTasks.size > 1 && split.completedTasks.isNotEmpty()
+    }
+
     /**
      * Filter navigation only; full task state still resolves run logs and approvals.
      * The sheet is the phone's only thread list, so threads a bot closed stay in
@@ -117,7 +127,7 @@ object TaskRules {
      * snooze presets ask the same question the desktop's disabled snooze
      * buttons ask (`isWorking` in `SidebarThreadRow.tsx`).
      */
-    fun isWorking(task: BotTask): Boolean = task.activity == "working" || task.busy == true
+    fun isWorking(task: BotTask): Boolean = task.isWorking
 
     fun tasks(chat: Chat): List<BotTask> = when (chat) {
         is Chat.BotChat -> tasks(chat.bot)

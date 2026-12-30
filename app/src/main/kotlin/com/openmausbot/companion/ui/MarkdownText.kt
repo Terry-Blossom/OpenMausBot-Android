@@ -461,6 +461,39 @@ private fun rememberLinkInlineContent(linkColor: Color): Map<String, InlineTextC
         )
     }
 
+private fun Set<InlineStyle>.toSpanStyle(): SpanStyle = SpanStyle(
+    fontWeight = if (InlineStyle.BOLD in this) FontWeight.Bold else null,
+    fontStyle = if (InlineStyle.ITALIC in this) FontStyle.Italic else null,
+    fontFamily = if (InlineStyle.CODE in this) FontFamily.Monospace else null,
+    textDecoration = if (InlineStyle.STRIKE in this) TextDecoration.LineThrough else null,
+)
+
+/**
+ * Non-interactive styled preview for compact surfaces such as the reply chip.
+ * Links are styled visibly without attaching [LinkAnnotation], so tapping the
+ * preview never opens a link and ellipsis works cleanly across spans.
+ */
+@Composable
+internal fun markdownPreviewText(source: String): AnnotatedString {
+    val linkColor = markdownLinkColor()
+    return remember(source, linkColor) {
+        buildAnnotatedString {
+            for (span in InlineMarkdown.previewSpans(source)) {
+                val baseStyle = span.styles.toSpanStyle()
+                val style = if (span.link?.isNotBlank() == true) {
+                    baseStyle.copy(
+                        color = linkColor,
+                        textDecoration = TextDecoration.Underline,
+                    )
+                } else {
+                    baseStyle
+                }
+                withStyle(style) { append(span.text) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun inline(text: String, tail: Boolean, muted: Color): AnnotatedString {
     val linkColor = markdownLinkColor()
@@ -471,12 +504,7 @@ private fun inline(text: String, tail: Boolean, muted: Color): AnnotatedString {
     return remember(text, tail, muted, linkColor) {
         buildAnnotatedString {
             for (span in InlineMarkdown.parse(text)) {
-                val style = SpanStyle(
-                    fontWeight = if (InlineStyle.BOLD in span.styles) FontWeight.Bold else null,
-                    fontStyle = if (InlineStyle.ITALIC in span.styles) FontStyle.Italic else null,
-                    fontFamily = if (InlineStyle.CODE in span.styles) FontFamily.Monospace else null,
-                    textDecoration = if (InlineStyle.STRIKE in span.styles) TextDecoration.LineThrough else null,
-                )
+                val style = span.styles.toSpanStyle()
                 // An empty destination is a legal link (`[x]()`), but there is
                 // nothing to open — render the label and leave it inert rather than
                 // handing the UriHandler a blank URI.

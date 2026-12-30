@@ -301,7 +301,7 @@ fun RosterScreen(navigator: CompanionNavigator) {
     val openChat: (Chat) -> Unit = { chat ->
         if (chat is Chat.BotChat) {
             val liveBot = state.bot(chat.bot.id) ?: chat.bot
-            if (TaskRules.hasCompletedThreads(liveBot, state.queuedThreadIds)) {
+            if (TaskRules.shouldOpenThreadPopup(liveBot, state.queuedThreadIds)) {
                 managingThreads = Chat.BotChat(liveBot)
             } else {
                 navigator.open(environment.chatPreferences.restoringThread(Chat.BotChat(liveBot), connection?.id))

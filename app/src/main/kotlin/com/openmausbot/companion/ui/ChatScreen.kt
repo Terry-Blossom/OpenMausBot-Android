@@ -36,15 +36,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -93,7 +89,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
@@ -371,7 +366,6 @@ private fun LoadedChat(
         }
     }
     var showingTasks by remember { mutableStateOf(false) }
-    var tabOverviewOpen by remember { mutableStateOf(false) }
     var creatingThread by remember(chatId) { mutableStateOf(false) }
     // Saveable: the profile form is a form, and a rotation must not throw away
     // what was typed into it — the sheet has to come back for that to matter.
@@ -558,6 +552,36 @@ private fun LoadedChat(
         preferredName = attachment.name,
         cacheResult = true,
     )
+
+    fun openScreenShot(message: Message, bytes: ByteArray) {
+        val (mimeType, ext) = sniffImageMimeType(bytes)
+        val downloaded = DownloadedFile(
+            filename = "screenshot-${message.id.take(12)}.$ext",
+            contentType = mimeType,
+            data = bytes,
+        )
+        val requestGeneration = filePreviews.beginRequest()
+        fileDownloadJob?.cancel()
+        fileOpenError = null
+        openingFileName = null
+        fileDownloadJob = scope.launch {
+            val item = try {
+                withContext(Dispatchers.IO) { filePreviews.store(downloaded, requestGeneration) }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                if (!filePreviews.isCurrent(requestGeneration)) return@launch
+                fileOpenError = if (isJa) {
+                    "スクリーンショットをプレビューできませんでした。"
+                } else {
+                    "The screenshot couldn't be previewed."
+                }
+                return@launch
+            } ?: return@launch
+            if (!filePreviews.isCurrent(requestGeneration)) return@launch
+            filePreview = item
+        }
+    }
 
     // A chip that opened a thread on this bot switches this screen in place,
     // the way a thread row does; one that opened a thread on a teammate pushes
@@ -1239,7 +1263,7 @@ private fun LoadedChat(
      */
     fun beginReply(message: Message) {
         val text = MessageActions.copyableText(message) ?: return
-        replyTarget = ReplyTarget(message.id, ReplyQuote.snippet(text))
+        replyTarget = ReplyTarget(message.id, ReplyQuote.snippet(text), rawText = text)
     }
 
     // Stable callbacks for every transcript row. A bound `::reference` is a new
@@ -1250,6 +1274,7 @@ private fun LoadedChat(
     val openAttachmentHandler = rememberUpdatedState<
         (DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit
         >(::openAttachment)
+    val openScreenShotHandler = rememberUpdatedState<(Message, ByteArray) -> Unit>(::openScreenShot)
     val openThreadHandler = rememberUpdatedState<(ThreadRef) -> Unit>(::openThread)
     val replyHandler = rememberUpdatedState<(Message) -> Unit>(::beginReply)
     val selectingHandler = rememberUpdatedState<(String?) -> Unit> { selectingMessageId = it }
@@ -1258,6 +1283,9 @@ private fun LoadedChat(
     }
     val onOpenAttachment: (DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit = remember {
         { attachment, msg, downloaded -> openAttachmentHandler.value(attachment, msg, downloaded) }
+    }
+    val onOpenScreenShot: (Message, ByteArray) -> Unit = remember {
+        { msg, bytes -> openScreenShotHandler.value(msg, bytes) }
     }
     val onOpenThread: (ThreadRef) -> Unit = remember {
         { ref -> openThreadHandler.value(ref) }
@@ -1405,14 +1433,13 @@ private fun LoadedChat(
         }
     }
 
-    BackHandler(enabled = tabOverviewOpen) { tabOverviewOpen = false }
-    BackHandler(enabled = !tabOverviewOpen && showingPlus) { showingPlus = false }
+    BackHandler(enabled = showingPlus) { showingPlus = false }
     // Back dismisses an open panel before it leaves the screen — the platform's
     // own gesture, applied to the HUD the way it already was to the + sheet.
     // Text selection is next, inside [goBack], still ahead of leaving the chat.
-    BackHandler(enabled = !tabOverviewOpen && !showingPlus && findOpen) { findOpen = false }
-    BackHandler(enabled = !tabOverviewOpen && !showingPlus && !findOpen && hudOpen) { closeHud() }
-    BackHandler(enabled = !tabOverviewOpen && !showingPlus && !findOpen && !hudOpen) { goBack() }
+    BackHandler(enabled = !showingPlus && findOpen) { findOpen = false }
+    BackHandler(enabled = !showingPlus && !findOpen && hudOpen) { closeHud() }
+    BackHandler(enabled = !showingPlus && !findOpen && !hudOpen) { goBack() }
 
     val botTabs: List<BotTask> = remember(bot, threadId, state.queuedThreadIds) {
         if (bot == null) emptyList()
@@ -1563,9 +1590,7 @@ private fun LoadedChat(
         CompositionLocalProvider(LocalChatContentMaxWidth provides contentMaxWidth) {
         Box(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (tabOverviewOpen) Modifier.blur(18.dp) else Modifier),
+            modifier = Modifier.fillMaxSize(),
         ) {
             Box(
                 modifier = Modifier
@@ -1642,6 +1667,7 @@ private fun LoadedChat(
                             .fillMaxSize(),
                     )
                 } else {
+                CompositionLocalProvider(LocalScreenShotOpener provides onOpenScreenShot) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -1758,6 +1784,7 @@ private fun LoadedChat(
                                         openLink = onOpenLink,
                                         openAttachment = onOpenAttachment,
                                         openThread = onOpenThread,
+                                        openScreenShot = onOpenScreenShot,
                                         selectingMessageId = selectingMessageId,
                                         onStartSelecting = onStartSelecting,
                                         onEndSelecting = onEndSelecting,
@@ -1832,6 +1859,7 @@ private fun LoadedChat(
                     }
                 }
                 }
+                }
 
                 ChatHeader(
                     chat = chat,
@@ -1849,21 +1877,19 @@ private fun LoadedChat(
                             pickingModelSheet = true
                         }
                     },
-                    // Tapping the pill opens a bot's thread switcher (a room has
-                    // no threads of its own, so its pill opens the + sheet);
-                    // long-pressing a bot's pill keeps its profile one gesture away.
+                    // Tapping the pill opens a bot's profile & settings (a room
+                    // has no profile, so its pill opens the + sheet);
+                    // long-pressing a bot's pill keeps its thread list one gesture away.
                     onOpenName = {
                         dictation.stop()
                         focusManager.clearFocus()
-                        if (bot != null) showingTasks = true else showingPlus = true
+                        if (bot != null) showingProfile = true else showingPlus = true
                     },
-                    onOpenProfile = {
+                    onOpenTasks = {
                         if (bot != null) {
-                            showingProfile = true
-                        } else {
                             dictation.stop()
                             focusManager.clearFocus()
-                            showingPlus = true
+                            showingTasks = true
                         }
                     },
                     modifier = Modifier
@@ -1922,7 +1948,11 @@ private fun LoadedChat(
                         mainThreadId = mainThreadId,
                         creating = creatingThread,
                         onSelectTab = { switchToTab(it) },
-                        onLongPressTab = { tabOverviewOpen = true },
+                        onLongPressTab = {
+                            dictation.stop()
+                            focusManager.clearFocus()
+                            showingTasks = true
+                        },
                         onCloseTab = { tab -> closeTab(tab) },
                         onNewTab = ::createNewTab,
                         modifier = Modifier
@@ -2088,8 +2118,7 @@ private fun LoadedChat(
                 autoFollow = autoFollow,
                 canScrollForward = listState.canScrollForward,
             ) &&
-            !showingPlus &&
-            !tabOverviewOpen
+            !showingPlus
         ) {
             ChromeButton(
                 icon = Icons.Filled.KeyboardArrowDown,
@@ -2122,27 +2151,6 @@ private fun LoadedChat(
                 onAction(it)
             },
         )
-
-        if (tabOverviewOpen && bot != null) {
-            val mainThreadId = bot.canonicalMainThreadId()
-            TabOverviewOverlay(
-                tabs = botTabs,
-                activeThreadId = threadId,
-                mainThreadId = mainThreadId,
-                state = state,
-                creating = creatingThread,
-                onSelectTab = { targetId ->
-                    tabOverviewOpen = false
-                    switchToTab(targetId)
-                },
-                onCloseTab = { tab -> closeTab(tab) },
-                onNewTab = {
-                    tabOverviewOpen = false
-                    createNewTab()
-                },
-                onDismiss = { tabOverviewOpen = false },
-            )
-        }
         }
         }
     }
@@ -2186,6 +2194,10 @@ private fun LoadedChat(
             },
             onShare = {
                 share(scope, environment, threadId, ShareFormat.MARKDOWN)
+            },
+            onSelectThread = { target ->
+                showingProfile = false
+                onSelectTask(Chat.BotChat(target).target)
             },
         )
     }
@@ -2396,7 +2408,7 @@ private fun ChatHeader(
     onBack: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenName: () -> Unit,
-    onOpenProfile: () -> Unit,
+    onOpenTasks: () -> Unit,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
     roomMembers: List<Bot> = emptyList(),
@@ -2425,7 +2437,7 @@ private fun ChatHeader(
                     chat = chat,
                     face = face,
                     onOpen = onOpenName,
-                    onLongClick = if (chat is Chat.BotChat) onOpenProfile else null,
+                    onLongClick = if (chat is Chat.BotChat) onOpenTasks else null,
                     members = roomMembers,
                 )
             }
@@ -2588,7 +2600,8 @@ private fun BackPill(unreadElsewhere: Int, onBack: () -> Unit) {
 
 /**
  * Who this is and which thread: the face, the name, the thread title. Tapping it
- * switches thread (or, in a room, opens its options).
+ * opens the bot's profile & settings (or, in a room, opens its options);
+ * long-pressing a bot's pill opens its thread list.
  */
 @Composable
 private fun NamePill(
@@ -2602,7 +2615,7 @@ private fun NamePill(
         com.openmausbot.companion.storage.AppLanguage.JA
     val displayName = chat.displayName(isJa)
     val tapLabel = if (chat is Chat.BotChat) {
-        if (isJa) "$displayName のスレッドを切り替え" else "Switch $displayName thread"
+        if (isJa) "$displayName の設定を開く" else "Open $displayName settings"
     } else {
         if (isJa) "$displayName のオプションを開く" else "Open $displayName options"
     }
@@ -2808,126 +2821,6 @@ private fun BrowserTabStrip(
     }
 }
 
-@Composable
-private fun TabOverviewOverlay(
-    tabs: List<BotTask>,
-    activeThreadId: String,
-    mainThreadId: String,
-    state: CompanionState,
-    creating: Boolean,
-    onSelectTab: (String) -> Unit,
-    onCloseTab: (BotTask) -> Unit,
-    onNewTab: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.48f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .systemBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val isJa = LocalAppStrings.current.isJa
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (isJa) "タブ一覧 (${tabs.size})" else "Tabs (${tabs.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onNewTab, enabled = !creating) {
-                        Text(if (isJa) "+ 新しいタブ" else "+ New tab", color = Color.White)
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text(if (isJa) "閉じる" else "Close", color = Color.White)
-                    }
-                }
-            }
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(tabs, key = { it.threadId }) { tab ->
-                    val isActive = tab.threadId == activeThreadId
-                    val preview = remember(state, tab.threadId) {
-                        state.visibleTranscript(tab.threadId).lastOrNull()?.text.orEmpty()
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(128.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(
-                                width = if (isActive) 2.dp else androidx.compose.ui.unit.Dp.Hairline,
-                                color = if (isActive) MaterialTheme.colorScheme.primary else AppColors.hairline,
-                                shape = RoundedCornerShape(16.dp),
-                            )
-                            .clickable { onSelectTab(tab.threadId) }
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val cardStatus = botVisualStatus(
-                                busy = tab.busy == true,
-                                unread = tab.unread == true && !isActive,
-                            )
-                            if (cardStatus != BotVisualStatus.IDLE) {
-                                BotStatusBadge(status = cardStatus, size = 8.dp)
-                            }
-                            Text(
-                                text = tab.browserTabTitle(mainThreadId, LocalAppStrings.current),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = if (isJa) "タブを閉じる" else "Close tab",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { onCloseTab(tab) },
-                            )
-                        }
-                        Text(
-                            text = preview.ifBlank { if (isJa) "メッセージなし" else "No messages" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
  * What the composer's + opens: the things you can do here, each with a line
  * saying what it does. Rises above the composer; tapping anywhere else, the back
@@ -3036,9 +2929,11 @@ private const val PLUS_TURN_DEGREES = 45f
 @Composable
 private fun ReplyTargetChip(target: ReplyTarget, onDismiss: () -> Unit) {
     val isJa = LocalAppStrings.current.isJa
+    val previewSource = target.rawText.ifBlank { target.snippet }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("reply-target-chip")
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -3052,7 +2947,7 @@ private fun ReplyTargetChip(target: ReplyTarget, onDismiss: () -> Unit) {
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = target.snippet,
+                text = markdownPreviewText(previewSource),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

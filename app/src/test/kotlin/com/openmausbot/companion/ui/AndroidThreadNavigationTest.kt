@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,15 +17,19 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
@@ -252,7 +257,7 @@ class AndroidThreadNavigationTest {
     @Test
     fun `a failed rename preserves the edited title in the dialog`() {
         mount { TaskSheet(Chat.BotChat(fixture), onDismiss = {}, onSelectTask = {}) }
-        compose.onNodeWithContentDescription("More options for Second thread").performClick()
+        compose.onNodeWithText("Second thread").performTouchInput { longClick() }
         compose.onNodeWithText("Rename…").performClick()
         compose.onNode(hasSetTextAction()).performTextReplacement("Keep these release notes")
         compose.onNodeWithText("Save").performClick()
@@ -268,7 +273,7 @@ class AndroidThreadNavigationTest {
     @Test
     fun `archiving a thread patches a timestamp and the sheet reports failure`() {
         mount { TaskSheet(Chat.BotChat(fixture), onDismiss = {}, onSelectTask = {}) }
-        compose.onNodeWithContentDescription("More options for First thread").performClick()
+        compose.onNodeWithText("First thread").performTouchInput { longClick() }
         compose.onNodeWithText("Archive").performClick()
         compose.waitUntil(5_000) {
             requests.any { it.method == "PATCH" && it.path == "/api/bots/${fixture.id}/tasks/first" }
@@ -300,13 +305,13 @@ class AndroidThreadNavigationTest {
             )
         }
 
-        compose.onNodeWithContentDescription("More options for First thread").performClick()
+        compose.onNodeWithText("First thread").performTouchInput { longClick() }
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Delete First thread?").assertIsDisplayed()
         assertTrue(requests.none { it.method == "DELETE" })
         compose.onNodeWithText("Cancel").performClick()
         assertTrue(requests.none { it.method == "DELETE" })
-        compose.onNodeWithContentDescription("More options for First thread").performClick()
+        compose.onNodeWithText("First thread").performTouchInput { longClick() }
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Delete", substring = false).performClick()
         waitForError()
@@ -331,7 +336,7 @@ class AndroidThreadNavigationTest {
         mount {
             TaskSheet(Chat.BotChat(fixture), onDismiss = {}, onSelectTask = {}, nowMillis = { clock })
         }
-        compose.onNodeWithContentDescription("More options for First thread").performClick()
+        compose.onNodeWithText("First thread").performTouchInput { longClick() }
         compose.onNodeWithText("Snooze…").performClick()
         compose.onNodeWithText(SnoozeRules.UNTIL_SIX_PM).assertIsDisplayed()
         // This is deliberately not Compose state: time passes without a
@@ -358,7 +363,7 @@ class AndroidThreadNavigationTest {
             TaskSheet(Chat.BotChat(fixture), onDismiss = {}, onSelectTask = {})
         }
 
-        compose.onNodeWithContentDescription("More options for First thread").performClick()
+        compose.onNodeWithText("First thread").performTouchInput { longClick() }
         compose.onNodeWithText("Snooze…").performClick()
         compose.onNodeWithText("Until new activity").assertIsDisplayed()
 
@@ -436,8 +441,8 @@ class AndroidThreadNavigationTest {
         compose.onNodeWithText("First thread").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("Archived thread").fetchSemanticsNodes().isEmpty())
 
-        // Overflow menu disables Snooze/Archive/Delete while the thread is working.
-        compose.onNodeWithContentDescription("More options for First thread").performClick()
+        // Overflow menu opens on long-press and disables Snooze/Archive/Delete while the thread is working.
+        compose.onNodeWithText("First thread").performTouchInput { longClick() }
         compose.onNodeWithText("Pin").assertIsDisplayed()
         compose.onNodeWithText("Rename…").assertIsDisplayed()
         compose.onNodeWithText("Snooze…").assertIsNotEnabled()
@@ -463,7 +468,7 @@ class AndroidThreadNavigationTest {
     }
 
     @Test
-    fun `task sheet separates working and done threads with section headers`() {
+    fun `task sheet separates working unread and done threads with section headers`() {
         val mixed = fixture.copy(
             projects = listOf(BotProject(id = "proj-1", name = "Alpha", emoji = "📁")),
             tasks = listOf(
@@ -474,6 +479,12 @@ class AndroidThreadNavigationTest {
                     busy = true,
                     activity = "working",
                     projectId = "proj-1",
+                ),
+                BotTask(
+                    threadId = "unread-1",
+                    title = "Unread thread",
+                    createdAt = 0.0,
+                    unread = true,
                 ),
                 BotTask(
                     threadId = "second",
@@ -497,12 +508,34 @@ class AndroidThreadNavigationTest {
         mount(mixed) {
             TaskSheet(Chat.BotChat(mixed), onDismiss = {}, onSelectTask = {})
         }
-        compose.onNodeWithText("Threads (3)").assertIsDisplayed()
+        compose.onNodeWithText("Threads (4)").assertIsDisplayed()
         compose.onNodeWithText("Archived (1)").assertIsDisplayed()
         compose.onNodeWithText("Working (1)").assertIsDisplayed()
-        compose.onNodeWithText("Done (2)").assertIsDisplayed()
+        compose.onNodeWithText("Unread (1)").assertIsDisplayed()
+
+        val workingTop = compose.onNodeWithText("Working (1)").fetchSemanticsNode().boundsInRoot.top
+        val unreadTop = compose.onNodeWithText("Unread (1)").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(workingTop < unreadTop, "expected Working < Unread, got $workingTop, $unreadTop")
+
+        val indexForKey = compose.onNodeWithTag("task-sheet-list")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.IndexForKey]
+        val workingIndex = indexForKey("section-header-working")
+        val unreadIndex = indexForKey("section-header-unread")
+        val doneIndex = indexForKey("section-header-done")
+        assertTrue(
+            workingIndex >= 0 && workingIndex < unreadIndex && unreadIndex < doneIndex,
+            "expected Working < Unread < Done indices, got $workingIndex, $unreadIndex, $doneIndex",
+        )
+
         compose.onNodeWithText("Active thread").assertIsDisplayed()
-        compose.onNodeWithText("Working").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Working", substring = false).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithContentDescription("More options for Active thread").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("task-row-spinner.first").assertIsDisplayed()
+        compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Unread thread"))
+        compose.onNodeWithText("Unread thread").assertIsDisplayed()
+        compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Done (2)"))
+        compose.onNodeWithText("Done (2)").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Idle thread"))
         compose.onNodeWithText("Idle thread").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Unfiled done thread"))
@@ -608,6 +641,7 @@ class AndroidThreadNavigationTest {
         val mixed = fixture.copy(
             tasks = listOf(
                 BotTask(threadId = "first", title = "First thread", createdAt = 0.0),
+                BotTask(threadId = "second", title = "Second thread", createdAt = 0.0),
                 BotTask(threadId = "closed-1", title = "Closed thread", createdAt = 0.0, closedBy = closer),
             ),
         )
@@ -641,6 +675,35 @@ class AndroidThreadNavigationTest {
     }
 
     @Test
+    fun `roster opens chat directly without popup when bot only has main thread even with a closed thread`() {
+        val closer = ThreadCloser(botId = "pm", name = "Parker", at = 9.0)
+        val singleOpen = fixture.copy(
+            tasks = listOf(
+                BotTask(threadId = "first", title = "First thread", createdAt = 0.0),
+                BotTask(threadId = "closed-1", title = "Closed thread", createdAt = 0.0, closedBy = closer),
+            ),
+        )
+        val navigator = CompanionNavigator()
+        mount(singleOpen) {
+            when (val destination = navigator.current) {
+                is Destination.Conversation -> ChatScreen(
+                    destination,
+                    onResolved = { navigator.selectTask(destination, it) },
+                    onBack = navigator::pop,
+                    onOpenComputer = {},
+                    onOpenOverview = {},
+                )
+                else -> RosterScreen(navigator)
+            }
+        }
+        compose.onNodeWithText(singleOpen.name).performClick()
+        compose.waitUntil(5_000) { (navigator.current as? Destination.Chat)?.target?.threadId == "first" }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithTag("task-sheet").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("First thread").assertIsDisplayed()
+    }
+
+    @Test
     fun `the name pill opens the thread switcher and switches to the chosen thread`() {
         val navigator = CompanionNavigator(listOf(Destination.Roster, Destination.Chat(Chat.BotChat(fixture).target)))
         mount {
@@ -657,14 +720,69 @@ class AndroidThreadNavigationTest {
             }
         }
         compose.onNodeWithTag("chat-name-pill").performClick()
+        compose.onNodeWithTag("agent-profile-sheet").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithTag("task-sheet").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("profile-task-row.second").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            (navigator.current as? Destination.Chat)?.target?.threadId == "second"
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithTag("agent-profile-sheet").fetchSemanticsNodes().isEmpty())
+        assertTrue(requests.none { it.method == "POST" })
+    }
+
+    @Test
+    fun `long pressing a tab in the tab strip opens the task sheet and switches threads`() {
+        val navigator = CompanionNavigator(listOf(Destination.Roster, Destination.Chat(Chat.BotChat(fixture).target)))
+        mount {
+            when (val destination = navigator.current) {
+                is Destination.Conversation -> ChatScreen(
+                    destination = destination,
+                    onResolved = { navigator.selectTask(destination, it) },
+                    onBack = navigator::pop,
+                    onOpenComputer = {},
+                    onOpenOverview = {},
+                    retainsDraft = navigator::retainsChatDraft,
+                )
+                else -> Text("Fixture Home")
+            }
+        }
+        compose.onNodeWithText("First thread").performTouchInput { longClick() }
         compose.onNodeWithTag("task-sheet").assertIsDisplayed()
-        compose.onAllNodesWithText("Second thread")[1].performClick()
+        compose.onNodeWithTag("task-row.second").performClick()
         compose.waitUntil(5_000) {
             (navigator.current as? Destination.Chat)?.target?.threadId == "second"
         }
         compose.waitForIdle()
         assertTrue(compose.onAllNodesWithTag("task-sheet").fetchSemanticsNodes().isEmpty())
         assertTrue(requests.none { it.method == "POST" })
+    }
+
+    @Test
+    fun `agent profile sheet shows spinner instead of inline working label for working threads`() {
+        val workingBot = fixture.copy(
+            tasks = listOf(
+                BotTask(
+                    threadId = "first",
+                    title = "Active thread",
+                    createdAt = 0.0,
+                    busy = true,
+                    activity = "working",
+                ),
+                BotTask(threadId = "second", title = "Second thread", createdAt = 0.0),
+            ),
+        )
+        mount(workingBot) {
+            AgentProfileSheet(
+                bot = workingBot,
+                onDismiss = {},
+            )
+        }
+        compose.onNodeWithTag("agent-profile-sheet").assertIsDisplayed()
+        compose.onNodeWithTag("profile-task-row.first").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("profile-task-row-spinner.first").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Working", substring = false).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("作業中", substring = false).fetchSemanticsNodes().isEmpty())
     }
 
     @Test

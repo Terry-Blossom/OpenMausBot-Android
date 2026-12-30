@@ -159,4 +159,13 @@ class AttachmentRulesTest {
         assertFalse(actions.single { it.id == ChatActionId.FILES }.enabled)
         assertTrue(actions.single { it.id == ChatActionId.TASKS }.enabled)
     }
+
+    @Test
+    fun `image MIME sniffing detects PNG JPEG WEBP GIF and defaults to PNG`() {
+        assertEquals("image/png" to "png", sniffImageMimeType(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)))
+        assertEquals("image/jpeg" to "jpg", sniffImageMimeType(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+        assertEquals("image/webp" to "webp", sniffImageMimeType("RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)))
+        assertEquals("image/gif" to "gif", sniffImageMimeType("GIF89a".toByteArray(Charsets.ISO_8859_1)))
+        assertEquals("image/png" to "png", sniffImageMimeType(byteArrayOf(1, 2, 3)))
+    }
 }

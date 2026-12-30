@@ -1,17 +1,25 @@
 package com.openmausbot.companion.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.ImageDecoder
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,14 +27,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,11 +60,19 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontFamily
@@ -61,6 +84,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import com.openmausbot.companion.R
 import com.openmausbot.companion.core.DownloadedFile
 import com.openmausbot.companion.core.LocalMessageLink
 import java.io.File
@@ -72,6 +96,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -307,6 +332,37 @@ private fun decodeLegacyOrientedBitmap(data: ByteArray, maximumEdge: Int): andro
             .also { if (it !== oriented) oriented.recycle() }
     }
 
+/** Result of saving an image from the preview viewer to device storage. */
+data class SaveImageResult(val ok: Boolean, val message: String)
+
+/** Sniff an image MIME type and file extension from leading magic bytes. */
+internal fun sniffImageMimeType(bytes: ByteArray): Pair<String, String> = when {
+    bytes.size >= 4 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() &&
+        bytes[3] == 0x47.toByte() -> "image/png" to "png"
+    bytes.size >= 3 &&
+        bytes[0] == 0xFF.toByte() &&
+        bytes[1] == 0xD8.toByte() &&
+        bytes[2] == 0xFF.toByte() -> "image/jpeg" to "jpg"
+    bytes.size >= 12 &&
+        bytes[0] == 'R'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == 'F'.code.toByte() &&
+        bytes[8] == 'W'.code.toByte() &&
+        bytes[9] == 'E'.code.toByte() &&
+        bytes[10] == 'B'.code.toByte() &&
+        bytes[11] == 'P'.code.toByte() -> "image/webp" to "webp"
+    bytes.size >= 6 &&
+        bytes[0] == 'G'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == '8'.code.toByte() -> "image/gif" to "gif"
+    else -> "image/png" to "png"
+}
+
 /** A downloaded file, on disk and in memory, ready to show. */
 class FilePreviewItem(
     val file: File,
@@ -444,6 +500,64 @@ class FilePreviews(private val context: Context) {
             }
             job.invokeOnCompletion { staleCleanupComplete.complete(Unit) }
         }
+
+        /**
+         * Save an image into `Pictures/OpenMausBot` via MediaStore on API 29+.
+         * On Android 9 and below, report that Share should be used instead of
+         * requesting legacy `WRITE_EXTERNAL_STORAGE`.
+         */
+        fun saveImageToGallery(context: Context, item: FilePreviewItem, isJa: Boolean): SaveImageResult {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                return SaveImageResult(
+                    ok = false,
+                    message = if (isJa) {
+                        "このAndroidバージョンでは直接保存できません。共有から保存してください。"
+                    } else {
+                        "Direct saving requires Android 10 or newer. Use Share to save."
+                    },
+                )
+            }
+            val (sniffedMime, sniffedExt) = sniffImageMimeType(item.data)
+            val mimeType = item.contentType.takeIf { it.startsWith("image/", ignoreCase = true) }
+                ?: sniffedMime
+            val displayName = item.filename.ifBlank {
+                "openmausbot-${System.currentTimeMillis()}.$sniffedExt"
+            }
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/OpenMausBot")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = try {
+                resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            } catch (_: Exception) {
+                null
+            } ?: return SaveImageResult(
+                ok = false,
+                message = if (isJa) "保存できませんでした" else "Couldn't save image",
+            )
+            return try {
+                resolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(item.data)
+                } ?: error("Output stream unavailable")
+                val publish = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                resolver.update(uri, publish, null, null)
+                SaveImageResult(
+                    ok = true,
+                    message = if (isJa) "端末に保存しました" else "Saved to device",
+                )
+            } catch (_: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                SaveImageResult(
+                    ok = false,
+                    message = if (isJa) "保存できませんでした" else "Couldn't save image",
+                )
+            }
+        }
     }
 }
 
@@ -454,6 +568,7 @@ internal fun FilePreviewSheet(
     onDismiss: () -> Unit,
     onShare: () -> String?,
     onOpen: () -> String?,
+    onSaveImage: (() -> SaveImageResult)? = null,
 ) {
     var actionError by remember(item.file.absolutePath) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
@@ -463,92 +578,149 @@ internal fun FilePreviewSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onDismiss) { Text(if (isJa) "完了" else "Done") }
-                    Text(
-                        text = item.filename,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                    )
-                    TextButton(onClick = { actionError = onShare() }) { Text(strings.shareLabel) }
-                    TextButton(onClick = { actionError = onOpen() }) { Text(if (isJa) "開く" else "Open") }
-                }
-                HorizontalDivider()
-                actionError?.let { message ->
-                    Text(
-                        text = message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-                when (item.kind) {
-                    FilePreviewKind.IMAGE -> FullScreenImage(item)
-                    FilePreviewKind.MARKDOWN -> {
-                        val text = remember(item.file.absolutePath, isJa) { FilePreviewRules.text(item.data, isJa) }
-                        SelectionContainer(modifier = Modifier.weight(1f)) {
-                            MarkdownText(
-                                source = text,
-                                openLink = { raw ->
-                                    val web = LocalMessageLink.resolve(raw) as? LocalMessageLink.Web
-                                    if (web == null) {
-                                        actionError = if (isJa) {
-                                            "他のコンピューターのファイルへのリンクは、元のメッセージから開いてください。"
-                                        } else {
-                                            "Open links to other computer files from the original message."
-                                        }
-                                    } else {
-                                        runCatching { uriHandler.openUri(web.url) }
-                                            .onFailure {
-                                                actionError = if (isJa) {
-                                                    "そのリンクはこのスマートフォンで開けませんでした。"
-                                                } else {
-                                                    "That link couldn't be opened on this phone."
-                                                }
+        if (item.kind == FilePreviewKind.IMAGE) {
+            ImmersiveImageViewer(
+                item = item,
+                isJa = isJa,
+                shareLabel = strings.shareLabel,
+                onDismiss = onDismiss,
+                onShare = onShare,
+                onOpen = onOpen,
+                onSaveImage = onSaveImage,
+            )
+        } else {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onDismiss) { Text(if (isJa) "完了" else "Done") }
+                        Text(
+                            text = item.filename,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        )
+                        TextButton(onClick = { actionError = onShare() }) { Text(strings.shareLabel) }
+                        TextButton(onClick = { actionError = onOpen() }) { Text(if (isJa) "開く" else "Open") }
+                    }
+                    HorizontalDivider()
+                    actionError?.let { message ->
+                        Text(
+                            text = message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    when (item.kind) {
+                        FilePreviewKind.IMAGE -> Unit
+                        FilePreviewKind.MARKDOWN -> {
+                            val text = remember(item.file.absolutePath, isJa) { FilePreviewRules.text(item.data, isJa) }
+                            SelectionContainer(modifier = Modifier.weight(1f)) {
+                                MarkdownText(
+                                    source = text,
+                                    openLink = { raw ->
+                                        val web = LocalMessageLink.resolve(raw) as? LocalMessageLink.Web
+                                        if (web == null) {
+                                            actionError = if (isJa) {
+                                                "他のコンピューターのファイルへのリンクは、元のメッセージから開いてください。"
+                                            } else {
+                                                "Open links to other computer files from the original message."
                                             }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(20.dp),
-                            )
+                                        } else {
+                                            runCatching { uriHandler.openUri(web.url) }
+                                                .onFailure {
+                                                    actionError = if (isJa) {
+                                                        "そのリンクはこのスマートフォンで開けませんでした。"
+                                                    } else {
+                                                        "That link couldn't be opened on this phone."
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(20.dp),
+                                )
+                            }
                         }
-                    }
-                    FilePreviewKind.TEXT -> {
-                        val text = remember(item.file.absolutePath, isJa) { FilePreviewRules.text(item.data, isJa) }
-                        SelectionContainer(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(20.dp),
-                            )
+                        FilePreviewKind.TEXT -> {
+                            val text = remember(item.file.absolutePath, isJa) { FilePreviewRules.text(item.data, isJa) }
+                            SelectionContainer(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(20.dp),
+                                )
+                            }
                         }
+                        FilePreviewKind.OTHER -> GenericFilePreview(item)
                     }
-                    FilePreviewKind.OTHER -> GenericFilePreview(item)
                 }
             }
         }
     }
 }
 
+private val OpenExternalIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "OpenExternal",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(14f, 5f)
+            lineTo(19f, 5f)
+            lineTo(19f, 10f)
+            moveTo(19f, 5f)
+            lineTo(10f, 14f)
+            moveTo(17f, 14f)
+            lineTo(17f, 18f)
+            curveTo(17f, 19.1f, 16.1f, 20f, 15f, 20f)
+            lineTo(6f, 20f)
+            curveTo(4.9f, 20f, 4f, 19.1f, 4f, 18f)
+            lineTo(4f, 9f)
+            curveTo(4f, 7.9f, 4.9f, 7f, 6f, 7f)
+            lineTo(10f, 7f)
+        }
+    }.build()
+}
+
 @Composable
-private fun FullScreenImage(item: FilePreviewItem) {
+private fun ImmersiveImageViewer(
+    item: FilePreviewItem,
+    isJa: Boolean,
+    shareLabel: String,
+    onDismiss: () -> Unit,
+    onShare: () -> String?,
+    onOpen: () -> String?,
+    onSaveImage: (() -> SaveImageResult)?,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var bitmap by remember(item.file.absolutePath) { mutableStateOf<ImageBitmap?>(null) }
     var finished by remember(item.file.absolutePath) { mutableStateOf(false) }
+    var chromeVisible by remember(item.file.absolutePath) { mutableStateOf(true) }
+    var saving by remember(item.file.absolutePath) { mutableStateOf(false) }
+    var feedback by remember(item.file.absolutePath) { mutableStateOf<SaveImageResult?>(null) }
+
     LaunchedEffect(item.file.absolutePath) {
         bitmap = withContext(Dispatchers.Default) {
             decodeAttachmentImage(item.data, AttachmentImageRules.FULL_SCREEN_EDGE)
@@ -556,21 +728,201 @@ private fun FullScreenImage(item: FilePreviewItem) {
         finished = true
     }
 
+    LaunchedEffect(feedback) {
+        val current = feedback ?: return@LaunchedEffect
+        if (current.ok) {
+            delay(2_500L)
+            if (feedback == current) feedback = null
+        }
+    }
+
+    val scrimColor = Color.Black.copy(alpha = 0.6f)
+
     Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black).clipToBounds(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
         val image = bitmap
         when {
-            image != null -> ZoomableImage(image, item.filename)
+            image != null -> ZoomableImage(
+                image = image,
+                name = item.filename,
+                chromeVisible = chromeVisible,
+                onToggleChrome = { chromeVisible = !chromeVisible },
+            )
             !finished -> CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp))
-            else -> Text(if (LocalAppStrings.current.isJa) "この画像を表示できませんでした。" else "This image couldn't be displayed.", color = Color.White)
+            else -> Text(
+                text = if (isJa) "この画像を表示できませんでした。" else "This image couldn't be displayed.",
+                color = Color.White,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(scrimColor)
+                    .statusBarsPadding()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(if (isJa) "完了" else "Done", color = Color.White)
+                }
+                Text(
+                    text = item.filename,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                )
+                Spacer(Modifier.size(48.dp))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            feedback?.let { result ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (result.ok) {
+                        Color.Black.copy(alpha = 0.78f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .then(if (!chromeVisible) Modifier.navigationBarsPadding() else Modifier),
+                ) {
+                    Text(
+                        text = result.message,
+                        color = if (result.ok) Color.White else MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(scrimColor)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        enabled = !saving,
+                        onClick = {
+                            if (saving) return@TextButton
+                            saving = true
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        onSaveImage?.invoke()
+                                            ?: FilePreviews.saveImageToGallery(context, item, isJa)
+                                    }
+                                    feedback = result
+                                } catch (error: kotlinx.coroutines.CancellationException) {
+                                    throw error
+                                } catch (_: Throwable) {
+                                    feedback = SaveImageResult(
+                                        ok = false,
+                                        message = if (isJa) "保存できませんでした" else "Couldn't save image",
+                                    )
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_download),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(if (isJa) "保存" else "Save", color = Color.White, maxLines = 1)
+                        }
+                    }
+
+                    TextButton(
+                        onClick = {
+                            val err = onShare()
+                            if (err != null) feedback = SaveImageResult(ok = false, message = err)
+                        },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(shareLabel, color = Color.White, maxLines = 1)
+                        }
+                    }
+
+                    TextButton(
+                        onClick = {
+                            val err = onOpen()
+                            if (err != null) feedback = SaveImageResult(ok = false, message = err)
+                        },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = OpenExternalIcon,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(if (isJa) "開く" else "Open", color = Color.White, maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ZoomableImage(image: ImageBitmap, name: String) {
+private fun ZoomableImage(
+    image: ImageBitmap,
+    name: String,
+    chromeVisible: Boolean,
+    onToggleChrome: () -> Unit,
+) {
     var scale by remember(image) { mutableFloatStateOf(1f) }
     var offset by remember(image) { mutableStateOf(Offset.Zero) }
     var viewport by remember(image) { mutableStateOf(IntSize.Zero) }
@@ -580,13 +932,38 @@ private fun ZoomableImage(image: ImageBitmap, name: String) {
     val transform = rememberTransformableState { zoomChange, panChange, _ ->
         val next = (scale * zoomChange).coerceIn(1f, 5f)
         scale = next
-        offset = if (next == 1f) {
+        offset = if (next <= 1.01f) {
             Offset.Zero
         } else {
             ImagePanRules.clamp(offset + panChange, next, viewport, IntSize(image.width, image.height))
         }
     }
-    Box(modifier = Modifier.fillMaxSize().onSizeChanged { viewport = it }) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { viewport = it }
+            .pointerInput(image) {
+                detectTapGestures(
+                    onTap = { onToggleChrome() },
+                    onDoubleTap = { tapOffset ->
+                        if (scale > 1.05f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            val target = 2.5f
+                            val center = Offset(viewport.width / 2f, viewport.height / 2f)
+                            scale = target
+                            offset = ImagePanRules.clamp(
+                                (center - tapOffset) * (target - 1f),
+                                target,
+                                viewport,
+                                IntSize(image.width, image.height),
+                            )
+                        }
+                    },
+                )
+            },
+    ) {
         Image(
             bitmap = image,
             contentDescription = name,
@@ -599,9 +976,9 @@ private fun ZoomableImage(image: ImageBitmap, name: String) {
                     translationX = offset.x
                     translationY = offset.y
                 }
-                .transformable(transform),
+                .transformable(state = transform, canPan = { scale > 1.01f }),
         )
-        if (scale > 1.01f) {
+        if (scale > 1.01f && chromeVisible) {
             TextButton(
                 onClick = {
                     scale = 1f
@@ -609,8 +986,9 @@ private fun ZoomableImage(image: ImageBitmap, name: String) {
                 },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .background(Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.RoundedCornerShape(18.dp)),
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, end = 12.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
             ) {
                 Text(if (LocalAppStrings.current.isJa) "リセット" else "Reset", color = Color.White)
             }

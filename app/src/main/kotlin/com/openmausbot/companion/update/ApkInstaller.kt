@@ -1,16 +1,28 @@
 package com.openmausbot.companion.update
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import java.lang.ref.WeakReference
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+/** Terminal or actionable feedback reported asynchronously by [PackageInstaller]. */
+sealed interface InstallStatusEvent {
+    data object Success : InstallStatusEvent
+    data class Failed(val message: String) : InstallStatusEvent
+}
 
 /** What happened when the updater tried to hand a downloaded APK to the installer. */
 sealed interface InstallOutcome {
@@ -82,6 +94,7 @@ class ApkInstaller(
     private val verifyApk: (File) -> String? = { file ->
         verifyApkSignature(context, file)
     },
+    private val launchSessionInstaller: ((File) -> Unit)? = null,
 ) : UpdateInstaller {
 
     fun canInstall(): Boolean = canInstallPackages()
@@ -114,6 +127,14 @@ class ApkInstaller(
                 )
             }
         }
+        if (launchSessionInstaller != null) {
+            try {
+                launchSessionInstaller(apkFile)
+                return InstallOutcome.Launched
+            } catch (_: Exception) {
+                // Fall back to ACTION_VIEW + FileProvider below.
+            }
+        }
         return try {
             launchInstaller(uriFor(apkFile))
             InstallOutcome.Launched
@@ -135,6 +156,130 @@ class ApkInstaller(
 
     companion object {
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+        const val ACTION_INSTALL_STATUS = "com.openmausbot.companion.update.ACTION_INSTALL_STATUS"
+
+        private val activityLock = Any()
+        private var foregroundActivityRef: WeakReference<Activity>? = null
+
+        private val _statusEvents = MutableSharedFlow<InstallStatusEvent>(extraBufferCapacity = 4)
+        val statusEvents: SharedFlow<InstallStatusEvent> = _statusEvents.asSharedFlow()
+
+        /** Creates the production installer that uses `PackageInstaller.Session` with an `ACTION_VIEW` fallback. */
+        fun create(context: Context): ApkInstaller {
+            val appContext = context.applicationContext ?: context
+            return ApkInstaller(
+                context = appContext,
+                launchInstaller = { uri ->
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, APK_MIME_TYPE)
+                        clipData = ClipData.newRawUri(null, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val active = foregroundActivity()
+                    if (active != null) {
+                        active.startActivity(intent)
+                    } else {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        appContext.startActivity(intent)
+                    }
+                },
+                launchSessionInstaller = { apkFile ->
+                    installWithPackageInstallerSession(appContext, apkFile)
+                },
+            )
+        }
+
+        fun setForegroundActivity(activity: Activity) {
+            synchronized(activityLock) {
+                foregroundActivityRef = WeakReference(activity)
+            }
+        }
+
+        fun clearForegroundActivity(activity: Activity) {
+            synchronized(activityLock) {
+                if (foregroundActivityRef?.get() === activity) {
+                    foregroundActivityRef = null
+                }
+            }
+        }
+
+        internal fun foregroundActivity(): Activity? = synchronized(activityLock) {
+            foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+        }
+
+        internal fun emitStatus(event: InstallStatusEvent) {
+            _statusEvents.tryEmit(event)
+        }
+
+        /**
+         * Launches the confirmation intent supplied by `STATUS_PENDING_USER_ACTION`.
+         * Prefers the live foreground Activity so Android 14+/OEM restrictions do
+         * not drop background activity starts, falling back to [context] with
+         * `FLAG_ACTIVITY_NEW_TASK`. Returns an error message when both fail.
+         */
+        internal fun launchConfirmationIntent(context: Context, confirmIntent: Intent): String? {
+            val active = foregroundActivity()
+            if (active != null) {
+                try {
+                    active.startActivity(Intent(confirmIntent))
+                    return null
+                } catch (_: Exception) {
+                    // Retry via context with NEW_TASK below.
+                }
+            }
+            return try {
+                val fallback = Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(fallback)
+                null
+            } catch (error: Exception) {
+                "Could not open installer confirmation: " +
+                    (error.message ?: error::class.simpleName)
+            }
+        }
+
+        internal fun installWithPackageInstallerSession(context: Context, apkFile: File) {
+            val packageInstaller = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+            ).apply {
+                setAppPackageName(context.packageName)
+                val length = apkFile.length()
+                if (length > 0L) setSize(length)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                }
+            }
+            val sessionId = packageInstaller.createSession(params)
+            var committed = false
+            try {
+                packageInstaller.openSession(sessionId).use { session ->
+                    val sizeBytes = apkFile.length().takeIf { it > 0L } ?: -1L
+                    apkFile.inputStream().use { input ->
+                        session.openWrite("base.apk", 0L, sizeBytes).use { output ->
+                            input.copyTo(output)
+                            session.fsync(output)
+                        }
+                    }
+                    val statusIntent = Intent(context, ApkInstallStatusReceiver::class.java).apply {
+                        setPackage(context.packageName)
+                        action = ACTION_INSTALL_STATUS
+                    }
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            PendingIntent.FLAG_MUTABLE
+                        } else {
+                            0
+                        }
+                    val pendingIntent = PendingIntent.getBroadcast(context, sessionId, statusIntent, flags)
+                    session.commit(pendingIntent.intentSender)
+                    committed = true
+                }
+            } finally {
+                if (!committed) {
+                    runCatching { packageInstaller.abandonSession(sessionId) }
+                }
+            }
+        }
 
         /**
          * Verifies that [apkFile] belongs to this app's package name and matches

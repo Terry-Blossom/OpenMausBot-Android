@@ -79,6 +79,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -240,6 +241,13 @@ private fun Modifier.replySwipe(enabled: Boolean, onTriggered: () -> Unit): Modi
 }
 
 /**
+ * Optional screenshot preview handler passed through composition so nested
+ * rows (such as expanded `AssistantTurnChip` items) open screenshots without
+ * threading a parameter through every intermediate wrapper.
+ */
+internal val LocalScreenShotOpener = staticCompositionLocalOf<((Message, ByteArray) -> Unit)?> { null }
+
+/**
  * One row of the transcript — the port of `MessageRow` in `ios/App/ChatView.swift`.
  *
  * [endsRun] is the last bubble of a run from the same side: the one that gets the
@@ -258,6 +266,8 @@ fun MessageRow(
     openAttachment: ((DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit)? = null,
     /** Where an "Opened thread" chip goes; null leaves the chip a receipt. */
     openThread: ((ThreadRef) -> Unit)? = null,
+    /** Open a screenshot frame in the full-screen image viewer. */
+    openScreenShot: ((Message, ByteArray) -> Unit)? = null,
     /** The one message whose body can be selected. Null means none. */
     selectingMessageId: String? = null,
     onStartSelecting: (String) -> Unit = {},
@@ -276,6 +286,7 @@ fun MessageRow(
     pendingEdit: PendingEdit? = null,
 ) {
     val session = LocalCompanion.current.session
+    val resolvedOpenScreenShot = openScreenShot ?: LocalScreenShotOpener.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     val clipboard = LocalClipboard.current
@@ -372,6 +383,7 @@ fun MessageRow(
                 openLink = openLink,
                 openAttachment = openAttachment,
                 openThread = openThread,
+                openScreenShot = resolvedOpenScreenShot,
                 textSelectable = selectingThis,
             )
             // The desktop tracks a teammate hand-off on its peer request row:
@@ -579,6 +591,7 @@ fun MessageRow(
                                     openLink = null,
                                     openAttachment = null,
                                     openThread = null,
+                                    openScreenShot = null,
                                 )
                             }
                         }
@@ -827,6 +840,7 @@ private fun MessageContent(
     openLink: ((String, Message) -> Unit)?,
     openAttachment: ((DisplayedMessageAttachment, Message, DownloadedFile?) -> Unit)?,
     openThread: ((ThreadRef) -> Unit)?,
+    openScreenShot: ((Message, ByteArray) -> Unit)? = null,
     /** True only for the message whose body may be selected in place. */
     textSelectable: Boolean = false,
 ) {
@@ -898,7 +912,7 @@ private fun MessageContent(
             detail = message.compaction?.summary ?: message.text.orEmpty(),
             textSelectable = textSelectable,
         )
-        Message.Kind.SCREEN -> ScreenShot(chat.threadId, message)
+        Message.Kind.SCREEN -> ScreenShot(chat.threadId, message, openScreenShot)
         // A server-authored interactive widget draws its own card. Taps that
         // carry a server action go through Session.submitWidgetAction; the
         // client-only ones (open_url / open_thread) run locally, reusing the
@@ -1958,10 +1972,17 @@ private fun CardView(chat: Chat, message: Message, haptics: Haptics, textSelecta
  * transcript — they are fetched here, once, when the row appears.
  */
 @Composable
-private fun ScreenShot(threadId: String, message: Message) {
+private fun ScreenShot(
+    threadId: String,
+    message: Message,
+    openScreenShot: ((Message, ByteArray) -> Unit)? = null,
+) {
     val session = LocalCompanion.current.session
+    val isJa = LocalAppStrings.current.isJa
+    val scope = rememberCoroutineScope()
     val connectionId = session.connection.value?.id.orEmpty()
     var attempt by remember(message.id) { mutableStateOf(0) }
+    var opening by remember(message.id) { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val renderedWidthPixels = with(LocalDensity.current) { maxWidth.toPx().toInt().coerceAtLeast(1) }
@@ -1974,43 +1995,76 @@ private fun ScreenShot(threadId: String, message: Message) {
         var state by remember(cacheKey) {
             val cached = MessageBitmapCache.get(cacheKey)
             mutableStateOf<ScreenShotState>(
-                if (cached != null) ScreenShotState.Ready(cached) else ScreenShotState.Loading,
+                if (cached != null) ScreenShotState.Ready(cached, bytes = null) else ScreenShotState.Loading,
             )
+        }
+        suspend fun loadBytes(): ByteArray? = try {
+            message.png?.let { encoded ->
+                withContext(Dispatchers.Default) {
+                    runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()
+                }
+            } ?: if (message.hasImage == true) session.image(threadId, message.id) else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            null
         }
         LaunchedEffect(cacheKey, attempt) {
             // The same frame is already decoded; a revisit is a draw, not a
             // fetch and a decode. Only the retry button bypasses the cache.
             if (attempt == 0 && state is ScreenShotState.Ready) return@LaunchedEffect
             state = ScreenShotState.Loading
-            val bytes = try {
-                message.png?.let { encoded ->
-                    withContext(Dispatchers.Default) {
-                        runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()
-                    }
-                } ?: if (message.hasImage == true) session.image(threadId, message.id) else null
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Throwable) {
-                null
-            }
+            val bytes = loadBytes()
             val bitmap = bytes?.let {
                 withContext(Dispatchers.Default) {
                     decodeScreenShotImage(it, renderedWidthPixels)
                 }
             }
             if (bitmap != null) MessageBitmapCache.put(cacheKey, bitmap)
-            state = bitmap?.let(ScreenShotState::Ready) ?: ScreenShotState.Failed
+            state = bitmap?.let { ScreenShotState.Ready(it, bytes) } ?: ScreenShotState.Failed
         }
 
-        val aspectRatio = (state as? ScreenShotState.Ready)?.image?.let { image ->
+        val ready = state as? ScreenShotState.Ready
+        val aspectRatio = ready?.image?.let { image ->
             image.width.toFloat() / image.height.coerceAtLeast(1).toFloat()
         } ?: (16f / 10f)
+        val previewLabel = if (isJa) "タップして拡大表示" else "Tap to preview"
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
                 .clip(RoundedCornerShape(16.dp))
-                .background(secondaryTint.copy(alpha = 0.13f)),
+                .background(secondaryTint.copy(alpha = 0.13f))
+                .then(
+                    if (ready != null && openScreenShot != null) {
+                        Modifier
+                            .clickable(
+                                enabled = !opening,
+                                role = Role.Button,
+                                onClickLabel = previewLabel,
+                            ) {
+                                val cachedBytes = ready.bytes
+                                if (cachedBytes != null) {
+                                    openScreenShot(message, cachedBytes)
+                                } else {
+                                    opening = true
+                                    scope.launch {
+                                        try {
+                                            val fetched = loadBytes()
+                                            if (fetched != null) {
+                                                openScreenShot(message, fetched)
+                                            }
+                                        } finally {
+                                            opening = false
+                                        }
+                                    }
+                                }
+                            }
+                            .semantics { contentDescription = previewLabel }
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             when (val current = state) {
@@ -2026,12 +2080,12 @@ private fun ScreenShot(threadId: String, message: Message) {
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(20.dp),
                     )
-                    Text(if (LocalAppStrings.current.isJa) "スクリーンショットを取得できません" else "Screenshot unavailable", style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
+                    Text(if (isJa) "スクリーンショットを取得できません" else "Screenshot unavailable", style = MaterialTheme.typography.bodyMedium, color = secondaryTint)
                     TextButton(onClick = { attempt += 1 }) { Text(LocalAppStrings.current.retryLabel) }
                 }
                 is ScreenShotState.Ready -> Image(
                     bitmap = current.image,
-                    contentDescription = if (LocalAppStrings.current.isJa) {
+                    contentDescription = if (isJa) {
                         "このボットのコンピューターの画面"
                     } else {
                         "A frame of this bot's computer"
@@ -2046,7 +2100,7 @@ private fun ScreenShot(threadId: String, message: Message) {
 
 private sealed interface ScreenShotState {
     data object Loading : ScreenShotState
-    data class Ready(val image: ImageBitmap) : ScreenShotState
+    data class Ready(val image: ImageBitmap, val bytes: ByteArray? = null) : ScreenShotState
     data object Failed : ScreenShotState
 }
 

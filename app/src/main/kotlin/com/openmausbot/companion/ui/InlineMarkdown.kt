@@ -1,5 +1,8 @@
 package com.openmausbot.companion.ui
 
+import com.openmausbot.companion.core.Markdown
+import com.openmausbot.companion.core.MarkdownBlock
+
 /** One styled run of inline text. */
 data class InlineSpan(
     val text: String,
@@ -35,8 +38,107 @@ object InlineMarkdown {
     fun parse(source: String): List<InlineSpan> =
         merge(render(source, emptySet(), null))
 
+    /**
+     * Compact inline runs for single/two-line reply previews.
+     *
+     * Block structure is flattened to spaces (with markers for lists and `|`
+     * separators for tables, skipping horizontal rules and leaving fenced code
+     * unparsed), while inline emphasis, code spans, strikethrough and links are
+     * preserved without raw Markdown syntax.
+     */
+    fun previewSpans(source: String): List<InlineSpan> {
+        val blockSpans = Markdown.blocks(source)
+            .map(::blockPreviewSpans)
+            .filter { it.isNotEmpty() }
+        if (blockSpans.isEmpty()) return emptyList()
+        return trimOuterWhitespace(merge(joinSpanGroups(blockSpans, " ")))
+    }
+
     /** Flatten the runs back to the text they render. */
     fun plain(spans: List<InlineSpan>): String = spans.joinToString("") { it.text }
+
+    private fun blockPreviewSpans(block: MarkdownBlock): List<InlineSpan> = when (block) {
+        is MarkdownBlock.Paragraph -> normalizeNonCodeSpans(parse(block.text))
+        is MarkdownBlock.Heading -> normalizeNonCodeSpans(parse(block.text))
+        is MarkdownBlock.Bullet -> {
+            val content = normalizeNonCodeSpans(parse(block.text))
+            trimOuterWhitespace(listOf(InlineSpan("• ")) + content)
+        }
+        is MarkdownBlock.Ordered -> {
+            val content = normalizeNonCodeSpans(parse(block.text))
+            trimOuterWhitespace(listOf(InlineSpan("${block.number}. ")) + content)
+        }
+        is MarkdownBlock.Quote -> normalizeNonCodeSpans(parse(block.text))
+        is MarkdownBlock.Code -> {
+            val collapsed = PREVIEW_WHITESPACE.replace(block.text, " ").trim()
+            if (collapsed.isEmpty()) emptyList() else listOf(InlineSpan(collapsed, setOf(InlineStyle.CODE)))
+        }
+        is MarkdownBlock.Table -> tablePreviewSpans(block)
+        MarkdownBlock.Rule -> emptyList()
+    }
+
+    private fun tablePreviewSpans(table: MarkdownBlock.Table): List<InlineSpan> {
+        val allRows = listOf(table.headers) + table.rows
+        val rowSpans = allRows.mapNotNull { row ->
+            val cellSpans = row
+                .filter { it.isNotBlank() }
+                .mapNotNull { cell ->
+                    normalizeNonCodeSpans(parse(cell)).takeIf { it.isNotEmpty() }
+                }
+            if (cellSpans.isEmpty()) null else joinSpanGroups(cellSpans, " | ")
+        }
+        return joinSpanGroups(rowSpans, " ")
+    }
+
+    private fun joinSpanGroups(groups: List<List<InlineSpan>>, separator: String): List<InlineSpan> {
+        if (groups.isEmpty()) return emptyList()
+        return buildList {
+            groups.forEachIndexed { index, spans ->
+                if (index > 0) add(InlineSpan(separator))
+                addAll(spans)
+            }
+        }
+    }
+
+    private fun normalizeNonCodeSpans(spans: List<InlineSpan>): List<InlineSpan> =
+        trimOuterWhitespace(collapseNonCodeWhitespace(spans))
+
+    private fun collapseNonCodeWhitespace(spans: List<InlineSpan>): List<InlineSpan> =
+        spans.mapNotNull { span ->
+            val text = if (InlineStyle.CODE in span.styles) {
+                span.text
+            } else {
+                PREVIEW_WHITESPACE.replace(span.text, " ")
+            }
+            if (text.isEmpty()) null else span.copy(text = text)
+        }
+
+    private fun trimOuterWhitespace(spans: List<InlineSpan>): List<InlineSpan> {
+        if (spans.isEmpty()) return emptyList()
+        val mutable = spans.toMutableList()
+        while (mutable.isNotEmpty()) {
+            val trimmed = mutable.first().text.trimStart()
+            if (trimmed.isEmpty()) {
+                mutable.removeAt(0)
+            } else {
+                mutable[0] = mutable.first().copy(text = trimmed)
+                break
+            }
+        }
+        while (mutable.isNotEmpty()) {
+            val lastIndex = mutable.lastIndex
+            val trimmed = mutable[lastIndex].text.trimEnd()
+            if (trimmed.isEmpty()) {
+                mutable.removeAt(lastIndex)
+            } else {
+                mutable[lastIndex] = mutable[lastIndex].copy(text = trimmed)
+                break
+            }
+        }
+        return mutable
+    }
+
+    private val PREVIEW_WHITESPACE = Regex("\\s+")
 
     private fun render(source: String, styles: Set<InlineStyle>, link: String?): List<InlineSpan> {
         val out = mutableListOf<InlineSpan>()

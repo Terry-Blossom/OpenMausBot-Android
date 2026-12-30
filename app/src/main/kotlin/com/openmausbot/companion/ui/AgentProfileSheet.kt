@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -253,7 +254,11 @@ internal fun AgentProfileSheet(
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = Modifier.testTag("agent-profile-sheet"),
+    ) {
         val isJa = environment.chatPreferences.language.collectAsState().value == AppLanguage.JA
         val strings = LocalAppStrings.current
         var profileTab by rememberSaveable { mutableStateOf(0) }
@@ -552,38 +557,23 @@ internal fun AgentProfileSheet(
                                 val rest = all.filter { it.threadId != current.threadId }.sortedByDescending { it.createdAt }
                                 listOfNotNull(main) + rest
                             }
+                            val profileNow = rememberSnoozeNow(threads)
                             val visibleList = if (showAllThreads) threads else threads.take(3)
                             visibleList.forEach { task ->
-                                val isMain = task.threadId == current.threadId
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isMain) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f) else Color.Transparent)
-                                        .clickable {
-                                            val target = current.forTask(task.threadId) ?: current
-                                            onSelectThread?.invoke(target) ?: onDismiss()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = task.title.takeIf { it.isNotBlank() } ?: strings.untitledLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isMain) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (isMain) {
-                                        Text(
-                                            text = strings.mainThreadBadge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = secondaryTint,
-                                        )
-                                    }
-                                }
+                                val isSelected = task.threadId == opened.threadId
+                                ThreadPopupRow(
+                                    task = task,
+                                    selected = isSelected,
+                                    now = profileNow,
+                                    queued = task.threadId in state.queuedThreadIds,
+                                    isJa = isJa,
+                                    rowTag = "profile-task-row.${task.threadId}",
+                                    spinnerTag = "profile-task-row-spinner.${task.threadId}",
+                                    interactionModifier = Modifier.clickable {
+                                        val target = current.forTask(task.threadId) ?: current
+                                        onSelectThread?.invoke(target) ?: onDismiss()
+                                    },
+                                )
                             }
                             if (threads.size > 3 && !showAllThreads) {
                                 TextButton(onClick = { showAllThreads = true }) {

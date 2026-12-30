@@ -162,7 +162,7 @@ class AppUpdater(
                     fetchText = apiFetch,
                 ),
                 downloader = okHttpDownloader(client),
-                installer = ApkInstaller(appContext),
+                installer = ApkInstaller.create(appContext),
                 fetchText = { url -> GitHubReleaseApi.fetchAssetText(client, url) },
                 updatesDirectory = File(appContext.filesDir, UPDATE_DIRECTORY),
             )
