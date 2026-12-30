@@ -7,14 +7,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,10 +24,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -47,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
@@ -148,6 +149,21 @@ internal fun MascotStack(chats: List<Chat>, size: Dp = 28.dp, overlap: Dp = 12.d
     }
 }
 
+internal enum class InboxSection { NEEDS_YOU, WORKING, RECENT }
+
+internal fun classifyInboxSection(
+    update: ChatUpdate,
+    liveWorking: Boolean,
+): InboxSection {
+    val chatActivity = (update.chat as? Chat.BotChat)?.bot?.activity
+    return when {
+        update.card?.isPending == true || chatActivity == "waiting-on-you" -> InboxSection.NEEDS_YOU
+        liveWorking -> InboxSection.WORKING
+        update.kind == UpdateKind.NEEDS_YOU -> InboxSection.NEEDS_YOU
+        else -> InboxSection.RECENT
+    }
+}
+
 internal data class MergedInboxItems(
     val items: List<ChatUpdate>,
     val markableIds: Set<String>,
@@ -243,7 +259,18 @@ internal fun collapseInboxItemsByBot(
     )
 }
 
-/** Unified Inbox sheet combining needs-you, activity, and read items in priority order. */
+private data class InboxRowModel(
+    val update: ChatUpdate,
+    val section: InboxSection,
+    val liveBot: Bot?,
+    val liveWorking: Boolean,
+    val waitingOnTeammate: Boolean,
+    val workingActivityLine: String?,
+    val threadLabels: List<HomeThreadLabel>,
+    val runningMore: Int,
+)
+
+/** Unified Inbox sheet grouping items into Needs you, Working, and Recent sections. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
@@ -256,8 +283,6 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
     val strings = LocalAppStrings.current
     var inboxView by remember { mutableStateOf<InboxView?>(null) }
     var loadingInbox by remember { mutableStateOf(true) }
-    var markedReadIds by remember { mutableStateOf(setOf<String>()) }
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         loadingInbox = true
@@ -278,18 +303,9 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
 
     val updates = remember(state, isJa) { state.updates(state.pendingApprovals, isJa) }
     val summaries = remember(state, activityDetail, isJa) { state.chatSummaries(activityDetail, isJa) }
-    val rowIdByConv = remember(inboxView, state.bots, state.rooms) {
-        inboxView?.rows.orEmpty().mapNotNull { row ->
-            val chat = resolveChatForRow(row) ?: return@mapNotNull null
-            chat.conversationId to row.id
-        }.toMap()
-    }
 
-    // Tab 0: あなた宛て (For you) — approvals, questions, waiting-on-you, mentions/direct messages
-    val forYouItems = remember(updates, inboxView, state.bots, state.rooms, markedReadIds, isJa) {
-        val localNeedsYou = updates.filter {
-            it.kind == UpdateKind.NEEDS_YOU && it.chat.conversationId !in markedReadIds
-        }
+    val forYouItems = remember(updates, inboxView, state.bots, state.rooms, isJa) {
+        val localNeedsYou = updates.filter { it.kind == UpdateKind.NEEDS_YOU }
         val seen = localNeedsYou.map { it.chat.conversationId }.toMutableSet()
         val serverForYou = inboxView?.rows.orEmpty()
             .filter { row ->
@@ -299,13 +315,13 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
             .sortedByDescending { it.at }
             .mapNotNull { row ->
                 val chat = resolveChatForRow(row) ?: return@mapNotNull null
-                if (chat.conversationId in markedReadIds || !seen.add(chat.conversationId)) return@mapNotNull null
+                if (!seen.add(chat.conversationId)) return@mapNotNull null
                 ChatUpdate(
                     chat = chat,
                     kind = UpdateKind.NEEDS_YOU,
                     line = row.text?.takeIf { it.isNotBlank() }
                         ?: row.title?.takeIf { it.isNotBlank() }
-                        ?: if (isJa) "あなた宛て" else "For you",
+                        ?: if (isJa) "要確認" else "Needs you",
                 )
             }
         localNeedsYou + serverForYou
@@ -313,11 +329,9 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
 
     val forYouIds = remember(forYouItems) { forYouItems.map { it.chat.conversationId }.toSet() }
 
-    // Tab 1: アクティビティ (Activity) — working threads, unread replies/results
-    val activityItems = remember(updates, inboxView, state.bots, state.rooms, forYouIds, markedReadIds, isJa) {
+    val activityItems = remember(updates, inboxView, state.bots, state.rooms, forYouIds, isJa) {
         val localActivity = updates.filter {
             it.chat.conversationId !in forYouIds &&
-                it.chat.conversationId !in markedReadIds &&
                 (it.kind == UpdateKind.WORKING || it.kind == UpdateKind.TO_REVIEW || it.chat.busy || it.chat.unread)
         }
         val seen = localActivity.map { it.chat.conversationId }.toMutableSet()
@@ -326,7 +340,7 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
             .sortedByDescending { it.at }
             .mapNotNull { row ->
                 val chat = resolveChatForRow(row) ?: return@mapNotNull null
-                if (chat.conversationId in forYouIds || chat.conversationId in markedReadIds || !seen.add(chat.conversationId)) {
+                if (chat.conversationId in forYouIds || !seen.add(chat.conversationId)) {
                     return@mapNotNull null
                 }
                 ChatUpdate(
@@ -334,15 +348,13 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                     kind = UpdateKind.TO_REVIEW,
                     line = row.text?.takeIf { it.isNotBlank() }
                         ?: row.title?.takeIf { it.isNotBlank() }
-                        ?: if (isJa) "アクティビティ" else "Activity",
+                        ?: if (isJa) "最近の更新" else "Recent",
                 )
             }
         localActivity + serverActivity
     }
 
-    // Tab 2: 既読 (Read) — done inbox rows, items marked read, and settled non-busy chats
-    val readItems = remember(updates, summaries, inboxView, state.bots, state.rooms, markedReadIds, isJa) {
-        val readLabel = if (isJa) "既読" else "Read"
+    val readItems = remember(summaries, inboxView, state.bots, state.rooms, isJa) {
         val seenIds = mutableSetOf<String>()
         val fromServerDone = inboxView?.rows.orEmpty()
             .filter { it.done == true || it.tab == "done" }
@@ -355,14 +367,16 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                     kind = UpdateKind.TO_REVIEW,
                     line = row.text?.takeIf { it.isNotBlank() }
                         ?: row.title?.takeIf { it.isNotBlank() }
-                        ?: readLabel,
+                        ?: "",
                 )
             }
-        val fromMarked = updates
-            .filter { it.chat.conversationId in markedReadIds && seenIds.add(it.chat.conversationId) }
-            .map { it.copy(kind = UpdateKind.TO_REVIEW) }
         val settledSummaries = summaries
-            .filter { !it.chat.busy && (!it.chat.unread || it.chat.conversationId in markedReadIds) && seenIds.add(it.chat.conversationId) }
+            .filter {
+                !it.chat.busy &&
+                    !it.chat.unread &&
+                    !(it.preview.isBlank() && !it.chat.unread) &&
+                    seenIds.add(it.chat.conversationId)
+            }
             .sortedByDescending { summary ->
                 if (summary.lastActivity > 0) summary.lastActivity
                 else when (val c = summary.chat) {
@@ -377,10 +391,10 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                 ChatUpdate(
                     chat = summary.chat,
                     kind = UpdateKind.TO_REVIEW,
-                    line = summary.preview.ifBlank { readLabel },
+                    line = summary.preview,
                 )
             }
-        fromServerDone + fromMarked + settledSummaries
+        fromServerDone + settledSummaries
     }
 
     val merged = remember(forYouItems, activityItems, readItems) {
@@ -393,21 +407,108 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
         collapseInboxItemsByBot(merged.items, mainThreadIdByBot)
     }
     val allItems = collapsed.items
-    val markableIds = merged.markableIds
-    val collapsedByPrimary = collapsed.mergedItemsByPrimary
     val faces = remember(state, allItems) {
         allItems.associate { it.id to MausState.forChat(it.chat, state) }
     }
+    val rowModels = remember(allItems, state, isJa) {
+        allItems.map { update ->
+            val liveBot = (update.chat as? Chat.BotChat)?.let { state.bot(it.bot.id) ?: it.bot }
+            val liveRoom = (update.chat as? Chat.RoomChat)?.let { roomChat ->
+                state.rooms.firstOrNull { it.id == roomChat.room.id } ?: roomChat.room
+            }
+            val liveWorking = update.kind == UpdateKind.WORKING ||
+                update.chat.busy ||
+                (liveRoom != null && liveRoom.busyBotId != null) ||
+                (liveBot != null && (
+                    liveBot.busy == true ||
+                        liveBot.tasks.orEmpty().any {
+                            it.busy == true || it.activity == "working" || it.activity == "running"
+                        }
+                    ))
+            val roomBusyBot = liveRoom?.busyBotId?.let { bid -> state.bot(bid) }
+            val waitingOnTeammate = (liveBot != null && (
+                liveBot.waitingOnTeammate == true ||
+                    liveBot.waitingForTeammates == true ||
+                    liveBot.tasks.orEmpty().any {
+                        it.waitingOnTeammate == true || it.waitingForTeammates == true
+                    }
+                )) || (roomBusyBot != null && (
+                roomBusyBot.waitingOnTeammate == true || roomBusyBot.waitingForTeammates == true
+                ))
+            val runtimeStatus = state.threadStatuses[update.chat.threadId]
+                ?: liveBot?.tasks.orEmpty()
+                    .firstOrNull {
+                        it.busy == true || it.activity == "working" || it.activity == "running"
+                    }
+                    ?.let { state.threadStatuses[it.threadId] }
+            val workingActivityLine = if (liveWorking) {
+                WorkingSteps.formatLiveActivity(
+                    activity = liveBot?.activity ?: roomBusyBot?.activity,
+                    waitingOnTeammate = waitingOnTeammate,
+                    runtimeStatus = runtimeStatus,
+                    phraseIndex = 0,
+                    isJa = isJa,
+                )
+            } else {
+                null
+            }
+            val threadLabelResult = if (liveBot != null) {
+                val extracted = HomeThreadLabels.extract(
+                    bot = liveBot,
+                    expanded = false,
+                    queuedThreadIds = state.queuedThreadIds,
+                    isJa = isJa,
+                )
+                val filtered = extracted.running
+                    .filter {
+                        it.status == HomeThreadStatus.WORKING ||
+                            it.status == HomeThreadStatus.WAITING ||
+                            it.status == HomeThreadStatus.TEAMMATE ||
+                            it.status == HomeThreadStatus.QUEUED
+                    }
+                    .filterNot {
+                        it.task.threadId == liveBot.threadId &&
+                            (it.title == "メイン" || it.title == "Main")
+                    }
+                filtered to (if (filtered.isNotEmpty()) extracted.runningMore else 0)
+            } else {
+                emptyList<HomeThreadLabel>() to 0
+            }
+            InboxRowModel(
+                update = update,
+                section = classifyInboxSection(update, liveWorking),
+                liveBot = liveBot,
+                liveWorking = liveWorking,
+                waitingOnTeammate = waitingOnTeammate,
+                workingActivityLine = workingActivityLine,
+                threadLabels = threadLabelResult.first,
+                runningMore = threadLabelResult.second,
+            )
+        }
+    }
+    val sections = remember(rowModels) {
+        listOf(InboxSection.NEEDS_YOU, InboxSection.WORKING, InboxSection.RECENT)
+            .mapNotNull { section ->
+                val entries = rowModels.filter { it.section == section }
+                if (entries.isEmpty()) null else section to entries
+            }
+    }
+    val activeCount = remember(rowModels) {
+        rowModels.count { it.section == InboxSection.NEEDS_YOU || it.section == InboxSection.WORKING }
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -417,19 +518,35 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (loadingInbox) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (activeCount > 0) {
+                        Text(
+                            text = if (isJa) "${activeCount} 件稼働中" else "$activeCount active",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = secondaryTint,
+                        )
+                    }
+                    if (loadingInbox) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
                 }
             }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
 
             LazyColumn(
-                modifier = Modifier.heightIn(min = 220.dp, max = 520.dp),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
+                modifier = Modifier.heightIn(min = 220.dp, max = 640.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
             ) {
-                if (allItems.isEmpty()) {
+                if (sections.isEmpty()) {
                     item(key = "empty-inbox") {
                         EmptyState(
                             title = if (isJa) "受信ボックス" else "Inbox",
@@ -438,116 +555,56 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                         )
                     }
                 } else {
-                    items(allItems, key = { it.chat.conversationId }) { update ->
-                        val liveBot = (update.chat as? Chat.BotChat)?.let { state.bot(it.bot.id) ?: it.bot }
-                        val liveRoom = (update.chat as? Chat.RoomChat)?.let { roomChat ->
-                            state.rooms.firstOrNull { it.id == roomChat.room.id } ?: roomChat.room
+                    sections.forEachIndexed { sectionIndex, (section, entries) ->
+                        item(key = "section-header-${section.name}") {
+                            InboxSectionHeader(
+                                section = section,
+                                count = entries.size,
+                                isJa = isJa,
+                                topPadding = if (sectionIndex == 0) 12.dp else 16.dp,
+                            )
                         }
-                        val liveWorking = update.kind == UpdateKind.WORKING ||
-                            update.chat.busy ||
-                            (liveRoom != null && liveRoom.busyBotId != null) ||
-                            (liveBot != null && (
-                                liveBot.busy == true ||
-                                    liveBot.tasks.orEmpty().any {
-                                        it.busy == true || it.activity == "working" || it.activity == "running"
-                                    }
-                                ))
-                        val roomBusyBot = liveRoom?.busyBotId?.let { bid -> state.bot(bid) }
-                        val waitingOnTeammate = (liveBot != null && (
-                            liveBot.waitingOnTeammate == true ||
-                                liveBot.waitingForTeammates == true ||
-                                liveBot.tasks.orEmpty().any {
-                                    it.waitingOnTeammate == true || it.waitingForTeammates == true
-                                }
-                            )) || (roomBusyBot != null && (
-                            roomBusyBot.waitingOnTeammate == true || roomBusyBot.waitingForTeammates == true
-                            ))
-                        val runtimeStatus = state.threadStatuses[update.chat.threadId]
-                            ?: liveBot?.tasks.orEmpty()
-                                .firstOrNull {
-                                    it.busy == true || it.activity == "working" || it.activity == "running"
-                                }
-                                ?.let { state.threadStatuses[it.threadId] }
-                        val workingActivityLine = remember(
-                            liveWorking,
-                            liveBot?.activity,
-                            roomBusyBot?.activity,
-                            waitingOnTeammate,
-                            runtimeStatus,
-                            isJa,
-                        ) {
-                            if (liveWorking) {
-                                WorkingSteps.formatLiveActivity(
-                                    activity = liveBot?.activity ?: roomBusyBot?.activity,
-                                    waitingOnTeammate = waitingOnTeammate,
-                                    runtimeStatus = runtimeStatus,
-                                    phraseIndex = 0,
-                                    isJa = isJa,
-                                )
-                            } else {
-                                null
-                            }
-                        }
-                        val threadLabelResult = remember(liveBot, state.queuedThreadIds, isJa) {
-                            if (liveBot != null) {
-                                val extracted = HomeThreadLabels.extract(
-                                    bot = liveBot,
-                                    expanded = false,
-                                    queuedThreadIds = state.queuedThreadIds,
-                                    isJa = isJa,
-                                )
-                                val filtered = extracted.running
-                                    .filter {
-                                        it.status == HomeThreadStatus.WORKING ||
-                                            it.status == HomeThreadStatus.WAITING ||
-                                            it.status == HomeThreadStatus.TEAMMATE ||
-                                            it.status == HomeThreadStatus.QUEUED
-                                    }
-                                    .filterNot {
-                                        it.task.threadId == liveBot.threadId &&
-                                            (it.title == "メイン" || it.title == "Main")
-                                    }
-                                filtered to (if (filtered.isNotEmpty()) extracted.runningMore else 0)
-                            } else {
-                                emptyList<HomeThreadLabel>() to 0
-                            }
-                        }
-                        val collapsedItems = collapsedByPrimary[update.chat.conversationId] ?: listOf(update)
-                        val markableCollapsed = collapsedItems.filter { it.chat.conversationId in markableIds }
-                        val canMarkRead = markableCollapsed.isNotEmpty() &&
-                            update.card?.isPending != true
-                        UpdateRow(
-                            update = update,
-                            face = faces[update.id] ?: MausState.IDLE,
-                            isJa = isJa,
-                            isWorking = liveWorking,
-                            waitingOnTeammate = waitingOnTeammate,
-                            workingActivityLine = workingActivityLine,
-                            threadLabels = threadLabelResult.first,
-                            runningMore = threadLabelResult.second,
-                            onOpen = { onOpen(update.chat) },
-                            onOpenTask = { task ->
-                                if (liveBot != null) {
-                                    onOpen(Chat.BotChat(liveBot.forTask(task.threadId) ?: liveBot))
-                                } else {
-                                    onOpen(update.chat)
-                                }
-                            },
-                            onMarkRead = if (canMarkRead) {
-                                {
-                                    val convIds = markableCollapsed.map { it.chat.conversationId }.toSet()
-                                    markedReadIds = markedReadIds + convIds
-                                    scope.launch {
-                                        markableCollapsed.forEach { collapsedItem ->
-                                            session.markRead(collapsedItem.chat)
-                                            rowIdByConv[collapsedItem.chat.conversationId]?.let { rid ->
-                                                session.markInboxDone(rid)?.let { updated -> inboxView = updated }
-                                            }
+                        item(key = "section-card-${section.name}") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    entries.forEachIndexed { rowIndex, entry ->
+                                        UpdateRow(
+                                            update = entry.update,
+                                            section = entry.section,
+                                            face = faces[entry.update.id] ?: MausState.IDLE,
+                                            isJa = isJa,
+                                            isWorking = entry.liveWorking,
+                                            waitingOnTeammate = entry.waitingOnTeammate,
+                                            workingActivityLine = entry.workingActivityLine,
+                                            threadLabels = entry.threadLabels,
+                                            runningMore = entry.runningMore,
+                                            onOpen = { onOpen(entry.update.chat) },
+                                            onOpenTask = { task ->
+                                                val liveBot = entry.liveBot
+                                                if (liveBot != null) {
+                                                    onOpen(Chat.BotChat(liveBot.forTask(task.threadId) ?: liveBot))
+                                                } else {
+                                                    onOpen(entry.update.chat)
+                                                }
+                                            },
+                                        )
+                                        if (rowIndex < entries.lastIndex) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 66.dp),
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            )
                                         }
                                     }
                                 }
-                            } else null,
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -556,8 +613,55 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun InboxSectionHeader(
+    section: InboxSection,
+    count: Int,
+    isJa: Boolean,
+    topPadding: Dp,
+) {
+    val dotColor: Color? = when (section) {
+        InboxSection.NEEDS_YOU -> AppColors.status.warning
+        InboxSection.WORKING -> AppColors.status.success
+        InboxSection.RECENT -> null
+    }
+    val textColor = when (section) {
+        InboxSection.NEEDS_YOU -> AppColors.status.warning
+        InboxSection.WORKING -> AppColors.status.success
+        InboxSection.RECENT -> secondaryTint
+    }
+    val title = when (section) {
+        InboxSection.NEEDS_YOU -> if (isJa) "要確認 ($count)" else "Needs you ($count)"
+        InboxSection.WORKING -> if (isJa) "作業中 ($count)" else "Working ($count)"
+        InboxSection.RECENT -> if (isJa) "最近の更新 ($count)" else "Recent ($count)"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = topPadding, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = textColor,
+        )
+    }
+}
+
+@Composable
 private fun UpdateRow(
     update: ChatUpdate,
+    section: InboxSection,
     face: MausState,
     isJa: Boolean,
     isWorking: Boolean,
@@ -567,13 +671,13 @@ private fun UpdateRow(
     runningMore: Int,
     onOpen: () -> Unit,
     onOpenTask: (BotTask) -> Unit,
-    onMarkRead: (() -> Unit)? = null,
 ) {
     val session = LocalCompanion.current.session
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var answering by remember(update.id) { mutableStateOf(false) }
     val card = update.card
+    val hasExtraContent = threadLabels.isNotEmpty() || (section == InboxSection.NEEDS_YOU && card?.isPending == true)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -581,18 +685,18 @@ private fun UpdateRow(
                 .fillMaxWidth()
                 .clickable(role = Role.Button, onClick = onOpen)
                 .padding(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 10.dp,
-                    bottom = if (threadLabels.isNotEmpty()) 4.dp else 10.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = if (threadLabels.isNotEmpty()) 4.dp else 12.dp,
                 ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = if (hasExtraContent) Alignment.Top else Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.size(40.dp)) {
+            Box(modifier = Modifier.size(38.dp)) {
                 ChatAvatar(
                     chat = update.chat,
-                    size = 40.dp,
+                    size = 38.dp,
                     state = face,
                     animated = face != MausState.IDLE,
                 )
@@ -613,36 +717,31 @@ private fun UpdateRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(update.chat.name, style = MaterialTheme.typography.titleSmall)
-                if (isWorking && !workingActivityLine.isNullOrBlank()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BotStatusBadge(
-                            status = BotVisualStatus.WORKING,
-                            size = 8.dp,
-                            modifier = Modifier.testTag("inbox-working-dot"),
-                        )
-                        Text(
-                            text = workingActivityLine,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AppColors.status.success,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                } else {
+                Text(
+                    text = update.chat.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val showWorkingLine = isWorking && !workingActivityLine.isNullOrBlank()
+                val subtitleText: String? = when {
+                    showWorkingLine -> workingActivityLine
+                    update.line.isNotBlank() -> update.line
+                    update.chat.unread -> if (isJa) "未読のメッセージ" else "Unread message"
+                    else -> null
+                }
+                if (subtitleText != null) {
                     Text(
-                        text = update.line.ifEmpty { " " },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = secondaryTint,
-                        maxLines = if (update.kind == UpdateKind.NEEDS_YOU) 3 else 1,
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (showWorkingLine) AppColors.status.success else secondaryTint,
+                        maxLines = if (section == InboxSection.NEEDS_YOU && !showWorkingLine) 3 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                if (update.kind == UpdateKind.NEEDS_YOU && card != null && card.isPending) {
+                if (section == InboxSection.NEEDS_YOU && card != null && card.isPending) {
                     val isQuestionCard = update.message?.let(QuestionCardRules::drawsQuestionCard) == true ||
                         card.questions.isNotEmpty()
                     if (card.skillRequest != null) {
@@ -696,50 +795,41 @@ private fun UpdateRow(
                         }
                     }
                 }
-                if (onMarkRead != null) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button, onClick = onMarkRead)
-                            .heightIn(min = 28.dp)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text(
-                            text = if (isJa) "既読にする" else "Mark read",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
             }
 
-            when {
-                isWorking -> CircularProgressIndicator(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .size(16.dp)
-                        .testTag("inbox-working-indicator"),
-                    strokeWidth = 2.dp,
-                    color = AppColors.status.success,
-                )
-                update.kind == UpdateKind.NEEDS_YOU -> Unit
-                else -> Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 10.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .size(10.dp)
-                            .background(Color(MausPalette.argb(update.chat.color)), CircleShape),
+            Box(
+                modifier = Modifier
+                    .padding(top = if (hasExtraContent) 8.dp else 0.dp)
+                    .width(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    isWorking -> CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .testTag("inbox-working-indicator"),
+                        strokeWidth = 1.75.dp,
+                        color = AppColors.status.success,
                     )
-                    Icon(
+                    section == InboxSection.NEEDS_YOU && card?.isPending == true -> Unit
+                    section == InboxSection.NEEDS_YOU -> Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = secondaryTint.copy(alpha = 0.5f),
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    update.chat.unread -> Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.tertiary)
+                            .testTag("inbox-unread-dot"),
+                    )
+                    else -> Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = secondaryTint.copy(alpha = 0.5f),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -750,8 +840,10 @@ private fun UpdateRow(
                 runningMore = runningMore,
                 activeMore = 0,
                 isJa = isJa,
-                indentStart = 72.dp,
+                indentStart = 58.dp,
+                indentEnd = 12.dp,
                 onOpenTask = onOpenTask,
+                modifier = Modifier.padding(bottom = 2.dp),
             )
         }
     }

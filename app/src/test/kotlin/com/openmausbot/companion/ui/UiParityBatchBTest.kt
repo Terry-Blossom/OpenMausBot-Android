@@ -12,6 +12,7 @@ import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.Fleet
 import com.openmausbot.companion.core.Frame
+import com.openmausbot.companion.core.OptionCard
 import com.openmausbot.companion.core.StreamFrame
 import com.openmausbot.companion.storage.AppLanguage
 import kotlin.test.assertEquals
@@ -94,6 +95,50 @@ class UiParityBatchBTest {
         assertTrue(c1.conversationId in merged.markableIds)
         assertTrue(c2.conversationId in merged.markableIds)
         assertFalse(c3.conversationId in merged.markableIds)
+    }
+
+    @Test
+    fun `classifyInboxSection prioritizes pending card and waiting-on-you then liveWorking then needsYou kind then recent`() {
+        val pendingCard = OptionCard(title = "Approve", options = listOf("Yes", "No"))
+        val idleChat = Chat.BotChat(bot(id = "b1", name = "One", busy = false))
+        val waitingChat = Chat.BotChat(bot(id = "b2", name = "Two", busy = true).copy(activity = "waiting-on-you"))
+        val workingChat = Chat.BotChat(bot(id = "b3", name = "Three", busy = true).copy(activity = "run_command"))
+
+        assertEquals(
+            InboxSection.NEEDS_YOU,
+            classifyInboxSection(
+                update = ChatUpdate(idleChat, UpdateKind.WORKING, "Needs approval", card = pendingCard),
+                liveWorking = true,
+            ),
+        )
+        assertEquals(
+            InboxSection.NEEDS_YOU,
+            classifyInboxSection(
+                update = ChatUpdate(waitingChat, UpdateKind.WORKING, "Waiting on you"),
+                liveWorking = true,
+            ),
+        )
+        assertEquals(
+            InboxSection.WORKING,
+            classifyInboxSection(
+                update = ChatUpdate(workingChat, UpdateKind.NEEDS_YOU, "Server note"),
+                liveWorking = true,
+            ),
+        )
+        assertEquals(
+            InboxSection.NEEDS_YOU,
+            classifyInboxSection(
+                update = ChatUpdate(idleChat, UpdateKind.NEEDS_YOU, "Mentioned you"),
+                liveWorking = false,
+            ),
+        )
+        assertEquals(
+            InboxSection.RECENT,
+            classifyInboxSection(
+                update = ChatUpdate(idleChat, UpdateKind.TO_REVIEW, "Done"),
+                liveWorking = false,
+            ),
+        )
     }
 
     @Test
@@ -272,14 +317,136 @@ class UiParityBatchBTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("受信ボックス").assertIsDisplayed()
+        compose.onNodeWithText("1 件稼働中").assertIsDisplayed()
+        compose.onNodeWithText("作業中 (1)").assertIsDisplayed()
+        compose.onNodeWithText("最近の更新 (1)").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("要確認", substring = true).fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("あなた宛て").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("アクティビティ").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("既読").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("既読にする").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Mark read").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("メイン").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("Main").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithTag("inbox-working-dot", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithTag("inbox-unread-dot", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Alpha").assertIsDisplayed()
         compose.onNodeWithText("Beta").assertIsDisplayed()
         compose.onNodeWithText("Done summary text").assertIsDisplayed()
+    }
+
+    @Test
+    fun `updatesSheet shows unread dot only for unread recent items and omits mark read button`() {
+        val mockServer = MockWebServer().also { server = it }
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/inbox" -> MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"rows":[{"id":"r-done","botId":"b3","threadId":"thread-b3","text":"Already read","tab":"done","done":true,"at":10.0}]}""",
+                    )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        mockServer.start()
+
+        val needsBot = bot(id = "b1", name = "Gamma", busy = false).copy(activity = "waiting-on-you")
+        val unreadBot = bot(id = "b2", name = "Delta", busy = false).copy(unread = true, messages = emptyList())
+        val readBot = bot(id = "b3", name = "Epsilon", busy = false).copy(unread = false)
+        val emptyIdleRoom = room(id = "r-empty").copy(name = "全員", messages = emptyList(), unread = false)
+        val wiring = WiringScene(
+            connection = Connection(
+                id = "inbox-sections-fixture",
+                name = "Studio Mac",
+                host = "127.0.0.1",
+                port = mockServer.port,
+            ),
+            fleet = Fleet(listOf(needsBot, unreadBot, readBot), listOf(emptyIdleRoom)),
+            language = AppLanguage.JA,
+            events = {
+                flow {
+                    emit(StreamFrame(Frame.Hello(cursor = "inbox:4", resumed = false), seq = 1))
+                    awaitCancellation()
+                }
+            },
+        ).also { scene = it }
+
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    UpdatesSheet(onOpen = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.runOnIdle { wiring.session.connect() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Gamma").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Delta").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Already read").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("要確認 (1)").assertIsDisplayed()
+        compose.onNodeWithText("最近の更新 (2)").assertIsDisplayed()
+        compose.onNodeWithText("未読のメッセージ").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("全員").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("作業中", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("既読にする").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Mark read").fetchSemanticsNodes().isEmpty())
+        assertEquals(1, compose.onAllNodesWithTag("inbox-unread-dot", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `updatesSheet omits mark read and renders english section headers`() {
+        val mockServer = MockWebServer().also { server = it }
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/inbox" -> MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"rows":[]}""")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        mockServer.start()
+
+        val needsBot = bot(id = "b1", name = "Gamma", busy = false).copy(activity = "waiting-on-you")
+        val unreadBot = bot(id = "b2", name = "Delta", busy = false).copy(unread = true)
+        val wiring = WiringScene(
+            connection = Connection(
+                id = "inbox-en-fixture",
+                name = "Studio Mac",
+                host = "127.0.0.1",
+                port = mockServer.port,
+            ),
+            fleet = Fleet(listOf(needsBot, unreadBot), emptyList()),
+            language = AppLanguage.EN,
+            events = {
+                flow {
+                    emit(StreamFrame(Frame.Hello(cursor = "inbox:5", resumed = false), seq = 1))
+                    awaitCancellation()
+                }
+            },
+        ).also { scene = it }
+
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    UpdatesSheet(onOpen = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.runOnIdle { wiring.session.connect() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Gamma").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Delta").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Inbox").assertIsDisplayed()
+        compose.onNodeWithText("1 active").assertIsDisplayed()
+        compose.onNodeWithText("Needs you (1)").assertIsDisplayed()
+        compose.onNodeWithText("Recent (1)").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Working", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Mark read").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("既読にする").fetchSemanticsNodes().isEmpty())
     }
 
     @Test

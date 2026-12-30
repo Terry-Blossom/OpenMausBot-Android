@@ -1475,12 +1475,13 @@ internal fun HomeThreadLabelRows(
     indentStart: Dp,
     onOpenTask: (BotTask) -> Unit,
     modifier: Modifier = Modifier,
+    indentEnd: Dp = 12.dp,
 ) {
     if (labels.isEmpty() && runningMore == 0 && activeMore == 0) return
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = indentStart, end = 12.dp, bottom = 6.dp),
+            .padding(start = indentStart, end = indentEnd, bottom = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         labels.forEach { label ->
