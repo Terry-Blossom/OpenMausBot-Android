@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -283,20 +286,30 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
     val strings = LocalAppStrings.current
     var inboxView by remember { mutableStateOf<InboxView?>(null) }
     var loadingInbox by remember { mutableStateOf(true) }
+    var inboxLoadError by remember { mutableStateOf(false) }
+    var inboxReloadNonce by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(inboxReloadNonce) {
         loadingInbox = true
-        inboxView = session.fetchInbox()
+        inboxLoadError = false
+        val fetched = session.fetchInbox()
+        if (fetched != null) {
+            inboxView = fetched
+        } else {
+            inboxLoadError = true
+        }
         loadingInbox = false
     }
 
     fun resolveChatForRow(row: com.openmausbot.companion.core.InboxRow): Chat? =
         row.botId?.let { bid ->
-            val bot = state.bots.firstOrNull { it.id == bid } ?: return@let null
+            val bot = state.bots.firstOrNull { it.id == bid && it.hidden != true } ?: return@let null
             val tid = row.threadId
             Chat.BotChat(if (tid != null) bot.forTask(tid) ?: bot else bot)
         } ?: row.threadId?.let { tid ->
-            state.bots.firstOrNull { b -> b.threadId == tid || b.tasks.orEmpty().any { it.threadId == tid } }
+            state.bots.firstOrNull { b ->
+                b.hidden != true && (b.threadId == tid || b.tasks.orEmpty().any { it.threadId == tid })
+            }
                 ?.let { b -> Chat.BotChat(b.forTask(tid) ?: b) }
                 ?: state.rooms.firstOrNull { it.threadId == tid }?.let { Chat.RoomChat(it) }
         }
@@ -546,6 +559,27 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                 modifier = Modifier.heightIn(min = 220.dp, max = 640.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
             ) {
+                if (inboxLoadError && !loadingInbox) {
+                    item(key = "inbox-load-error") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (isJa) "最新の受信ボックスを読み込めませんでした" else "Couldn't refresh inbox",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { inboxReloadNonce += 1 }) {
+                                Text(if (isJa) "再試行" else "Retry")
+                            }
+                        }
+                    }
+                }
                 if (sections.isEmpty()) {
                     item(key = "empty-inbox") {
                         EmptyState(
@@ -566,7 +600,7 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                         }
                         item(key = "section-card-${section.name}") {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -658,6 +692,7 @@ private fun InboxSectionHeader(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UpdateRow(
     update: ChatUpdate,
@@ -676,6 +711,7 @@ private fun UpdateRow(
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var answering by remember(update.id) { mutableStateOf(false) }
+    var answerError by remember(update.id) { mutableStateOf<String?>(null) }
     val card = update.card
     val hasExtraContent = threadLabels.isNotEmpty() || (section == InboxSection.NEEDS_YOU && card?.isPending == true)
 
@@ -724,7 +760,7 @@ private fun UpdateRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val showWorkingLine = isWorking && !workingActivityLine.isNullOrBlank()
+                val showWorkingLine = section != InboxSection.NEEDS_YOU && isWorking && !workingActivityLine.isNullOrBlank()
                 val subtitleText: String? = when {
                     showWorkingLine -> workingActivityLine
                     update.line.isNotBlank() -> update.line
@@ -748,21 +784,22 @@ private fun UpdateRow(
                         Text(
                             if (isJa) "チャットを開いて SKILL.md を確認" else "Open the chat to review SKILL.md",
                             style = MaterialTheme.typography.labelMedium,
-                            color = secondaryTint,
+                            color = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.padding(top = 6.dp),
                         )
                     } else if (isQuestionCard) {
                         Text(
                             if (isJa) "チャットを開いて回答" else "Open chat to answer",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.padding(top = 6.dp),
                         )
                     } else {
                         // The answers are the card's own options, exactly as the chat
                         // screen draws them — never a choice invented here.
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(top = 6.dp),
                         ) {
                             card.options.forEach { option ->
@@ -771,14 +808,29 @@ private fun UpdateRow(
                                     onClick = {
                                         haptics.play(TactileAction.CHOOSE_APPROVAL)
                                         answering = true
+                                        answerError = null
                                         scope.launch {
-                                            ApprovalAnswers.choose(
-                                                session = session,
-                                                chat = update.chat,
-                                                card = card,
-                                                choice = option,
-                                                messageId = update.message?.id,
-                                            )
+                                            val errorBefore = session.actionError
+                                            val outcome = runCatching {
+                                                if (session.connection.value == null) {
+                                                    throw IllegalStateException(
+                                                        if (isJa) "コンピューターがオフラインです。" else "This computer is offline.",
+                                                    )
+                                                }
+                                                ApprovalAnswers.choose(
+                                                    session = session,
+                                                    chat = update.chat,
+                                                    card = card,
+                                                    choice = option,
+                                                    messageId = update.message?.id,
+                                                )
+                                            }
+                                            val sessionErr = session.actionError?.takeIf { it != errorBefore }
+                                            val failureMsg = outcome.exceptionOrNull()?.message ?: sessionErr
+                                            if (failureMsg != null) {
+                                                answerError = failureMsg
+                                                if (sessionErr != null) session.actionError = null
+                                            }
                                             answering = false
                                         }
                                     },
@@ -793,6 +845,14 @@ private fun UpdateRow(
                                 }
                             }
                         }
+                        answerError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -804,7 +864,7 @@ private fun UpdateRow(
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    isWorking -> CircularProgressIndicator(
+                    section != InboxSection.NEEDS_YOU && isWorking -> CircularProgressIndicator(
                         modifier = Modifier
                             .size(14.dp)
                             .testTag("inbox-working-indicator"),

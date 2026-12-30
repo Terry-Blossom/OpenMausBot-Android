@@ -38,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -191,7 +190,7 @@ private fun MarkdownCodeBlock(
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    val isJa = remember { Locale.getDefault().language == "ja" }
+    val isJa = LocalAppStrings.current.isJa
     var wrapped by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val lineCount = remember(text) { text.count { it == '\n' } + 1 }
@@ -240,7 +239,7 @@ private fun MarkdownCodeBlock(
                     if (isJa) "折り返し" else "Wrap"
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                color = if (wrapped) MaterialTheme.colorScheme.primary else muted,
+                color = if (wrapped) MaterialTheme.colorScheme.tertiary else muted,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .clickable { wrapped = !wrapped }
@@ -418,10 +417,7 @@ internal fun isPreviewableDesktopFile(path: String): Boolean {
 }
 
 @Composable
-private fun markdownLinkColor(): Color {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (isDark) Color(0xFF7DC0FF) else Color(0xFF005BBC)
-}
+private fun markdownLinkColor(): Color = MaterialTheme.colorScheme.tertiary
 
 @Composable
 private fun rememberLinkInlineContent(linkColor: Color): Map<String, InlineTextContent> =
@@ -468,6 +464,15 @@ private fun Set<InlineStyle>.toSpanStyle(): SpanStyle = SpanStyle(
     textDecoration = if (InlineStyle.STRIKE in this) TextDecoration.LineThrough else null,
 )
 
+private fun SpanStyle.asLinkStyle(styles: Set<InlineStyle>, linkColor: Color): SpanStyle = copy(
+    color = linkColor,
+    textDecoration = if (InlineStyle.STRIKE in styles) {
+        TextDecoration.combine(listOf(TextDecoration.LineThrough, TextDecoration.Underline))
+    } else {
+        TextDecoration.Underline
+    },
+)
+
 /**
  * Non-interactive styled preview for compact surfaces such as the reply chip.
  * Links are styled visibly without attaching [LinkAnnotation], so tapping the
@@ -481,10 +486,7 @@ internal fun markdownPreviewText(source: String): AnnotatedString {
             for (span in InlineMarkdown.previewSpans(source)) {
                 val baseStyle = span.styles.toSpanStyle()
                 val style = if (span.link?.isNotBlank() == true) {
-                    baseStyle.copy(
-                        color = linkColor,
-                        textDecoration = TextDecoration.Underline,
-                    )
+                    baseStyle.asLinkStyle(span.styles, linkColor)
                 } else {
                     baseStyle
                 }
@@ -517,10 +519,7 @@ private fun inline(text: String, tail: Boolean, muted: Color): AnnotatedString {
                         LinkAnnotation.Url(
                             url,
                             TextLinkStyles(
-                                style = style.copy(
-                                    color = linkColor,
-                                    textDecoration = TextDecoration.Underline,
-                                ),
+                                style = style.asLinkStyle(span.styles, linkColor),
                             ),
                             // With an opener the UriHandler is never consulted.
                             linkInteractionListener = LinkInteractionListener {

@@ -149,7 +149,7 @@ fun HandoffStatusBadge(
 ) {
     val text = remember(handoff, isJa) { HandoffCopy.transcriptBadge(handoff, isJa) } ?: return
     val dot = when (handoff.state) {
-        HandoffState.CLAIMED, HandoffState.WORKING -> MaterialTheme.colorScheme.primary
+        HandoffState.CLAIMED, HandoffState.WORKING -> AppColors.status.success
         HandoffState.WAITING -> AppColors.status.warning
         HandoffState.DONE -> AppColors.status.success
         HandoffState.FAILED -> MaterialTheme.colorScheme.error
@@ -364,6 +364,7 @@ fun TeammateWorkingPill(
                         CircularProgressIndicator(
                             modifier = Modifier.size(12.dp),
                             strokeWidth = 1.5.dp,
+                            color = AppColors.status.success,
                         )
                     }
                     Text(

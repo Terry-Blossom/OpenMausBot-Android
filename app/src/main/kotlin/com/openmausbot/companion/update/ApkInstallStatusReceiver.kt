@@ -16,6 +16,11 @@ class ApkInstallStatusReceiver : BroadcastReceiver() {
         if (intent.action != ApkInstaller.ACTION_INSTALL_STATUS) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        val sessionId = if (intent.hasExtra(PackageInstaller.EXTRA_SESSION_ID)) {
+            intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1).takeIf { it >= 0 }
+        } else {
+            null
+        }
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmIntent = IntentCompat.getParcelableExtra(
@@ -26,22 +31,28 @@ class ApkInstallStatusReceiver : BroadcastReceiver() {
                 if (confirmIntent == null) {
                     ApkInstaller.emitStatus(
                         InstallStatusEvent.Failed("Installer confirmation screen was unavailable."),
+                        sessionId,
                     )
                     return
                 }
                 val error = ApkInstaller.launchConfirmationIntent(context, confirmIntent)
                 if (error != null) {
-                    ApkInstaller.emitStatus(InstallStatusEvent.Failed(error))
+                    ApkInstaller.emitStatus(InstallStatusEvent.Failed(error), sessionId)
                 }
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
-                ApkInstaller.emitStatus(InstallStatusEvent.Success)
+                ApkInstaller.emitStatus(InstallStatusEvent.Success, sessionId)
+            }
+
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                ApkInstaller.emitStatus(InstallStatusEvent.Cancelled, sessionId)
             }
 
             else -> {
                 ApkInstaller.emitStatus(
                     InstallStatusEvent.Failed(formatFailureMessage(status, statusMessage)),
+                    sessionId,
                 )
             }
         }

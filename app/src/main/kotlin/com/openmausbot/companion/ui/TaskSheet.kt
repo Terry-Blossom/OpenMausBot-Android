@@ -350,169 +350,183 @@ fun TaskSheet(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (activeTab == THREAD_TAB_OPEN) {
-                    val workingGroups = groups.mapNotNull { group ->
-                        group.copy(tasks = group.tasks.filter(TaskRules::isWorking))
-                            .takeIf { it.tasks.isNotEmpty() }
-                    }
-                    val workingCount = workingGroups.sumOf { it.tasks.size }
-                    val unreadGroups = groups.mapNotNull { group ->
-                        group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread == true })
-                            .takeIf { it.tasks.isNotEmpty() }
-                    }
-                    val unreadCount = unreadGroups.sumOf { it.tasks.size }
-                    val doneGroups = groups.mapNotNull { group ->
-                        group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread != true })
-                            .takeIf { it.tasks.isNotEmpty() }
-                    }
-                    val doneCount = doneGroups.sumOf { it.tasks.size }
-                    val openSections = if (workingCount > 0 || unreadCount > 0) {
-                        buildList {
-                            if (workingCount > 0) {
-                                add("working" to workingGroups)
-                            }
-                            if (unreadCount > 0) {
-                                add("unread" to unreadGroups)
-                            }
-                            if (doneCount > 0) {
-                                add("done" to doneGroups)
-                            }
+                    if (openCount == 0) {
+                        item(key = "empty-open-threads") {
+                            Text(
+                                text = if (isJa) "開いているスレッドはありません" else "No open threads",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = secondaryTint,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                            )
                         }
                     } else {
-                        listOf("all" to groups)
-                    }
-                    openSections.forEach { (sectionKey, sectionGroups) ->
-                        if (sectionKey == "working") {
-                            item(key = "section-header-working") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(AppColors.status.success),
-                                    )
-                                    Text(
-                                        text = if (isJa) "作業中 ($workingCount)" else "Working ($workingCount)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = AppColors.status.success,
-                                    )
-                                }
-                            }
-                        } else if (sectionKey == "unread") {
-                            item(key = "section-header-unread") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            start = 20.dp,
-                                            end = 20.dp,
-                                            top = if (workingCount > 0) 12.dp else 4.dp,
-                                            bottom = 4.dp,
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                    )
-                                    Text(
-                                        text = if (isJa) "未読 ($unreadCount)" else "Unread ($unreadCount)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        } else if (sectionKey == "done") {
-                            item(key = "section-header-done") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = if (isJa) "作業完了 ($doneCount)" else "Done ($doneCount)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = secondaryTint,
-                                    )
-                                }
-                            }
+                        val workingGroups = groups.mapNotNull { group ->
+                            group.copy(tasks = group.tasks.filter(TaskRules::isWorking))
+                                .takeIf { it.tasks.isNotEmpty() }
                         }
-                        sectionGroups.forEachIndexed { index, group ->
-                            group.project?.let { project ->
-                                item(key = "group-$sectionKey-${group.id}") {
+                        val workingCount = workingGroups.sumOf { it.tasks.size }
+                        val unreadGroups = groups.mapNotNull { group ->
+                            group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread == true })
+                                .takeIf { it.tasks.isNotEmpty() }
+                        }
+                        val unreadCount = unreadGroups.sumOf { it.tasks.size }
+                        val doneGroups = groups.mapNotNull { group ->
+                            group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread != true })
+                                .takeIf { it.tasks.isNotEmpty() }
+                        }
+                        val doneCount = doneGroups.sumOf { it.tasks.size }
+                        val openSections = if (workingCount > 0 || unreadCount > 0) {
+                            buildList {
+                                if (workingCount > 0) {
+                                    add("working" to workingGroups)
+                                }
+                                if (unreadCount > 0) {
+                                    add("unread" to unreadGroups)
+                                }
+                                if (doneCount > 0) {
+                                    add("done" to doneGroups)
+                                }
+                            }
+                        } else {
+                            listOf("all" to groups)
+                        }
+                        openSections.forEach { (sectionKey, sectionGroups) ->
+                            if (sectionKey == "working") {
+                                item(key = "section-header-working") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(AppColors.status.success),
+                                        )
+                                        Text(
+                                            text = if (isJa) "作業中 ($workingCount)" else "Working ($workingCount)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = AppColors.status.success,
+                                        )
+                                    }
+                                }
+                            } else if (sectionKey == "unread") {
+                                item(key = "section-header-unread") {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(
                                                 start = 20.dp,
                                                 end = 20.dp,
-                                                top = if (index == 0) 4.dp else 12.dp,
+                                                top = if (workingCount > 0) 12.dp else 4.dp,
                                                 bottom = 4.dp,
                                             ),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = FolderOutlineIcon,
-                                            contentDescription = null,
-                                            tint = secondaryTint,
-                                            modifier = Modifier.size(14.dp),
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.tertiary),
                                         )
                                         Text(
-                                            text = project.name,
+                                            text = if (isJa) "未読 ($unreadCount)" else "Unread ($unreadCount)",
                                             style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                        )
+                                    }
+                                }
+                            } else if (sectionKey == "done") {
+                                item(key = "section-header-done") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (isJa) "作業完了 ($doneCount)" else "Done ($doneCount)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
                                             color = secondaryTint,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
                             }
-                            items(group.tasks, key = { it.threadId }) { task ->
-                                TaskRow(
-                                    task = task,
-                                    chat = current,
-                                    enabled = !saving,
-                                    now = now,
-                                    queued = task.threadId in state.queuedThreadIds,
-                                    allowSelectCurrent = allowSelectCurrent,
-                                    onSwitch = {
-                                        saving = true
-                                        error = null
-                                        scope.launch {
-                                            val selected = switchTask(session, task, current)
-                                            saving = false
-                                            if (selected == null) failed() else {
-                                                onDismiss()
-                                                onSelectTask(selected.target)
-                                            }
+                            sectionGroups.forEachIndexed { index, group ->
+                                group.project?.let { project ->
+                                    item(key = "group-$sectionKey-${group.id}") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    start = 20.dp,
+                                                    end = 20.dp,
+                                                    top = if (index == 0) 4.dp else 12.dp,
+                                                    bottom = 4.dp,
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = FolderOutlineIcon,
+                                                contentDescription = null,
+                                                tint = secondaryTint,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = project.name,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = secondaryTint,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
-                                    },
-                                    onRename = {
-                                        title = task.title
-                                        error = null
-                                        renaming = task
-                                    },
-                                    onSnooze = if (current is Chat.BotChat) {
-                                        { error = null; pendingSnooze = task.threadId }
-                                    } else {
-                                        null
-                                    },
-                                    onDelete = { error = null; pendingDelete = task },
-                                    onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
-                                    onPin = pinHandler,
-                                )
+                                    }
+                                }
+                                items(group.tasks, key = { it.threadId }) { task ->
+                                    TaskRow(
+                                        task = task,
+                                        chat = current,
+                                        enabled = !saving,
+                                        now = now,
+                                        queued = task.threadId in state.queuedThreadIds,
+                                        allowSelectCurrent = allowSelectCurrent,
+                                        onSwitch = {
+                                            saving = true
+                                            error = null
+                                            scope.launch {
+                                                val selected = switchTask(session, task, current)
+                                                saving = false
+                                                if (selected == null) failed() else {
+                                                    onDismiss()
+                                                    onSelectTask(selected.target)
+                                                }
+                                            }
+                                        },
+                                        onRename = {
+                                            title = task.title
+                                            error = null
+                                            renaming = task
+                                        },
+                                        onSnooze = if (current is Chat.BotChat) {
+                                            { error = null; pendingSnooze = task.threadId }
+                                        } else {
+                                            null
+                                        },
+                                        onDelete = { error = null; pendingDelete = task },
+                                        onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
+                                        onPin = pinHandler,
+                                    )
+                                }
                             }
                         }
                     }
@@ -767,7 +781,7 @@ private fun TaskSheetTabPill(
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 40.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(
                 if (selected) MaterialTheme.colorScheme.surfaceContainerLowest
                 else Color.Transparent,

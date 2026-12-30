@@ -168,4 +168,26 @@ class AttachmentRulesTest {
         assertEquals("image/gif" to "gif", sniffImageMimeType("GIF89a".toByteArray(Charsets.ISO_8859_1)))
         assertEquals("image/png" to "png", sniffImageMimeType(byteArrayOf(1, 2, 3)))
     }
+
+    @Test
+    fun `preview filename sanitization strips path separators and parent traversal`() {
+        assertEquals("report.pdf", FilePreviewRules.sanitizeFilename("../../secret/report.pdf"))
+        assertEquals("notes.txt", FilePreviewRules.sanitizeFilename("""C:\Users\x\..\notes.txt"""))
+        assertEquals("secret.txt", FilePreviewRules.sanitizeFilename("..secret.txt"))
+        assertEquals("file", FilePreviewRules.sanitizeFilename("../.."))
+        assertEquals("file", FilePreviewRules.sanitizeFilename("   "))
+    }
+
+    @Test
+    fun `gallery MIME resolution prefers sniffed type and normalizes image jpg`() {
+        val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val unknownBytes = byteArrayOf(1, 2, 3, 4)
+
+        assertEquals("image/jpeg" to "jpg", resolveGalleryImageMimeType("image/png", jpegBytes))
+        assertEquals("image/png" to "png", resolveGalleryImageMimeType("image/jpg", pngBytes))
+        assertEquals("image/jpeg" to "jpg", resolveGalleryImageMimeType("image/jpg", unknownBytes))
+        assertEquals("image/heic" to "heic", resolveGalleryImageMimeType("image/heic", unknownBytes))
+        assertEquals("image/png" to "png", resolveGalleryImageMimeType("application/octet-stream", unknownBytes))
+    }
 }

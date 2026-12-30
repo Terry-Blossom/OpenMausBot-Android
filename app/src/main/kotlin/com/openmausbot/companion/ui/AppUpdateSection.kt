@@ -190,19 +190,23 @@ internal object UpdateUiPolicy {
             isError = true,
         )
 
-        is UpdateUiState.DownloadFailed -> UpdateUiCopy(
-            status = if (isJa) "ダウンロードに失敗しました" else "Download failed",
-            detail = if (isJa) {
+        is UpdateUiState.DownloadFailed -> {
+            val guidance = if (isJa) {
                 "通信状態を確認して、もう一度お試しください。"
             } else {
                 "Check your connection and try again."
-            },
-            primaryLabel = if (isJa) "再試行" else "Retry",
-            primaryAction = UpdateAction.UPDATE,
-            secondaryLabel = releaseLinkLabel(state.release, isJa),
-            secondaryAction = releaseLinkAction(state.release),
-            isError = true,
-        )
+            }
+            val reason = state.message?.trim()?.takeIf { it.isNotBlank() }
+            UpdateUiCopy(
+                status = if (isJa) "ダウンロードに失敗しました" else "Download failed",
+                detail = if (reason != null) "$guidance\n($reason)" else guidance,
+                primaryLabel = if (isJa) "再試行" else "Retry",
+                primaryAction = UpdateAction.UPDATE,
+                secondaryLabel = releaseLinkLabel(state.release, isJa),
+                secondaryAction = releaseLinkAction(state.release),
+                isError = true,
+            )
+        }
 
         is UpdateUiState.InstallFailed -> {
             val guidance = if (isJa) {
@@ -216,6 +220,8 @@ internal object UpdateUiPolicy {
                 detail = if (reason != null) "$guidance\n($reason)" else guidance,
                 primaryLabel = if (isJa) "再試行" else "Retry",
                 primaryAction = UpdateAction.INSTALL,
+                secondaryLabel = releaseLinkLabel(state.release, isJa),
+                secondaryAction = releaseLinkAction(state.release),
                 isError = true,
             )
         }
@@ -285,6 +291,7 @@ internal fun AppUpdateSection(
         scope.launch {
             try {
                 state = if (useCustomUpdater) {
+                    ApkInstaller.clearStatusEvents()
                     withContext(Dispatchers.IO) { updater.value.install(release) }
                         .toUiState(release)
                 } else {
@@ -300,10 +307,13 @@ internal fun AppUpdateSection(
                     if (verificationError != null) {
                         UpdateUiState.InstallFailed(release, verificationError)
                     } else {
-                        val outcome = if (activeInstaller is ApkInstaller) {
-                            activeInstaller.launch(apk)
-                        } else {
-                            withContext(Dispatchers.IO) { activeInstaller.install(apk) }
+                        ApkInstaller.clearStatusEvents()
+                        val outcome = withContext(Dispatchers.IO) {
+                            if (activeInstaller is ApkInstaller) {
+                                activeInstaller.launch(apk)
+                            } else {
+                                activeInstaller.install(apk)
+                            }
                         }
                         outcome.toUiState(release)
                     }
@@ -321,10 +331,16 @@ internal fun AppUpdateSection(
     LaunchedEffect(launchedRelease) {
         if (launchedRelease == null) return@LaunchedEffect
         ApkInstaller.statusEvents.collect { event ->
-            if (event is InstallStatusEvent.Failed) {
-                val current = state
-                if (current is UpdateUiState.InstallLaunched && current.release == launchedRelease) {
-                    state = UpdateUiState.InstallFailed(current.release, event.message)
+            val current = state
+            if (current is UpdateUiState.InstallLaunched && current.release == launchedRelease) {
+                when (event) {
+                    is InstallStatusEvent.Failed -> {
+                        state = UpdateUiState.InstallFailed(current.release, event.message)
+                    }
+                    InstallStatusEvent.Cancelled -> {
+                        state = UpdateUiState.UpdateAvailable(versionName, current.release)
+                    }
+                    InstallStatusEvent.Success -> Unit
                 }
             }
         }
@@ -403,13 +419,27 @@ internal fun AppUpdateSection(
                 UpdateAction.INSTALL -> when (val current = state) {
                     is UpdateUiState.PermissionRequired -> runInstall(current.release)
                     is UpdateUiState.InstallLaunched -> runInstall(current.release)
-                    is UpdateUiState.InstallFailed -> runInstall(current.release)
+                    is UpdateUiState.InstallFailed -> {
+                        val release = current.release
+                        scope.launch {
+                            val hasCachedApk = withContext(Dispatchers.IO) {
+                                updater.value.apkFile(release).isFile
+                            }
+                            if (state !is UpdateUiState.InstallFailed) return@launch
+                            if (hasCachedApk) {
+                                runInstall(release)
+                            } else {
+                                runUpdate(release)
+                            }
+                        }
+                    }
                     else -> Unit
                 }
                 UpdateAction.OPEN_RELEASE -> when (val current = state) {
                     is UpdateUiState.UpdateAvailable -> openReleasePage(context, current.release.htmlUrl)
                     is UpdateUiState.InstallLaunched -> openReleasePage(context, current.release.htmlUrl)
                     is UpdateUiState.DownloadFailed -> openReleasePage(context, current.release.htmlUrl)
+                    is UpdateUiState.InstallFailed -> openReleasePage(context, current.release.htmlUrl)
                     else -> Unit
                 }
             }

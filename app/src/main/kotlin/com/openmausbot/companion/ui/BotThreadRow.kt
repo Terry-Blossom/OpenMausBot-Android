@@ -119,7 +119,7 @@ internal fun BotThreadRow(
                                     task.isWaitingOnTeammate -> secondaryTint
                                     task.activity == "queued" || queued -> secondaryTint
                                     showWorkingSpinner -> AppColors.status.success
-                                    else -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.tertiary
                                 },
                             )
                         }
@@ -128,7 +128,7 @@ internal fun BotThreadRow(
                         Text(
                             if (isJa) "未読" else "Unread",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.tertiary,
                         )
                     }
                 }

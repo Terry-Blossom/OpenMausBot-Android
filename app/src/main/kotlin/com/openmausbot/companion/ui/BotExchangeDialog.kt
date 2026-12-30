@@ -204,7 +204,7 @@ internal fun BotExchangeDialogContent(
         state == BotExchangeState.FAILED ||
             state == BotExchangeState.STOPPED ||
             state == BotExchangeState.EXPIRED -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.primary
+        else -> AppColors.status.success
     }
     val statusText = statusLabel?.trim()?.takeIf { it.isNotEmpty() }
     val doneWhenText = doneWhen?.trim()?.takeIf { it.isNotEmpty() }
@@ -367,6 +367,7 @@ internal fun BotExchangeDialogContent(
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.dp,
+                            color = AppColors.status.success,
                         )
                         Text(
                             text = if (isJa) "会話を読み込み中…" else "Loading conversation…",

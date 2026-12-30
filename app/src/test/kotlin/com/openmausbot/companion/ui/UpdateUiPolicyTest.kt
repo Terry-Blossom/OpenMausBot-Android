@@ -92,6 +92,7 @@ class UpdateUiPolicyTest {
         for (state in listOf(
             UpdateUiState.UpdateAvailable("0.11.30", noLink),
             UpdateUiState.DownloadFailed(noLink, "io"),
+            UpdateUiState.InstallFailed(noLink, "io"),
         )) {
             for (isJa in listOf(true, false)) {
                 val copy = UpdateUiPolicy.copy(state, isJa)
@@ -190,11 +191,13 @@ class UpdateUiPolicyTest {
     }
 
     @Test
-    fun `a failed download offers retry-download and the release link`() {
+    fun `a failed download offers retry-download, surfaces reason, and links the release`() {
         val state = UpdateUiState.DownloadFailed(release, "offline")
 
         val ja = UpdateUiPolicy.copy(state, true)
         assertEquals("ダウンロードに失敗しました", ja.status)
+        assertNotNull(ja.detail)
+        assertTrue(ja.detail!!.contains("offline"), ja.detail)
         assertEquals("再試行", ja.primaryLabel)
         assertEquals(UpdateAction.UPDATE, ja.primaryAction)
         assertEquals("リリースを開く", ja.secondaryLabel)
@@ -203,13 +206,18 @@ class UpdateUiPolicyTest {
 
         val en = UpdateUiPolicy.copy(state, false)
         assertEquals("Download failed", en.status)
+        assertNotNull(en.detail)
+        assertTrue(en.detail!!.contains("offline"), en.detail)
         assertEquals("Retry", en.primaryLabel)
         assertEquals(UpdateAction.UPDATE, en.primaryAction)
         assertEquals("Open release", en.secondaryLabel)
+
+        val noReason = UpdateUiPolicy.copy(UpdateUiState.DownloadFailed(release, "  "), false)
+        assertFalse(noReason.detail!!.contains("("), noReason.detail)
     }
 
     @Test
-    fun `a failed installer launch offers retry-install and surfaces error detail`() {
+    fun `a failed installer launch offers retry-install, release link, and surfaces error detail`() {
         val state = UpdateUiState.InstallFailed(release, "no installer")
 
         val ja = UpdateUiPolicy.copy(state, true)
@@ -218,6 +226,8 @@ class UpdateUiPolicyTest {
         assertTrue(ja.detail!!.contains("no installer"), ja.detail)
         assertEquals("再試行", ja.primaryLabel)
         assertEquals(UpdateAction.INSTALL, ja.primaryAction)
+        assertEquals("リリースを開く", ja.secondaryLabel)
+        assertEquals(UpdateAction.OPEN_RELEASE, ja.secondaryAction)
         assertTrue(ja.isError)
 
         val en = UpdateUiPolicy.copy(state, false)
@@ -226,6 +236,8 @@ class UpdateUiPolicyTest {
         assertTrue(en.detail!!.contains("no installer"), en.detail)
         assertEquals("Retry", en.primaryLabel)
         assertEquals(UpdateAction.INSTALL, en.primaryAction)
+        assertEquals("Open release", en.secondaryLabel)
+        assertEquals(UpdateAction.OPEN_RELEASE, en.secondaryAction)
         assertTrue(en.isError)
     }
 

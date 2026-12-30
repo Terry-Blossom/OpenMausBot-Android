@@ -1,6 +1,7 @@
 package com.openmausbot.companion.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -46,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +74,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.style.TextAlign
@@ -82,7 +85,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.exifinterface.media.ExifInterface
 import com.openmausbot.companion.R
 import com.openmausbot.companion.core.DownloadedFile
@@ -143,6 +148,16 @@ object FilePreviewRules {
     /** The name a bot's link points at, for the "Opening…" line. */
     fun nameForOpening(path: String): String =
         path.split('/', '\\').lastOrNull { it.isNotEmpty() }?.take(180) ?: "file"
+
+    internal fun sanitizeFilename(raw: String): String {
+        val base = raw
+            .split('/', '\\')
+            .lastOrNull { it.isNotBlank() }
+            ?.replace("..", "")
+            ?.trim()
+            .orEmpty()
+        return if (base.isEmpty() || base == "." || base == "..") "file" else base.take(180)
+    }
 
     fun noViewer(filename: String, isJa: Boolean = false): String =
         if (isJa) "このスマートフォンで $filename を開けるアプリがありません。"
@@ -336,7 +351,7 @@ private fun decodeLegacyOrientedBitmap(data: ByteArray, maximumEdge: Int): andro
 data class SaveImageResult(val ok: Boolean, val message: String)
 
 /** Sniff an image MIME type and file extension from leading magic bytes. */
-internal fun sniffImageMimeType(bytes: ByteArray): Pair<String, String> = when {
+internal fun sniffKnownImageMimeType(bytes: ByteArray): Pair<String, String>? = when {
     bytes.size >= 4 &&
         bytes[0] == 0x89.toByte() &&
         bytes[1] == 0x50.toByte() &&
@@ -360,7 +375,26 @@ internal fun sniffImageMimeType(bytes: ByteArray): Pair<String, String> = when {
         bytes[1] == 'I'.code.toByte() &&
         bytes[2] == 'F'.code.toByte() &&
         bytes[3] == '8'.code.toByte() -> "image/gif" to "gif"
-    else -> "image/png" to "png"
+    else -> null
+}
+
+/** Sniff an image MIME type and file extension from leading magic bytes, defaulting to PNG. */
+internal fun sniffImageMimeType(bytes: ByteArray): Pair<String, String> =
+    sniffKnownImageMimeType(bytes) ?: ("image/png" to "png")
+
+internal fun resolveGalleryImageMimeType(contentType: String, data: ByteArray): Pair<String, String> {
+    sniffKnownImageMimeType(data)?.let { return it }
+    val normalized = contentType.trim().lowercase().let { raw ->
+        if (raw == "image/jpg") "image/jpeg" else raw
+    }
+    return when {
+        normalized == "image/jpeg" -> "image/jpeg" to "jpg"
+        normalized == "image/webp" -> "image/webp" to "webp"
+        normalized == "image/gif" -> "image/gif" to "gif"
+        normalized == "image/png" -> "image/png" to "png"
+        normalized.startsWith("image/") -> normalized to normalized.substringAfter("image/").ifBlank { "png" }
+        else -> "image/png" to "png"
+    }
 }
 
 /** A downloaded file, on disk and in memory, ready to show. */
@@ -396,8 +430,10 @@ class FilePreviews(private val context: Context) {
     suspend fun store(download: DownloadedFile, requestGeneration: Long): FilePreviewItem? {
         staleCleanupComplete.await()
         if (!isCurrent(requestGeneration)) return null
+        if (download.data.isEmpty()) return null
+        val safeName = FilePreviewRules.sanitizeFilename(download.filename)
         val directory = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
-        val file = File(directory, download.filename)
+        val file = File(directory, safeName)
         try {
             file.writeBytes(download.data)
         } catch (error: Throwable) {
@@ -416,7 +452,7 @@ class FilePreviews(private val context: Context) {
             return null
         }
         replaced?.deleteRecursively()
-        return FilePreviewItem(file, download.filename, download.contentType, download.data)
+        return FilePreviewItem(file, safeName, download.contentType, download.data)
     }
 
     fun isCurrent(requestGeneration: Long): Boolean = synchronized(lock) { requestGeneration == generation }
@@ -444,27 +480,31 @@ class FilePreviews(private val context: Context) {
     }
 
     fun clear() {
-        synchronized(lock) {
+        val discarded = synchronized(lock) {
             ++generation
-            current = null
+            current.also { current = null }
         }
-        root.deleteRecursively()
+        discarded?.deleteRecursively()
     }
 
     /** Hand the file to the system. Returns the sentence to show when nothing will take it. */
     fun openWithSystem(item: FilePreviewItem, isJa: Boolean = false): String? {
+        val uri = contentUri(item)
         val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(contentUri(item), item.contentType)
+            .setDataAndType(uri, item.contentType)
+            .apply { clipData = ClipData.newRawUri(null, uri) }
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         return launchChooser(intent, item.filename, FilePreviewRules.noViewer(item.filename, isJa))
     }
 
     /** Share only the private content URI; neither the computer path nor its bearer token leaves the app. */
     fun share(item: FilePreviewItem, isJa: Boolean = false): String? {
+        val uri = contentUri(item)
         val intent = Intent(Intent.ACTION_SEND)
             .setType(item.contentType)
-            .putExtra(Intent.EXTRA_STREAM, contentUri(item))
+            .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_TITLE, item.filename)
+            .apply { clipData = ClipData.newRawUri(null, uri) }
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val title = if (isJa) "${item.filename} を共有" else "Share ${item.filename}"
         return launchChooser(intent, title, FilePreviewRules.noSharer(item.filename, isJa))
@@ -517,11 +557,15 @@ class FilePreviews(private val context: Context) {
                     },
                 )
             }
-            val (sniffedMime, sniffedExt) = sniffImageMimeType(item.data)
-            val mimeType = item.contentType.takeIf { it.startsWith("image/", ignoreCase = true) }
-                ?: sniffedMime
+            if (item.data.isEmpty()) {
+                return SaveImageResult(
+                    ok = false,
+                    message = if (isJa) "保存できませんでした" else "Couldn't save image",
+                )
+            }
+            val (mimeType, ext) = resolveGalleryImageMimeType(item.contentType, item.data)
             val displayName = item.filename.ifBlank {
-                "openmausbot-${System.currentTimeMillis()}.$sniffedExt"
+                "openmausbot-${System.currentTimeMillis()}.$ext"
             }
             val resolver = context.contentResolver
             val values = ContentValues().apply {
@@ -545,11 +589,19 @@ class FilePreviews(private val context: Context) {
                 val publish = ContentValues().apply {
                     put(MediaStore.Images.Media.IS_PENDING, 0)
                 }
-                resolver.update(uri, publish, null, null)
-                SaveImageResult(
-                    ok = true,
-                    message = if (isJa) "端末に保存しました" else "Saved to device",
-                )
+                val updated = resolver.update(uri, publish, null, null)
+                if (updated <= 0) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    SaveImageResult(
+                        ok = false,
+                        message = if (isJa) "保存できませんでした" else "Couldn't save image",
+                    )
+                } else {
+                    SaveImageResult(
+                        ok = true,
+                        message = if (isJa) "端末に保存しました" else "Saved to device",
+                    )
+                }
             } catch (_: Exception) {
                 runCatching { resolver.delete(uri, null, null) }
                 SaveImageResult(
@@ -714,6 +766,25 @@ private fun ImmersiveImageViewer(
     onSaveImage: (() -> SaveImageResult)?,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+        val controller = window?.let { WindowInsetsControllerCompat(it, view) }
+        val previousLightStatus = controller?.isAppearanceLightStatusBars
+        val previousLightNav = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (controller != null) {
+                if (previousLightStatus != null) {
+                    controller.isAppearanceLightStatusBars = previousLightStatus
+                }
+                if (previousLightNav != null) {
+                    controller.isAppearanceLightNavigationBars = previousLightNav
+                }
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     var bitmap by remember(item.file.absolutePath) { mutableStateOf<ImageBitmap?>(null) }
     var finished by remember(item.file.absolutePath) { mutableStateOf(false) }
@@ -1031,7 +1102,7 @@ private fun GenericFilePreview(item: FilePreviewItem) {
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), androidx.compose.foundation.shape.RoundedCornerShape(22.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(suffix, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Text(suffix, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
         Text(
             text = item.filename,
@@ -1047,7 +1118,11 @@ private fun GenericFilePreview(item: FilePreviewItem) {
             modifier = Modifier.padding(top = 6.dp),
         )
         Text(
-            text = "Use Open to view this file in a compatible app.",
+            text = if (LocalAppStrings.current.isJa) {
+                "対応アプリで表示するには「開く」を押してください。"
+            } else {
+                "Use Open to view this file in a compatible app."
+            },
             color = secondaryTint,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 16.dp),

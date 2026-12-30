@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -93,6 +96,10 @@ import com.openmausbot.companion.core.Instance
 import com.openmausbot.companion.core.ModelSelection
 import com.openmausbot.companion.core.Voice
 import com.openmausbot.companion.core.VoiceProvider
+import com.openmausbot.companion.core.isArchived
+import com.openmausbot.companion.core.isClosed
+import com.openmausbot.companion.core.listedThreads
+import com.openmausbot.companion.core.visibleTasks
 import com.openmausbot.companion.storage.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -131,7 +138,7 @@ internal fun AgentProfileSheet(
 
     // The record the sheet was opened on, so the form has an origin even after
     // the fleet drops the agent; `current` is what every action is applied to.
-    val opened = remember { bot }
+    val opened = remember(bot.id, bot.threadId) { bot }
     val current = state.bot(opened.id) ?: opened
     val currentTask = current.forTask(opened.threadId)
     // The model/busy an opened thread actually uses live on its task
@@ -151,6 +158,7 @@ internal fun AgentProfileSheet(
     var voices by remember { mutableStateOf<List<Voice>>(emptyList()) }
     var config by remember { mutableStateOf<ConfigStatus?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var switchingEngine by remember { mutableStateOf(false) }
 
     // The Model section. The draft survives rotation; starts immediately from
@@ -160,7 +168,7 @@ internal fun AgentProfileSheet(
     val planUsage by session.planUsage.collectAsState()
     var instances by remember { mutableStateOf(cachedInstances) }
     var modelsLoaded by remember { mutableStateOf(cachedModelsLoaded) }
-    var savedModel by remember { mutableStateOf(openedTask.modelSelection) }
+    var savedModel by remember(bot.id, bot.threadId) { mutableStateOf(openedTask.modelSelection) }
     var selectedInstanceId by rememberSaveable { mutableStateOf(openedTask.modelSelection.instanceId) }
     var selectedModelId by rememberSaveable { mutableStateOf(openedTask.modelSelection.model) }
     // "" is the engine default; the picker has no null row.
@@ -257,13 +265,17 @@ internal fun AgentProfileSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
         modifier = Modifier.testTag("agent-profile-sheet"),
     ) {
         val isJa = environment.chatPreferences.language.collectAsState().value == AppLanguage.JA
         val strings = LocalAppStrings.current
+        val actionError by session.actionErrorFlow.collectAsState()
         var profileTab by rememberSaveable { mutableStateOf(0) }
         var subPage by remember { mutableStateOf<ProfileSubPage?>(null) }
-        var showAllThreads by rememberSaveable { mutableStateOf(false) }
+        var showAllThreads by rememberSaveable(bot.id, bot.threadId) { mutableStateOf(false) }
         var pickingModel by remember { mutableStateOf(false) }
         var pickingEffort by remember { mutableStateOf(false) }
         var editingBackups by remember { mutableStateOf(false) }
@@ -336,7 +348,7 @@ internal fun AgentProfileSheet(
                     Text(
                         text = current.name,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (current.title.isNotBlank()) {
@@ -353,7 +365,8 @@ internal fun AgentProfileSheet(
                             .padding(top = 8.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(3.dp),
+                            .padding(3.dp)
+                            .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         val tabs = listOf(strings.detailsTab, strings.libraryTab, strings.computerTab)
@@ -361,10 +374,16 @@ internal fun AgentProfileSheet(
                             val selected = profileTab == idx
                             Box(
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
-                                    .clickable { profileTab = idx }
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.Tab,
+                                        onClick = { profileTab = idx },
+                                    )
                                     .padding(horizontal = 16.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = label,
@@ -374,6 +393,31 @@ internal fun AgentProfileSheet(
                                 )
                             }
                         }
+                    }
+                }
+
+                actionError?.takeIf { it.isNotBlank() }?.let { err ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
 
@@ -393,7 +437,7 @@ internal fun AgentProfileSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable { pickingModel = true }
                                     .padding(horizontal = 6.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -426,7 +470,7 @@ internal fun AgentProfileSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable { pickingEffort = true }
                                     .padding(horizontal = 6.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -440,7 +484,7 @@ internal fun AgentProfileSheet(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                         .padding(horizontal = 14.dp, vertical = 7.dp),
                                 ) {
@@ -454,7 +498,7 @@ internal fun AgentProfileSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable { editingBackups = true }
                                     .padding(horizontal = 6.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -543,19 +587,25 @@ internal fun AgentProfileSheet(
                                 icon = Icons.Filled.AddCircle,
                                 title = strings.newConversation,
                                 trailing = null,
+                                enabled = !saving,
                                 onClick = {
+                                    if (saving) return@ProfileNavRow
+                                    saving = true
+                                    session.actionError = null
                                     scope.launch {
-                                        session.createTask(current, null)?.let { created ->
-                                            onSelectThread?.invoke(created) ?: onDismiss()
+                                        try {
+                                            session.createTask(current, null)?.let { created ->
+                                                onSelectThread?.invoke(created) ?: onDismiss()
+                                            }
+                                        } finally {
+                                            saving = false
                                         }
                                     }
                                 },
                             )
                             val threads = remember(current) {
-                                val all = current.tasks.orEmpty().filter { it.archivedAt == null }
-                                val main = all.firstOrNull { it.threadId == current.threadId }
-                                val rest = all.filter { it.threadId != current.threadId }.sortedByDescending { it.createdAt }
-                                listOfNotNull(main) + rest
+                                val all = current.visibleTasks.filter { !it.isArchived && !it.isClosed }
+                                listedThreads(all)
                             }
                             val profileNow = rememberSnoozeNow(threads)
                             val visibleList = if (showAllThreads) threads else threads.take(3)
@@ -599,10 +649,18 @@ internal fun AgentProfileSheet(
                                 icon = Icons.Filled.AddCircle,
                                 title = strings.startFresh,
                                 trailing = null,
+                                enabled = !saving,
                                 onClick = {
+                                    if (saving) return@ProfileNavRow
+                                    saving = true
+                                    session.actionError = null
                                     scope.launch {
-                                        if (session.startFresh(current.id, current.threadId)) {
-                                            onDismiss()
+                                        try {
+                                            if (session.startFresh(current.id, opened.threadId)) {
+                                                onDismiss()
+                                            }
+                                        } finally {
+                                            saving = false
                                         }
                                     }
                                 },
@@ -611,14 +669,22 @@ internal fun AgentProfileSheet(
                                 icon = Icons.Filled.Check,
                                 title = strings.makeMainThread,
                                 trailing = null,
+                                enabled = !saving,
                                 onClick = {
+                                    if (saving) return@ProfileNavRow
+                                    saving = true
+                                    session.actionError = null
                                     scope.launch {
-                                        session.patchBot(
-                                            current.id,
-                                            kotlinx.serialization.json.buildJsonObject {
-                                                put("mainThreadChoice", kotlinx.serialization.json.JsonPrimitive(current.threadId))
-                                            },
-                                        )
+                                        try {
+                                            session.patchBot(
+                                                current.id,
+                                                kotlinx.serialization.json.buildJsonObject {
+                                                    put("mainThreadChoice", kotlinx.serialization.json.JsonPrimitive(opened.threadId))
+                                                },
+                                            )
+                                        } finally {
+                                            saving = false
+                                        }
                                     }
                                 },
                             )
@@ -656,14 +722,15 @@ internal fun AgentProfileSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .border(Dp.Hairline, AppColors.hairline, RoundedCornerShape(16.dp)),
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(Dp.Hairline, AppColors.hairline, RoundedCornerShape(12.dp)),
                         ) {
                             ProfileNavRow(
                                 iconPainter = painterResource(R.drawable.ic_display),
                                 title = strings.computerTab,
                                 trailing = if (current.busy == true) strings.workingLabel else strings.idleLabel,
+                                horizontalPadding = 16.dp,
                                 onClick = {
                                     onDismiss()
                                     onOpenComputer(current.id)
@@ -679,6 +746,7 @@ internal fun AgentProfileSheet(
                                     "browser" -> if (isJa) "ブラウザー" else "Browser"
                                     else -> if (isJa) "お任せ" else "Let it choose"
                                 },
+                                horizontalPadding = 16.dp,
                                 onClick = { subPage = ProfileSubPage.WHERE_WORKS },
                             )
                             HorizontalDivider(color = AppColors.hairline)
@@ -686,6 +754,7 @@ internal fun AgentProfileSheet(
                                 iconPainter = painterResource(R.drawable.ic_hub),
                                 title = strings.signedInSitesLabel,
                                 trailing = null,
+                                horizontalPadding = 16.dp,
                                 onClick = { subPage = ProfileSubPage.SIGNED_IN_SITES },
                             )
                             HorizontalDivider(color = AppColors.hairline)
@@ -693,6 +762,7 @@ internal fun AgentProfileSheet(
                                 iconPainter = painterResource(R.drawable.ic_connect_apps),
                                 title = strings.connectedApps,
                                 trailing = null,
+                                horizontalPadding = 16.dp,
                                 onClick = {
                                     onDismiss()
                                     onOpenConnectedApps()
@@ -1003,12 +1073,11 @@ internal fun FormSection(
     ) {
         header?.let {
             Text(
-                text = it.uppercase(),
+                text = it,
                 style = MaterialTheme.typography.labelMedium,
                 color = secondaryTint,
             )
         }
-        HorizontalDivider()
         content()
         footer?.let { Text(text = it, style = MaterialTheme.typography.bodyMedium, color = secondaryTint) }
     }
@@ -1150,12 +1219,15 @@ private fun ProfileNavRow(
     onClick: () -> Unit,
     icon: ImageVector? = null,
     iconPainter: androidx.compose.ui.graphics.painter.Painter? = null,
+    enabled: Boolean = true,
+    horizontalPadding: Dp = 6.dp,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = horizontalPadding, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

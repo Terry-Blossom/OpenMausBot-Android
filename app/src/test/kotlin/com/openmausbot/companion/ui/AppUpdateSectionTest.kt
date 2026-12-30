@@ -25,6 +25,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -52,6 +54,18 @@ class AppUpdateSectionTest {
 
     @get:Rule
     val temp = TemporaryFolder()
+
+    @Before
+    fun setUp() {
+        ApkInstaller.clearStatusEvents()
+        ApkInstaller.clearSessionId()
+    }
+
+    @After
+    fun tearDown() {
+        ApkInstaller.clearStatusEvents()
+        ApkInstaller.clearSessionId()
+    }
 
     private class FakeDownloader : UpdateDownloader {
         var calls = 0
@@ -83,9 +97,11 @@ class AppUpdateSectionTest {
         private val pending = ArrayDeque(outcomes.toList())
         var calls = 0
         var lastFile: File? = null
+        var onInstall: ((File) -> Unit)? = null
         override fun install(apkFile: File): InstallOutcome {
             calls += 1
             lastFile = apkFile
+            onInstall?.invoke(apkFile)
             return pending.removeFirstOrNull() ?: InstallOutcome.Launched
         }
     }
@@ -250,6 +266,123 @@ class AppUpdateSectionTest {
         compose.waitUntil(5_000) { hasText("インストーラーを開けませんでした") }
         compose.onNodeWithText("インストーラーを開けませんでした").assertIsDisplayed()
         compose.onNodeWithText("再試行").assertIsDisplayed()
+    }
+
+    @Test
+    fun `InstallLaunched transitions cleanly to UpdateAvailable on Cancelled status event`() {
+        val downloader = FakeDownloader()
+        val installer = FakeInstaller(InstallOutcome.Launched)
+        val updater = updater(downloader, installer)
+
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                AppUpdateSection(
+                    versionName = "0.11.30",
+                    isJa = true,
+                    updaterFactory = { _, _ -> updater },
+                )
+            }
+        }
+
+        compose.onNodeWithText("アップデートを確認").performClick()
+        compose.waitUntil(5_000) { hasText("v0.11.31 が利用可能") }
+        compose.onNodeWithText("アップデート").performClick()
+        compose.waitUntil(5_000) { hasText("インストール画面を開きました") }
+
+        ApkInstaller.emitStatus(InstallStatusEvent.Cancelled)
+        compose.waitUntil(5_000) { hasText("v0.11.31 が利用可能") }
+        compose.onNodeWithText("アップデート").assertIsDisplayed()
+        assertFalse(hasText("インストーラーを開けませんでした"))
+    }
+
+    @Test
+    fun `InstallFailed shows release button and re-downloads on retry when cached APK is missing`() {
+        val downloader = FakeDownloader()
+        val installer = FakeInstaller(InstallOutcome.Launched, InstallOutcome.Launched)
+        val updater = updater(downloader, installer)
+
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                AppUpdateSection(
+                    versionName = "0.11.30",
+                    isJa = true,
+                    updaterFactory = { _, _ -> updater },
+                )
+            }
+        }
+
+        compose.onNodeWithText("アップデートを確認").performClick()
+        compose.waitUntil(5_000) { hasText("v0.11.31 が利用可能") }
+        compose.onNodeWithText("アップデート").performClick()
+        compose.waitUntil(5_000) { hasText("インストール画面を開きました") }
+
+        ApkInstaller.emitStatus(InstallStatusEvent.Failed("bad signature"))
+        compose.waitUntil(5_000) { hasText("インストーラーを開けませんでした") }
+        compose.onNodeWithText("リリースを開く").assertIsDisplayed()
+
+        assertTrue(installer.lastFile!!.delete())
+        compose.onNodeWithText("再試行").performClick()
+        compose.waitUntil(5_000) { hasText("インストール画面を開きました") }
+
+        assertEquals(2, downloader.calls)
+        assertEquals(2, installer.calls)
+    }
+
+    @Test
+    fun `InstallFailed retry reuses cached APK when file still exists`() {
+        val downloader = FakeDownloader()
+        val installer = FakeInstaller(InstallOutcome.Failed("no installer"), InstallOutcome.Launched)
+        val updater = updater(downloader, installer)
+
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                AppUpdateSection(
+                    versionName = "0.11.30",
+                    isJa = true,
+                    updaterFactory = { _, _ -> updater },
+                )
+            }
+        }
+
+        compose.onNodeWithText("アップデートを確認").performClick()
+        compose.waitUntil(5_000) { hasText("v0.11.31 が利用可能") }
+        compose.onNodeWithText("アップデート").performClick()
+        compose.waitUntil(5_000) { hasText("インストーラーを開けませんでした") }
+
+        assertTrue(installer.lastFile!!.isFile)
+        compose.onNodeWithText("再試行").performClick()
+        compose.waitUntil(5_000) { hasText("インストール画面を開きました") }
+
+        assertEquals(1, downloader.calls)
+        assertEquals(2, installer.calls)
+    }
+
+    @Test
+    fun `fast status event emitted during install launch is captured via replay`() {
+        val downloader = FakeDownloader()
+        val installer = FakeInstaller(InstallOutcome.Launched).apply {
+            onInstall = {
+                ApkInstaller.emitStatus(InstallStatusEvent.Failed("fast failure"))
+            }
+        }
+        val updater = updater(downloader, installer)
+
+        compose.setContent {
+            CompanionTheme(darkTheme = false) {
+                AppUpdateSection(
+                    versionName = "0.11.30",
+                    isJa = true,
+                    updaterFactory = { _, _ -> updater },
+                )
+            }
+        }
+
+        compose.onNodeWithText("アップデートを確認").performClick()
+        compose.waitUntil(5_000) { hasText("v0.11.31 が利用可能") }
+        compose.onNodeWithText("アップデート").performClick()
+        compose.waitUntil(5_000) { hasText("インストーラーを開けませんでした") }
+
+        assertFalse(hasText("インストール画面を開きました"))
     }
 
     @Test

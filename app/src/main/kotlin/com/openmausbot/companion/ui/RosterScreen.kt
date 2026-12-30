@@ -794,11 +794,11 @@ fun RosterScreen(navigator: CompanionNavigator) {
                                 Text(
                                     text = if (forYouCount > 9) "9+" else forYouCount.toString(),
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        lineHeight = 10.sp,
+                                        fontSize = 11.sp,
+                                        lineHeight = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     ),
-                                    color = Color.White,
+                                    color = AppColors.status.onWarning,
                                 )
                             }
                         } else if (hasActivityUnread) {
@@ -1285,7 +1285,7 @@ private fun DepartmentSectionCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(accent?.copy(alpha = 0.10f) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)),
     ) {
         DepartmentSectionHeader(
@@ -1449,7 +1449,7 @@ private fun PinnedBotTile(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontSize = if (bot.name.length >= 7) 10.5.sp else 11.5.sp,
                 lineHeight = 14.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
             ),
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -1500,7 +1500,7 @@ internal fun HomeThreadLabelRows(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                            .background(MaterialTheme.colorScheme.tertiary),
                     )
                 }
                 Text(

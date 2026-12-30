@@ -476,6 +476,27 @@ class AndroidThreadNavigationTest {
     }
 
     @Test
+    fun `task sheet shows quiet empty state when no open threads exist`() {
+        val emptyOpen = fixture.copy(
+            threadId = "missing",
+            tasks = listOf(
+                BotTask(
+                    threadId = "archived-1",
+                    title = "Archived thread",
+                    createdAt = 0.0,
+                    archivedAt = 1_000.0,
+                ),
+            ),
+        )
+        mount(emptyOpen) {
+            TaskSheet(Chat.BotChat(emptyOpen), onDismiss = {}, onSelectTask = {})
+        }
+        compose.onNodeWithText("Threads (0)").assertIsDisplayed()
+        compose.onNodeWithText("No open threads").assertIsDisplayed()
+        compose.onNodeWithText("New thread").assertIsDisplayed()
+    }
+
+    @Test
     fun `task sheet separates working unread and done threads with section headers`() {
         val mixed = fixture.copy(
             projects = listOf(BotProject(id = "proj-1", name = "Alpha", emoji = "📁")),

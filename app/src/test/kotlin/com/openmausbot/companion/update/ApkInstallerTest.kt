@@ -21,6 +21,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -49,6 +51,18 @@ import org.xmlpull.v1.XmlPullParser
 class ApkInstallerTest {
 
     private val app get() = RuntimeEnvironment.getApplication()
+
+    @Before
+    fun setUp() {
+        ApkInstaller.clearStatusEvents()
+        ApkInstaller.clearSessionId()
+    }
+
+    @After
+    fun tearDown() {
+        ApkInstaller.clearStatusEvents()
+        ApkInstaller.clearSessionId()
+    }
 
     private fun apkFile(): File {
         val directory = File(app.filesDir, AppUpdater.UPDATE_DIRECTORY)
@@ -383,5 +397,57 @@ class ApkInstallerTest {
         val event = assertIs<InstallStatusEvent.Failed>(deferred.await())
         assertTrue(event.message.contains("STATUS_FAILURE_INVALID"))
         assertTrue(event.message.contains("bad archive"))
+    }
+
+    @Test
+    fun `ApkInstallStatusReceiver emits InstallStatusEvent Cancelled on STATUS_FAILURE_ABORTED`() = runTest {
+        val deferred = async(start = CoroutineStart.UNDISPATCHED) { ApkInstaller.statusEvents.first() }
+
+        val broadcast = Intent(app, ApkInstallStatusReceiver::class.java).apply {
+            action = ApkInstaller.ACTION_INSTALL_STATUS
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
+            putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "user cancelled")
+        }
+        ApkInstallStatusReceiver().onReceive(app, broadcast)
+
+        assertEquals(InstallStatusEvent.Cancelled, deferred.await())
+    }
+
+    @Test
+    fun `statusEvents replays last event until clearStatusEvents is called`() = runTest {
+        ApkInstaller.emitStatus(InstallStatusEvent.Failed("fast failure"))
+        assertEquals(InstallStatusEvent.Failed("fast failure"), ApkInstaller.statusEvents.first())
+
+        ApkInstaller.clearStatusEvents()
+        assertTrue(ApkInstaller.statusEvents.replayCache.isEmpty())
+    }
+
+    @Test
+    fun `abandonPreviousSession abandons prior session and emitStatus clears tracked sessionId`() {
+        val packageInstaller = app.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        val firstId = packageInstaller.createSession(params)
+        ApkInstaller.trackSessionId(firstId)
+        assertEquals(firstId, ApkInstaller.lastSessionId())
+        assertNotNull(packageInstaller.getSessionInfo(firstId))
+
+        ApkInstaller.abandonPreviousSession(packageInstaller)
+        assertNull(ApkInstaller.lastSessionId())
+        assertNull(packageInstaller.getSessionInfo(firstId))
+
+        val secondId = packageInstaller.createSession(params)
+        ApkInstaller.trackSessionId(secondId)
+        ApkInstaller.emitStatus(InstallStatusEvent.Cancelled, secondId)
+        assertNull(ApkInstaller.lastSessionId())
+
+        val thirdId = packageInstaller.createSession(params)
+        ApkInstaller.trackSessionId(thirdId)
+        ApkInstaller.emitStatus(InstallStatusEvent.Success, thirdId)
+        assertNull(ApkInstaller.lastSessionId())
+
+        val fourthId = packageInstaller.createSession(params)
+        ApkInstaller.trackSessionId(fourthId)
+        ApkInstaller.emitStatus(InstallStatusEvent.Failed("err"), fourthId)
+        assertNull(ApkInstaller.lastSessionId())
     }
 }

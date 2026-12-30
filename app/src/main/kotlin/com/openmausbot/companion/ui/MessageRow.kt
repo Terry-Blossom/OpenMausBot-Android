@@ -1195,7 +1195,7 @@ private fun SharedAttachmentView(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(if (LocalAppStrings.current.isJa) "ファイル" else "FILE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = foreground.copy(alpha = 0.68f))
+        Text(if (LocalAppStrings.current.isJa) "ファイル" else "File", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = foreground.copy(alpha = 0.68f))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 attachment.name,

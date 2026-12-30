@@ -14,6 +14,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 /** Terminal or actionable feedback reported asynchronously by [PackageInstaller]. */
 sealed interface InstallStatusEvent {
     data object Success : InstallStatusEvent
+    data object Cancelled : InstallStatusEvent
     data class Failed(val message: String) : InstallStatusEvent
 }
 
@@ -161,7 +163,13 @@ class ApkInstaller(
         private val activityLock = Any()
         private var foregroundActivityRef: WeakReference<Activity>? = null
 
-        private val _statusEvents = MutableSharedFlow<InstallStatusEvent>(extraBufferCapacity = 4)
+        private val sessionLock = Any()
+        private var lastSessionId: Int? = null
+
+        private val _statusEvents = MutableSharedFlow<InstallStatusEvent>(
+            replay = 1,
+            extraBufferCapacity = 4,
+        )
         val statusEvents: SharedFlow<InstallStatusEvent> = _statusEvents.asSharedFlow()
 
         /** Creates the production installer that uses `PackageInstaller.Session` with an `ACTION_VIEW` fallback. */
@@ -207,7 +215,38 @@ class ApkInstaller(
             foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
         }
 
-        internal fun emitStatus(event: InstallStatusEvent) {
+        @OptIn(ExperimentalCoroutinesApi::class)
+        internal fun clearStatusEvents() {
+            _statusEvents.resetReplayCache()
+        }
+
+        internal fun lastSessionId(): Int? = synchronized(sessionLock) { lastSessionId }
+
+        internal fun abandonPreviousSession(packageInstaller: PackageInstaller) {
+            val previousId = synchronized(sessionLock) {
+                lastSessionId.also { lastSessionId = null }
+            }
+            if (previousId != null) {
+                runCatching { packageInstaller.abandonSession(previousId) }
+            }
+        }
+
+        internal fun trackSessionId(sessionId: Int) {
+            synchronized(sessionLock) {
+                lastSessionId = sessionId
+            }
+        }
+
+        internal fun clearSessionId(sessionId: Int? = null) {
+            synchronized(sessionLock) {
+                if (sessionId == null || lastSessionId == sessionId) {
+                    lastSessionId = null
+                }
+            }
+        }
+
+        internal fun emitStatus(event: InstallStatusEvent, sessionId: Int? = null) {
+            clearSessionId(sessionId)
             _statusEvents.tryEmit(event)
         }
 
@@ -239,6 +278,7 @@ class ApkInstaller(
 
         internal fun installWithPackageInstallerSession(context: Context, apkFile: File) {
             val packageInstaller = context.packageManager.packageInstaller
+            abandonPreviousSession(packageInstaller)
             val params = PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL,
             ).apply {
@@ -250,6 +290,7 @@ class ApkInstaller(
                 }
             }
             val sessionId = packageInstaller.createSession(params)
+            trackSessionId(sessionId)
             var committed = false
             try {
                 packageInstaller.openSession(sessionId).use { session ->
@@ -277,6 +318,7 @@ class ApkInstaller(
             } finally {
                 if (!committed) {
                     runCatching { packageInstaller.abandonSession(sessionId) }
+                    clearSessionId(sessionId)
                 }
             }
         }

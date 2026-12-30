@@ -1263,6 +1263,7 @@ private fun LoadedChat(
      */
     fun beginReply(message: Message) {
         val text = MessageActions.copyableText(message) ?: return
+        if (text.isBlank()) return
         replyTarget = ReplyTarget(message.id, ReplyQuote.snippet(text), rawText = text)
     }
 
@@ -3129,7 +3130,7 @@ private fun Composer(
                 Text(
                     text = if (isJa) "閉じる" else "Dismiss",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = AppColors.status.onWarningContainer,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onDismissError)
