@@ -6,6 +6,7 @@ import com.openmausbot.companion.core.CompanionState
 import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.OptionCard
 import com.openmausbot.companion.core.PendingApproval
+import com.openmausbot.companion.core.ThreadRuntimeStatus
 import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.takeLastCharacters
 import com.openmausbot.companion.core.visibleTasks
@@ -85,8 +86,15 @@ internal fun CompanionState.updates(pending: List<PendingApproval>, isJa: Boolea
                             if (held == 1) "Queued — waiting for an available slot" else "$held messages queued"
                         },
                     )
-                conversation.busy == true ->
-                    out += ChatUpdate(chat, UpdateKind.WORKING, workingLine(chat.threadId, isJa))
+                conversation.busy == true -> {
+                    val waitingOnTeammate = conversation.waitingOnTeammate == true ||
+                        conversation.waitingForTeammates == true
+                    out += ChatUpdate(
+                        chat,
+                        UpdateKind.WORKING,
+                        workingLine(chat.threadId, conversation.activity, waitingOnTeammate, isJa),
+                    )
+                }
                 conversation.unread ->
                     out += ChatUpdate(chat, UpdateKind.TO_REVIEW, lastLine(chat.threadId, isJa))
             }
@@ -111,7 +119,15 @@ internal fun CompanionState.updates(pending: List<PendingApproval>, isJa: Boolea
                 }
                 room.busyBotId != null -> {
                 seen += chat.conversationId
-                out += ChatUpdate(chat, UpdateKind.WORKING, workingLine(room.threadId, isJa))
+                val busyBot = bots.firstOrNull { it.id == room.busyBotId }
+                val waitingOnTeammate = busyBot != null && (
+                    busyBot.waitingOnTeammate == true || busyBot.waitingForTeammates == true
+                    )
+                out += ChatUpdate(
+                    chat,
+                    UpdateKind.WORKING,
+                    workingLine(room.threadId, busyBot?.activity, waitingOnTeammate, isJa),
+                )
             }
             room.unread -> {
                 seen += chat.conversationId
@@ -125,12 +141,35 @@ internal fun CompanionState.updates(pending: List<PendingApproval>, isJa: Boolea
     return out.sortedBy(ChatUpdate::kind)
 }
 
-private fun CompanionState.workingLine(threadId: String, isJa: Boolean): String {
+private fun CompanionState.workingLine(
+    threadId: String,
+    botActivity: String?,
+    waitingOnTeammate: Boolean,
+    isJa: Boolean,
+): String {
     val live = streaming[threadId]
     if (!live.isNullOrEmpty()) return live.takeLastCharacters(STREAM_TAIL).replace('\n', ' ')
     val last = visibleTranscript(threadId).lastOrNull()
-    if (last?.kind == Message.Kind.ACTIVITY) last.tool?.let { return it.name }
-    return if (isJa) WORKING_LINE_JA else WORKING_LINE
+    val runtimeStatus = threadStatuses[threadId] ?: if (last?.kind == Message.Kind.ACTIVITY) {
+        last.tool?.let { tool ->
+            ThreadRuntimeStatus(
+                activity = tool.step?.activity,
+                tool = tool.name,
+                file = tool.step?.file,
+                target = tool.step?.target,
+                detail = tool.step?.detail,
+            )
+        }
+    } else {
+        null
+    }
+    return WorkingSteps.formatLiveActivity(
+        activity = botActivity,
+        waitingOnTeammate = waitingOnTeammate,
+        runtimeStatus = runtimeStatus,
+        phraseIndex = 0,
+        isJa = isJa,
+    )
 }
 
 private fun CompanionState.lastLine(threadId: String, isJa: Boolean): String {
@@ -152,9 +191,6 @@ private fun CompanionState.lastLine(threadId: String, isJa: Boolean): String {
 
 /** How much of a streaming turn the working line carries. */
 private const val STREAM_TAIL = 120
-
-private const val WORKING_LINE = "Working…"
-private const val WORKING_LINE_JA = "作業中…"
 
 /**
  * The words the pill and the sheet put around a derivation, kept out of the

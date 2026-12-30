@@ -255,7 +255,8 @@ internal fun BotExchangeDialogContent(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .widthIn(max = 112.dp),
+                            .widthIn(max = 112.dp)
+                            .testTag("bot-exchange-asker-name"),
                     )
                     Icon(
                         imageVector = ExchangeArrowsIcon,
@@ -280,7 +281,8 @@ internal fun BotExchangeDialogContent(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .widthIn(max = 112.dp),
+                            .widthIn(max = 112.dp)
+                            .testTag("bot-exchange-helper-name"),
                     )
                 }
             }

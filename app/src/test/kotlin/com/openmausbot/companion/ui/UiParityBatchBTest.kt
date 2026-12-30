@@ -275,8 +275,133 @@ class UiParityBatchBTest {
         assertTrue(compose.onAllNodesWithText("あなた宛て").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("アクティビティ").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("既読").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("メイン").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Main").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Alpha").assertIsDisplayed()
         compose.onNodeWithText("Beta").assertIsDisplayed()
         compose.onNodeWithText("Done summary text").assertIsDisplayed()
+    }
+
+    @Test
+    fun `updatesSheet shows live working state and running thread labels even when server inbox row exists`() {
+        val mockServer = MockWebServer().also { server = it }
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/inbox" -> MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"rows":[{"id":"r-info","botId":"b1","threadId":"thread-b1","text":"Server note for Alpha","tab":"needs-you","done":false,"at":20.0}]}""",
+                    )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        mockServer.start()
+
+        val busyBot = bot(id = "b1", name = "Alpha", busy = true).copy(
+            activity = "run_command",
+            waitingOnTeammate = true,
+            tasks = listOf(
+                BotTask(threadId = "thread-b1", title = "メイン", busy = true),
+                BotTask(threadId = "t-sub", title = "API 修正", busy = true),
+            ),
+        )
+        val idleBot = bot(id = "b2", name = "Beta", title = "Helper", busy = false).copy(
+            tasks = listOf(BotTask(threadId = "thread-b2", title = "メイン", busy = false)),
+        )
+        val wiring = WiringScene(
+            connection = Connection(
+                id = "inbox-working-fixture",
+                name = "Studio Mac",
+                host = "127.0.0.1",
+                port = mockServer.port,
+            ),
+            fleet = Fleet(listOf(busyBot, idleBot), emptyList()),
+            language = AppLanguage.JA,
+            events = {
+                flow {
+                    emit(StreamFrame(Frame.Hello(cursor = "inbox:2", resumed = false), seq = 1))
+                    awaitCancellation()
+                }
+            },
+        ).also { scene = it }
+
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    UpdatesSheet(onOpen = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.runOnIdle { wiring.session.connect() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Alpha").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("API 修正").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("メイン").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Main").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("API 修正").assertIsDisplayed()
+        assertEquals(1, compose.onAllNodesWithText("Alpha").fetchSemanticsNodes().size)
+        assertTrue(compose.onAllNodesWithText("チームと連絡中").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithTag("teammate-wait-dot", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithTag("inbox-working-indicator", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun `updatesSheet collapses multiple busy threads for the same bot into one row showing both thread labels`() {
+        val mockServer = MockWebServer().also { server = it }
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/inbox" -> MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"rows":[{"id":"r-arch","botId":"arch","threadId":"thread-arch","text":"Server inbox row","tab":"needs-you","done":false,"at":30.0}]}""",
+                    )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        mockServer.start()
+
+        val architect = bot(id = "arch", name = "アーキテクト", busy = true).copy(
+            activity = "run_command",
+            tasks = listOf(
+                BotTask(threadId = "thread-arch", title = "設計レビュー", busy = true),
+                BotTask(threadId = "thread-arch-2", title = "API 修正", busy = true),
+            ),
+        )
+        val wiring = WiringScene(
+            connection = Connection(
+                id = "inbox-dedup-fixture",
+                name = "Studio Mac",
+                host = "127.0.0.1",
+                port = mockServer.port,
+            ),
+            fleet = Fleet(listOf(architect), emptyList()),
+            language = AppLanguage.JA,
+            events = {
+                flow {
+                    emit(StreamFrame(Frame.Hello(cursor = "inbox:3", resumed = false), seq = 1))
+                    awaitCancellation()
+                }
+            },
+        ).also { scene = it }
+
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    UpdatesSheet(onOpen = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.runOnIdle { wiring.session.connect() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("アーキテクト").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("設計レビュー").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("API 修正").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithText("アーキテクト").fetchSemanticsNodes().size)
+        compose.onNodeWithText("設計レビュー").assertIsDisplayed()
+        compose.onNodeWithText("API 修正").assertIsDisplayed()
     }
 }

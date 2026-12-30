@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -343,71 +344,132 @@ fun TaskSheet(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (activeTab == THREAD_TAB_OPEN) {
-                    groups.forEachIndexed { index, group ->
-                        group.project?.let { project ->
-                            item(key = "group-${group.id}") {
+                    val workingGroups = groups.mapNotNull { group ->
+                        group.copy(tasks = group.tasks.filter(TaskRules::isWorking))
+                            .takeIf { it.tasks.isNotEmpty() }
+                    }
+                    val workingCount = workingGroups.sumOf { it.tasks.size }
+                    val doneGroups = groups.mapNotNull { group ->
+                        group.copy(tasks = group.tasks.filterNot(TaskRules::isWorking))
+                            .takeIf { it.tasks.isNotEmpty() }
+                    }
+                    val doneCount = doneGroups.sumOf { it.tasks.size }
+                    val openSections = if (workingCount > 0) {
+                        buildList {
+                            add("working" to workingGroups)
+                            if (doneCount > 0) {
+                                add("done" to doneGroups)
+                            }
+                        }
+                    } else {
+                        listOf("all" to groups)
+                    }
+                    openSections.forEach { (sectionKey, sectionGroups) ->
+                        if (sectionKey == "working") {
+                            item(key = "section-header-working") {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(
-                                            start = 20.dp,
-                                            end = 20.dp,
-                                            top = if (index == 0) 4.dp else 12.dp,
-                                            bottom = 4.dp,
-                                        ),
+                                        .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = FolderOutlineIcon,
-                                        contentDescription = null,
-                                        tint = secondaryTint,
-                                        modifier = Modifier.size(14.dp),
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(AppColors.status.success),
                                     )
                                     Text(
-                                        text = project.name,
+                                        text = if (isJa) "作業中 ($workingCount)" else "Working ($workingCount)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AppColors.status.success,
+                                    )
+                                }
+                            }
+                        } else if (sectionKey == "done") {
+                            item(key = "section-header-done") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (isJa) "作業完了 ($doneCount)" else "Done ($doneCount)",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = secondaryTint,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
-                        items(group.tasks, key = { it.threadId }) { task ->
-                            TaskRow(
-                                task = task,
-                                chat = current,
-                                enabled = !saving,
-                                now = now,
-                                queued = task.threadId in state.queuedThreadIds,
-                                allowSelectCurrent = allowSelectCurrent,
-                                onSwitch = {
-                                    saving = true
-                                    error = null
-                                    scope.launch {
-                                        val selected = switchTask(session, task, current)
-                                        saving = false
-                                        if (selected == null) failed() else {
-                                            onDismiss()
-                                            onSelectTask(selected.target)
-                                        }
+                        sectionGroups.forEachIndexed { index, group ->
+                            group.project?.let { project ->
+                                item(key = "group-$sectionKey-${group.id}") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                start = 20.dp,
+                                                end = 20.dp,
+                                                top = if (index == 0) 4.dp else 12.dp,
+                                                bottom = 4.dp,
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = FolderOutlineIcon,
+                                            contentDescription = null,
+                                            tint = secondaryTint,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = project.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = secondaryTint,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                },
-                                onRename = {
-                                    title = task.title
-                                    error = null
-                                    renaming = task
-                                },
-                                onSnooze = if (current is Chat.BotChat) {
-                                    { error = null; pendingSnooze = task.threadId }
-                                } else {
-                                    null
-                                },
-                                onDelete = { error = null; pendingDelete = task },
-                                onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
-                                onPin = pinHandler,
-                            )
+                                }
+                            }
+                            items(group.tasks, key = { it.threadId }) { task ->
+                                TaskRow(
+                                    task = task,
+                                    chat = current,
+                                    enabled = !saving,
+                                    now = now,
+                                    queued = task.threadId in state.queuedThreadIds,
+                                    allowSelectCurrent = allowSelectCurrent,
+                                    onSwitch = {
+                                        saving = true
+                                        error = null
+                                        scope.launch {
+                                            val selected = switchTask(session, task, current)
+                                            saving = false
+                                            if (selected == null) failed() else {
+                                                onDismiss()
+                                                onSelectTask(selected.target)
+                                            }
+                                        }
+                                    },
+                                    onRename = {
+                                        title = task.title
+                                        error = null
+                                        renaming = task
+                                    },
+                                    onSnooze = if (current is Chat.BotChat) {
+                                        { error = null; pendingSnooze = task.threadId }
+                                    } else {
+                                        null
+                                    },
+                                    onDelete = { error = null; pendingDelete = task },
+                                    onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
+                                    onPin = pinHandler,
+                                )
+                            }
                         }
                     }
                 } else {
@@ -621,8 +683,8 @@ private fun TaskSheetTabs(
     isJa: Boolean,
     onSelectTab: (Int) -> Unit,
 ) {
-    val openLabel = if (isJa) "通常 ($openCount)" else "Open ($openCount)"
-    val completedLabel = if (isJa) "完了済み ($completedCount)" else "Completed ($completedCount)"
+    val openLabel = if (isJa) "スレッド ($openCount)" else "Threads ($openCount)"
+    val completedLabel = if (isJa) "アーカイブ ($completedCount)" else "Archived ($completedCount)"
     Row(
         modifier = Modifier
             .fillMaxWidth()

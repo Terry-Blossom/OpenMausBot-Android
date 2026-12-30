@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -91,18 +92,37 @@ internal fun BotThreadRow(
                 overflow = TextOverflow.Ellipsis,
             )
             if (runtime != null || task.unread == true) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val showWorkingSpinner = task.isWorking &&
+                    task.activity != "waiting-on-you" &&
+                    !task.isWaitingOnTeammate
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (runtime != null) {
-                        Text(
-                            text = runtime,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = when {
-                                task.activity == "waiting-on-you" -> MaterialTheme.colorScheme.error
-                                task.isWaitingOnTeammate -> secondaryTint
-                                task.activity == "queued" || queued -> secondaryTint
-                                else -> MaterialTheme.colorScheme.primary
-                            },
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showWorkingSpinner) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = AppColors.status.success,
+                                )
+                            }
+                            Text(
+                                text = runtime,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = when {
+                                    task.activity == "waiting-on-you" -> MaterialTheme.colorScheme.error
+                                    task.isWaitingOnTeammate -> secondaryTint
+                                    task.activity == "queued" || queued -> secondaryTint
+                                    showWorkingSpinner -> AppColors.status.success
+                                    else -> MaterialTheme.colorScheme.primary
+                                },
+                            )
+                        }
                     }
                     if (task.unread == true) {
                         Text(
@@ -116,7 +136,9 @@ internal fun BotThreadRow(
             val byline = listOfNotNull(
                 RelativeStamp.updated(task.listStamp).takeIf { it.isNotEmpty() },
                 (if (isJa) "ピン留め" else "Pinned").takeIf { task.pinned == true },
-                task.bylineLabel(now).takeUnless { hideArchivedByline && it == "Archived" },
+                task.bylineLabel(now, isJa = isJa).takeUnless {
+                    hideArchivedByline && it == (if (isJa) "アーカイブ" else "Archived")
+                },
             ).joinToString(" · ")
             if (byline.isNotEmpty()) {
                 Text(

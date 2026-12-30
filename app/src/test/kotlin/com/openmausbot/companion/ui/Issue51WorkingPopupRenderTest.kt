@@ -7,12 +7,15 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,22 +58,34 @@ class Issue51WorkingPopupRenderTest {
             )
         compose.onNodeWithTag("working-popup-icon-file", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("working-popup-icon-ai", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("13 steps").assertIsDisplayed()
+        val pillBounds = compose.onNodeWithText("13 steps").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(pillBounds.width > 0f && pillBounds.height > 0f)
 
         // Expand into the stacked card layout.
         compose.onNodeWithTag("working-popup-pill").performClick()
         compose.onNodeWithTag("working-popup-pill")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         compose.onNodeWithTag("working-popup-card").assertIsDisplayed()
+        // Outer and inner surface colors must stay distinct in both light and dark themes.
+        assertNotEquals(NeutralLightColors.surfaceContainer, NeutralLightColors.surfaceContainerLowest)
+        assertNotEquals(NeutralDarkColors.surfaceContainer, NeutralDarkColors.surfaceContainerLowest)
+        // No close "×" button inside the expanded card; bottom pill toggles open/close.
+        assertEquals(0, compose.onAllNodesWithContentDescription("Close", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Both header title and input summary display with non-zero bounds.
+        val summaryNodes = compose.onAllNodesWithText("Check the parity spec", useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue(summaryNodes.size >= 2)
+        assertTrue(summaryNodes.all { it.boundsInRoot.width > 0f && it.boundsInRoot.height > 0f })
         compose.onNodeWithTag("working-popup-input").assertIsDisplayed()
         compose.onNodeWithText("Input").assertIsDisplayed()
         compose.onNodeWithText("text").assertIsDisplayed()
-        compose.onNodeWithText("Read a file").assertIsDisplayed()
+        val stepBounds = compose.onNodeWithText("Read a file").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(stepBounds.width > 0f && stepBounds.height > 0f)
         compose.onNodeWithContentDescription("done", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("in progress", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("step: 2").assertIsDisplayed()
         compose.onNodeWithTag("working-popup-outcome").assertIsDisplayed()
-        compose.onNodeWithText("Result · All checks passed.").assertIsDisplayed()
+        val outcomeBounds = compose.onNodeWithText("Result · All checks passed.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(outcomeBounds.width > 0f && outcomeBounds.height > 0f)
 
         // Tapping a step with detail reveals inline monospace detail.
         compose.onNodeWithText("Read a file").performClick()
@@ -79,6 +94,12 @@ class Issue51WorkingPopupRenderTest {
         // Tapping the outcome card expands full multiline output.
         compose.onNodeWithTag("working-popup-outcome").performClick()
         compose.onNodeWithText("All checks passed.\nReady to merge.").assertIsDisplayed()
+
+        // Tapping the bottom pill collapses the expanded card.
+        compose.onNodeWithTag("working-popup-pill").performClick()
+        compose.onNodeWithTag("working-popup-pill")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        compose.onNodeWithTag("working-popup-card").assertDoesNotExist()
     }
 
     @Test
@@ -109,10 +130,16 @@ class Issue51WorkingPopupRenderTest {
         compose.onNodeWithText("6 ステップ").assertIsDisplayed()
 
         compose.onNodeWithTag("working-popup-pill").performClick()
-        compose.onNodeWithText("作業の状況").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithContentDescription("閉じる", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val headerTitleBounds = compose.onNodeWithText("作業の状況").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(headerTitleBounds.width > 0f && headerTitleBounds.height > 0f)
         compose.onNodeWithContentDescription("失敗", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(4, compose.onAllNodesWithContentDescription("完了", useUnmergedTree = true).fetchSemanticsNodes().size)
         compose.onNodeWithContentDescription("実行中", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("working-popup-pill").performClick()
+        compose.onNodeWithTag("working-popup-pill")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "折りたたみ中"))
+        compose.onNodeWithTag("working-popup-card").assertDoesNotExist()
     }
 
     @Test

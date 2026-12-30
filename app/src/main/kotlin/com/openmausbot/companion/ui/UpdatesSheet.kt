@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -39,12 +41,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openmausbot.companion.core.Bot
+import com.openmausbot.companion.core.BotTask
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.InboxView
 import com.openmausbot.companion.core.chatSummaries
@@ -170,6 +175,72 @@ internal fun mergeInboxItems(
         for (item in activityItems) add(item.chat.conversationId)
     }
     return MergedInboxItems(items = items, markableIds = markableIds)
+}
+
+internal data class CollapsedInboxItems(
+    val items: List<ChatUpdate>,
+    val mergedItemsByPrimary: Map<String, List<ChatUpdate>>,
+)
+
+private fun inboxItemPriority(item: ChatUpdate): Int = when {
+    item.kind == UpdateKind.NEEDS_YOU && item.card?.isPending == true -> 0
+    item.kind == UpdateKind.NEEDS_YOU -> 1
+    item.kind == UpdateKind.WORKING -> 2
+    else -> 3
+}
+
+/**
+ * Collapses multiple [Chat.BotChat] rows sharing the same `bot.id` into a single
+ * row per bot while leaving [Chat.RoomChat] rows untouched. Winner priority:
+ * (1) NEEDS_YOU with pending card > other NEEDS_YOU > WORKING > TO_REVIEW,
+ * (2) main thread (`mainThreadIdByBot[botId]`), (3) earlier list order.
+ */
+internal fun collapseInboxItemsByBot(
+    items: List<ChatUpdate>,
+    mainThreadIdByBot: Map<String, String>,
+): CollapsedInboxItems {
+    val botCandidates = mutableMapOf<String, MutableList<ChatUpdate>>()
+    val slots = mutableListOf<Any>()
+    for (item in items) {
+        val bc = item.chat as? Chat.BotChat
+        if (bc == null) {
+            slots += item
+        } else {
+            val existing = botCandidates[bc.bot.id]
+            if (existing == null) {
+                botCandidates[bc.bot.id] = mutableListOf(item)
+                slots += bc.bot.id
+            } else {
+                existing += item
+            }
+        }
+    }
+
+    val mergedByPrimary = mutableMapOf<String, List<ChatUpdate>>()
+    val collapsedItems = slots.map { slot ->
+        if (slot is ChatUpdate) {
+            slot
+        } else {
+            val botId = slot as String
+            val candidates = botCandidates.getValue(botId)
+            val mainThreadId = mainThreadIdByBot[botId]
+            val winner = candidates.withIndex().minWith(
+                compareBy<IndexedValue<ChatUpdate>>(
+                    { inboxItemPriority(it.value) },
+                    {
+                        if (mainThreadId != null && it.value.chat.threadId == mainThreadId) 0 else 1
+                    },
+                    { it.index },
+                ),
+            ).value
+            mergedByPrimary[winner.chat.conversationId] = candidates.toList()
+            winner
+        }
+    }
+    return CollapsedInboxItems(
+        items = collapsedItems,
+        mergedItemsByPrimary = mergedByPrimary,
+    )
 }
 
 /** Unified Inbox sheet combining needs-you, activity, and read items in priority order. */
@@ -315,8 +386,15 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
     val merged = remember(forYouItems, activityItems, readItems) {
         mergeInboxItems(forYouItems, activityItems, readItems)
     }
-    val allItems = merged.items
+    val mainThreadIdByBot = remember(state.bots) {
+        state.bots.associate { it.id to it.threadId }
+    }
+    val collapsed = remember(merged, mainThreadIdByBot) {
+        collapseInboxItemsByBot(merged.items, mainThreadIdByBot)
+    }
+    val allItems = collapsed.items
     val markableIds = merged.markableIds
+    val collapsedByPrimary = collapsed.mergedItemsByPrimary
     val faces = remember(state, allItems) {
         allItems.associate { it.id to MausState.forChat(it.chat, state) }
     }
@@ -361,19 +439,110 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
                     }
                 } else {
                     items(allItems, key = { it.chat.conversationId }) { update ->
-                        val canMarkRead = update.chat.conversationId in markableIds &&
+                        val liveBot = (update.chat as? Chat.BotChat)?.let { state.bot(it.bot.id) ?: it.bot }
+                        val liveRoom = (update.chat as? Chat.RoomChat)?.let { roomChat ->
+                            state.rooms.firstOrNull { it.id == roomChat.room.id } ?: roomChat.room
+                        }
+                        val liveWorking = update.kind == UpdateKind.WORKING ||
+                            update.chat.busy ||
+                            (liveRoom != null && liveRoom.busyBotId != null) ||
+                            (liveBot != null && (
+                                liveBot.busy == true ||
+                                    liveBot.tasks.orEmpty().any {
+                                        it.busy == true || it.activity == "working" || it.activity == "running"
+                                    }
+                                ))
+                        val roomBusyBot = liveRoom?.busyBotId?.let { bid -> state.bot(bid) }
+                        val waitingOnTeammate = (liveBot != null && (
+                            liveBot.waitingOnTeammate == true ||
+                                liveBot.waitingForTeammates == true ||
+                                liveBot.tasks.orEmpty().any {
+                                    it.waitingOnTeammate == true || it.waitingForTeammates == true
+                                }
+                            )) || (roomBusyBot != null && (
+                            roomBusyBot.waitingOnTeammate == true || roomBusyBot.waitingForTeammates == true
+                            ))
+                        val runtimeStatus = state.threadStatuses[update.chat.threadId]
+                            ?: liveBot?.tasks.orEmpty()
+                                .firstOrNull {
+                                    it.busy == true || it.activity == "working" || it.activity == "running"
+                                }
+                                ?.let { state.threadStatuses[it.threadId] }
+                        val workingActivityLine = remember(
+                            liveWorking,
+                            liveBot?.activity,
+                            roomBusyBot?.activity,
+                            waitingOnTeammate,
+                            runtimeStatus,
+                            isJa,
+                        ) {
+                            if (liveWorking) {
+                                WorkingSteps.formatLiveActivity(
+                                    activity = liveBot?.activity ?: roomBusyBot?.activity,
+                                    waitingOnTeammate = waitingOnTeammate,
+                                    runtimeStatus = runtimeStatus,
+                                    phraseIndex = 0,
+                                    isJa = isJa,
+                                )
+                            } else {
+                                null
+                            }
+                        }
+                        val threadLabelResult = remember(liveBot, state.queuedThreadIds, isJa) {
+                            if (liveBot != null) {
+                                val extracted = HomeThreadLabels.extract(
+                                    bot = liveBot,
+                                    expanded = false,
+                                    queuedThreadIds = state.queuedThreadIds,
+                                    isJa = isJa,
+                                )
+                                val filtered = extracted.running
+                                    .filter {
+                                        it.status == HomeThreadStatus.WORKING ||
+                                            it.status == HomeThreadStatus.WAITING ||
+                                            it.status == HomeThreadStatus.TEAMMATE ||
+                                            it.status == HomeThreadStatus.QUEUED
+                                    }
+                                    .filterNot {
+                                        it.task.threadId == liveBot.threadId &&
+                                            (it.title == "メイン" || it.title == "Main")
+                                    }
+                                filtered to (if (filtered.isNotEmpty()) extracted.runningMore else 0)
+                            } else {
+                                emptyList<HomeThreadLabel>() to 0
+                            }
+                        }
+                        val collapsedItems = collapsedByPrimary[update.chat.conversationId] ?: listOf(update)
+                        val markableCollapsed = collapsedItems.filter { it.chat.conversationId in markableIds }
+                        val canMarkRead = markableCollapsed.isNotEmpty() &&
                             update.card?.isPending != true
                         UpdateRow(
                             update = update,
                             face = faces[update.id] ?: MausState.IDLE,
+                            isJa = isJa,
+                            isWorking = liveWorking,
+                            waitingOnTeammate = waitingOnTeammate,
+                            workingActivityLine = workingActivityLine,
+                            threadLabels = threadLabelResult.first,
+                            runningMore = threadLabelResult.second,
                             onOpen = { onOpen(update.chat) },
+                            onOpenTask = { task ->
+                                if (liveBot != null) {
+                                    onOpen(Chat.BotChat(liveBot.forTask(task.threadId) ?: liveBot))
+                                } else {
+                                    onOpen(update.chat)
+                                }
+                            },
                             onMarkRead = if (canMarkRead) {
                                 {
-                                    markedReadIds = markedReadIds + update.chat.conversationId
+                                    val convIds = markableCollapsed.map { it.chat.conversationId }.toSet()
+                                    markedReadIds = markedReadIds + convIds
                                     scope.launch {
-                                        session.markRead(update.chat)
-                                        rowIdByConv[update.chat.conversationId]?.let { rid ->
-                                            session.markInboxDone(rid)?.let { updated -> inboxView = updated }
+                                        markableCollapsed.forEach { collapsedItem ->
+                                            session.markRead(collapsedItem.chat)
+                                            rowIdByConv[collapsedItem.chat.conversationId]?.let { rid ->
+                                                session.markInboxDone(rid)?.let { updated -> inboxView = updated }
+                                            }
                                         }
                                     }
                                 }
@@ -390,7 +559,14 @@ internal fun UpdatesSheet(onOpen: (Chat) -> Unit, onDismiss: () -> Unit) {
 private fun UpdateRow(
     update: ChatUpdate,
     face: MausState,
+    isJa: Boolean,
+    isWorking: Boolean,
+    waitingOnTeammate: Boolean,
+    workingActivityLine: String?,
+    threadLabels: List<HomeThreadLabel>,
+    runningMore: Int,
     onOpen: () -> Unit,
+    onOpenTask: (BotTask) -> Unit,
     onMarkRead: (() -> Unit)? = null,
 ) {
     val session = LocalCompanion.current.session
@@ -399,138 +575,184 @@ private fun UpdateRow(
     var answering by remember(update.id) { mutableStateOf(false) }
     val card = update.card
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        ChatAvatar(
-            chat = update.chat,
-            size = 40.dp,
-            state = face,
-            animated = face != MausState.IDLE,
-        )
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onOpen)
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 10.dp,
+                    bottom = if (threadLabels.isNotEmpty()) 4.dp else 10.dp,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Text(update.chat.name, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = update.chat.threadTitle(LocalAppStrings.current.isJa),
-                style = MaterialTheme.typography.labelMedium,
-                color = secondaryTint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = update.line.ifEmpty { " " },
-                style = MaterialTheme.typography.bodyMedium,
-                color = secondaryTint,
-                maxLines = if (update.kind == UpdateKind.NEEDS_YOU) 3 else 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(modifier = Modifier.size(40.dp)) {
+                ChatAvatar(
+                    chat = update.chat,
+                    size = 40.dp,
+                    state = face,
+                    animated = face != MausState.IDLE,
+                )
+                if (waitingOnTeammate) {
+                    BotStatusBadge(
+                        status = BotVisualStatus.TEAMMATE,
+                        size = 12.dp,
+                        ringColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 1.dp, y = (-1).dp)
+                            .testTag("teammate-wait-dot"),
+                    )
+                }
+            }
 
-            if (update.kind == UpdateKind.NEEDS_YOU && card != null && card.isPending) {
-                val isQuestionCard = update.message?.let(QuestionCardRules::drawsQuestionCard) == true ||
-                    card.questions.isNotEmpty()
-                if (card.skillRequest != null) {
-                    val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
-                        com.openmausbot.companion.storage.AppLanguage.JA
-                    Text(
-                        if (isJa) "チャットを開いて SKILL.md を確認" else "Open the chat to review SKILL.md",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = secondaryTint,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                } else if (isQuestionCard) {
-                    val isJa = LocalCompanion.current.chatPreferences.language.collectAsState().value ==
-                        com.openmausbot.companion.storage.AppLanguage.JA
-                    Text(
-                        if (isJa) "チャットを開いて回答" else "Open chat to answer",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                } else {
-                    // The answers are the card's own options, exactly as the chat
-                    // screen draws them — never a choice invented here.
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(update.chat.name, style = MaterialTheme.typography.titleSmall)
+                if (isWorking && !workingActivityLine.isNullOrBlank()) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        card.options.forEach { option ->
-                            val refusal = ApprovalChoices.emphasis(option) == OptionEmphasis.SECONDARY
-                            Button(
-                                onClick = {
-                                    haptics.play(TactileAction.CHOOSE_APPROVAL)
-                                    answering = true
-                                    scope.launch {
-                                        ApprovalAnswers.choose(
-                                            session = session,
-                                            chat = update.chat,
-                                            card = card,
-                                            choice = option,
-                                            messageId = update.message?.id,
-                                        )
-                                        answering = false
-                                    }
-                                },
-                                enabled = !answering,
-                                colors = if (refusal) {
-                                    ButtonDefaults.filledTonalButtonColors()
-                                } else {
-                                    ButtonDefaults.buttonColors()
-                                },
-                            ) {
-                                Text(option, style = MaterialTheme.typography.bodyMedium)
+                        BotStatusBadge(
+                            status = BotVisualStatus.WORKING,
+                            size = 8.dp,
+                            modifier = Modifier.testTag("inbox-working-dot"),
+                        )
+                        Text(
+                            text = workingActivityLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppColors.status.success,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = update.line.ifEmpty { " " },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = secondaryTint,
+                        maxLines = if (update.kind == UpdateKind.NEEDS_YOU) 3 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (update.kind == UpdateKind.NEEDS_YOU && card != null && card.isPending) {
+                    val isQuestionCard = update.message?.let(QuestionCardRules::drawsQuestionCard) == true ||
+                        card.questions.isNotEmpty()
+                    if (card.skillRequest != null) {
+                        Text(
+                            if (isJa) "チャットを開いて SKILL.md を確認" else "Open the chat to review SKILL.md",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = secondaryTint,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    } else if (isQuestionCard) {
+                        Text(
+                            if (isJa) "チャットを開いて回答" else "Open chat to answer",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    } else {
+                        // The answers are the card's own options, exactly as the chat
+                        // screen draws them — never a choice invented here.
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 6.dp),
+                        ) {
+                            card.options.forEach { option ->
+                                val refusal = ApprovalChoices.emphasis(option) == OptionEmphasis.SECONDARY
+                                Button(
+                                    onClick = {
+                                        haptics.play(TactileAction.CHOOSE_APPROVAL)
+                                        answering = true
+                                        scope.launch {
+                                            ApprovalAnswers.choose(
+                                                session = session,
+                                                chat = update.chat,
+                                                card = card,
+                                                choice = option,
+                                                messageId = update.message?.id,
+                                            )
+                                            answering = false
+                                        }
+                                    },
+                                    enabled = !answering,
+                                    colors = if (refusal) {
+                                        ButtonDefaults.filledTonalButtonColors()
+                                    } else {
+                                        ButtonDefaults.buttonColors()
+                                    },
+                                ) {
+                                    Text(option, style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
                         }
                     }
                 }
+                if (onMarkRead != null) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(role = Role.Button, onClick = onMarkRead)
+                            .heightIn(min = 28.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = if (isJa) "既読にする" else "Mark read",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
-            if (onMarkRead != null) {
-                val isJa = LocalAppStrings.current.isJa
-                androidx.compose.material3.TextButton(
-                    onClick = onMarkRead,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+
+            when {
+                isWorking -> CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(top = 10.dp)
+                        .size(16.dp)
+                        .testTag("inbox-working-indicator"),
+                    strokeWidth = 2.dp,
+                    color = AppColors.status.success,
+                )
+                update.kind == UpdateKind.NEEDS_YOU -> Unit
+                else -> Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 10.dp),
                 ) {
-                    Text(
-                        text = if (isJa) "既読にする" else "Mark read",
-                        style = MaterialTheme.typography.labelMedium,
+                    Box(
+                        Modifier
+                            .size(10.dp)
+                            .background(Color(MausPalette.argb(update.chat.color)), CircleShape),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = secondaryTint.copy(alpha = 0.5f),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
         }
-
-        when (update.kind) {
-            UpdateKind.NEEDS_YOU -> Unit
-            UpdateKind.WORKING -> CircularProgressIndicator(
-                modifier = Modifier
-                    .padding(top = 10.dp)
-                    .size(16.dp),
-                strokeWidth = 2.dp,
+        if (threadLabels.isNotEmpty()) {
+            HomeThreadLabelRows(
+                labels = threadLabels,
+                runningMore = runningMore,
+                activeMore = 0,
+                isJa = isJa,
+                indentStart = 72.dp,
+                onOpenTask = onOpenTask,
             )
-            UpdateKind.TO_REVIEW -> Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 10.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(10.dp)
-                        .background(Color(MausPalette.argb(update.chat.color)), CircleShape),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = secondaryTint.copy(alpha = 0.5f),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
         }
     }
 }

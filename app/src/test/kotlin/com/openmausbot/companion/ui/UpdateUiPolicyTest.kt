@@ -202,17 +202,21 @@ class UpdateUiPolicyTest {
     }
 
     @Test
-    fun `a failed installer launch offers retry-install`() {
+    fun `a failed installer launch offers retry-install and surfaces error detail`() {
         val state = UpdateUiState.InstallFailed(release, "no installer")
 
         val ja = UpdateUiPolicy.copy(state, true)
         assertEquals("インストーラーを開けませんでした", ja.status)
+        assertNotNull(ja.detail)
+        assertTrue(ja.detail!!.contains("no installer"), ja.detail)
         assertEquals("再試行", ja.primaryLabel)
         assertEquals(UpdateAction.INSTALL, ja.primaryAction)
         assertTrue(ja.isError)
 
         val en = UpdateUiPolicy.copy(state, false)
         assertEquals("Couldn't open the installer", en.status)
+        assertNotNull(en.detail)
+        assertTrue(en.detail!!.contains("no installer"), en.detail)
         assertEquals("Retry", en.primaryLabel)
         assertEquals(UpdateAction.INSTALL, en.primaryAction)
         assertTrue(en.isError)

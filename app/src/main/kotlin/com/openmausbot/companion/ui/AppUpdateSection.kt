@@ -1,8 +1,11 @@
 package com.openmausbot.companion.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,23 +17,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.openmausbot.companion.update.ApkInstaller
 import com.openmausbot.companion.update.AppRelease
 import com.openmausbot.companion.update.AppUpdater
 import com.openmausbot.companion.update.DownloadOutcome
 import com.openmausbot.companion.update.GitHubReleaseApi
 import com.openmausbot.companion.update.InstallOutcome
 import com.openmausbot.companion.update.UpdateCheckResult
+import com.openmausbot.companion.update.UpdateInstaller
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * What the update control inside "About this app" is showing right now.
@@ -186,17 +198,21 @@ internal object UpdateUiPolicy {
             isError = true,
         )
 
-        is UpdateUiState.InstallFailed -> UpdateUiCopy(
-            status = if (isJa) "インストーラーを開けませんでした" else "Couldn't open the installer",
-            detail = if (isJa) {
+        is UpdateUiState.InstallFailed -> {
+            val guidance = if (isJa) {
                 "端末の設定で「提供元不明のアプリ」が許可されているか確認してください。"
             } else {
                 "Check that this app is allowed to install unknown apps in system settings."
-            },
-            primaryLabel = if (isJa) "再試行" else "Retry",
-            primaryAction = UpdateAction.INSTALL,
-            isError = true,
-        )
+            }
+            val reason = state.message?.trim()?.takeIf { it.isNotBlank() }
+            UpdateUiCopy(
+                status = if (isJa) "インストーラーを開けませんでした" else "Couldn't open the installer",
+                detail = if (reason != null) "$guidance\n($reason)" else guidance,
+                primaryLabel = if (isJa) "再試行" else "Retry",
+                primaryAction = UpdateAction.INSTALL,
+                isError = true,
+            )
+        }
     }
 
     private fun releaseLinkLabel(release: AppRelease, isJa: Boolean): String? =
@@ -206,40 +222,112 @@ internal object UpdateUiPolicy {
         if (release.htmlUrl.isBlank()) null else UpdateAction.OPEN_RELEASE
 }
 
+private val defaultUpdaterFactory: (Context, String) -> AppUpdater = { context, version ->
+    AppUpdater.create(context, version)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun InstallOutcome.toUiState(release: AppRelease): UpdateUiState = when (this) {
+    InstallOutcome.Launched -> UpdateUiState.InstallLaunched(release)
+    InstallOutcome.PermissionRequired -> UpdateUiState.PermissionRequired(release)
+    is InstallOutcome.Failed -> UpdateUiState.InstallFailed(release, message)
+}
+
 /**
  * The update control shown in Settings → About this app.
  *
  * Owns just enough state to drive one update: it checks GitHub, downloads with
  * progress, verifies the checksum, and opens the installer (or the unknown
  * sources settings page first). Work runs in [scope], which Compose cancels if
- * the screen leaves composition, and all blocking work happens inside
- * [AppUpdater] on [kotlinx.coroutines.Dispatchers.IO]. No network is touched
- * until the person taps "アップデートを確認".
+ * the screen leaves composition, and all blocking work happens on
+ * [kotlinx.coroutines.Dispatchers.IO]. No network is touched until the person
+ * taps "アップデートを確認".
  */
 @Composable
 internal fun AppUpdateSection(
     versionName: String,
     isJa: Boolean,
     modifier: Modifier = Modifier,
-    updaterFactory: (Context, String) -> AppUpdater = { context, version ->
-        AppUpdater.create(context, version)
-    },
+    updaterFactory: (Context, String) -> AppUpdater = defaultUpdaterFactory,
+    installerFactory: (Context) -> UpdateInstaller = { ApkInstaller(it) },
 ) {
     val context = LocalContext.current
+    val launchContext = remember(context) { context.findActivity() ?: context }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    var installing by remember { mutableStateOf(false) }
+    val useCustomUpdater = updaterFactory !== defaultUpdaterFactory
     // Built on the first tap, not on composition: merely opening Settings puts
     // this section on screen and must not construct an HTTP client or read the
     // package manager.
-    val updater = remember(context, versionName) {
-        lazy { updaterFactory(context.applicationContext ?: context, versionName) }
+    val updater = remember(launchContext, versionName) {
+        lazy { updaterFactory(launchContext, versionName) }
+    }
+    val installer = remember(launchContext) {
+        lazy { installerFactory(launchContext) }
     }
 
     fun runInstall(release: AppRelease) {
-        state = when (val outcome = updater.value.install(release)) {
-            InstallOutcome.Launched -> UpdateUiState.InstallLaunched(release)
-            InstallOutcome.PermissionRequired -> UpdateUiState.PermissionRequired(release)
-            is InstallOutcome.Failed -> UpdateUiState.InstallFailed(release, outcome.message)
+        if (installing) return
+        installing = true
+        scope.launch {
+            try {
+                state = if (useCustomUpdater) {
+                    withContext(Dispatchers.IO) { updater.value.install(release) }
+                        .toUiState(release)
+                } else {
+                    val apk = updater.value.apkFile(release)
+                    val activeInstaller = installer.value
+                    val verificationError = withContext(Dispatchers.IO) {
+                        if (activeInstaller is ApkInstaller) {
+                            activeInstaller.verify(apk)
+                        } else {
+                            null
+                        }
+                    }
+                    if (verificationError != null) {
+                        UpdateUiState.InstallFailed(release, verificationError)
+                    } else {
+                        val outcome = if (activeInstaller is ApkInstaller) {
+                            activeInstaller.launch(apk)
+                        } else {
+                            withContext(Dispatchers.IO) { activeInstaller.install(apk) }
+                        }
+                        outcome.toUiState(release)
+                    }
+                }
+            } finally {
+                installing = false
+            }
+        }
+    }
+
+    val latestRunInstall by rememberUpdatedState<(AppRelease) -> Unit> { release ->
+        runInstall(release)
+    }
+    val permissionRelease = (state as? UpdateUiState.PermissionRequired)?.release
+    DisposableEffect(lifecycleOwner, permissionRelease, context) {
+        if (permissionRelease == null) {
+            onDispose {}
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        runCatching { context.packageManager.canRequestPackageInstalls() }
+                            .getOrDefault(false)
+                    if (allowed) {
+                        latestRunInstall(permissionRelease)
+                    }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
     }
 

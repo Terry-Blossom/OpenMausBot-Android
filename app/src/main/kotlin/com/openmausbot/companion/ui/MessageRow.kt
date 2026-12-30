@@ -2451,7 +2451,7 @@ private fun TeammatesWorkingDots(
         null
     }
     Row(
-        modifier = modifier,
+        modifier = modifier.padding(top = 4.dp, bottom = 1.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2460,17 +2460,16 @@ private fun TeammatesWorkingDots(
                 modifier = Modifier
                     .size(4.dp)
                     .graphicsLayer {
+                        scaleX = 1f
+                        scaleY = 1f
                         if (phase != null) {
                             val angle = phase * 2.0 * kotlin.math.PI - index * 0.9
                             val wave = ((kotlin.math.sin(angle) + 1.0) * 0.5).toFloat()
-                            alpha = 0.25f + 0.65f * wave
-                            val s = 0.82f + 0.30f * wave
-                            scaleX = s
-                            scaleY = s
+                            translationY = -wave * 3.5.dp.toPx()
+                            alpha = 0.4f + 0.6f * wave
                         } else {
+                            translationY = 0f
                             alpha = 0.7f
-                            scaleX = 1f
-                            scaleY = 1f
                         }
                     }
                     .clip(CircleShape)

@@ -1467,7 +1467,7 @@ private fun PinnedBotTile(
  * unfolded, with `+N running` / `N more` overflow lines.
  */
 @Composable
-private fun HomeThreadLabelRows(
+internal fun HomeThreadLabelRows(
     labels: List<HomeThreadLabel>,
     runningMore: Int,
     activeMore: Int,

@@ -468,6 +468,16 @@ class Issue53TeammateWorkingRenderTest {
         compose.onNodeWithTag("bot-exchange-dialog-header").assertIsDisplayed()
         compose.onNodeWithTag("bot-exchange-asker-avatar", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("bot-exchange-helper-avatar", useUnmergedTree = true).assertIsDisplayed()
+        val askerBounds = compose.onNodeWithTag("bot-exchange-asker-name", useUnmergedTree = true)
+            .assertTextEquals("Scout")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val helperBounds = compose.onNodeWithTag("bot-exchange-helper-name", useUnmergedTree = true)
+            .assertTextEquals("Nova")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(askerBounds.width > 0f && askerBounds.height > 0f)
+        assertTrue(helperBounds.width > 0f && helperBounds.height > 0f)
         assertTrue(compose.onAllNodesWithText("Scout", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("Nova", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithText("リリース手順を確認してください。").assertIsDisplayed()
@@ -475,6 +485,93 @@ class Issue53TeammateWorkingRenderTest {
 
         compose.onNodeWithTag("bot-exchange-dialog-close").performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `bot exchange dialog resolves bot avatars by name when bot ids are missing`() {
+        val scout = Bot(id = "b-scout", threadId = "t-scout", name = "Scout", color = "blue")
+        val nova = Bot(id = "b-nova", threadId = "t-nova", name = "Nova", color = "green")
+        val wiring = WiringScene(language = AppLanguage.JA).also { scene = it }
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    BotExchangeDialog(
+                        askerName = "Scout",
+                        helperName = "Nova",
+                        bots = listOf(scout, nova),
+                        askerBotId = null,
+                        helperBotId = null,
+                        statusLabel = "作業中…",
+                        state = BotExchangeState.WORKING,
+                        messages = emptyList(),
+                        isJa = true,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("bot-exchange-asker-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("bot-exchange-helper-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("bot-exchange-asker-name", useUnmergedTree = true).assertTextEquals("Scout").assertIsDisplayed()
+        compose.onNodeWithTag("bot-exchange-helper-name", useUnmergedTree = true).assertTextEquals("Nova").assertIsDisplayed()
+        // Resolved bots draw BotAvatar instead of single-letter fallback initials.
+        assertTrue(compose.onAllNodesWithText("S", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("N", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `chat screen renders exchange pill from comm chip when waitingForTeammates is true`() {
+        val kai = Bot(id = "b-kai", threadId = "t-kai", name = "Kai", color = "blue")
+        val nova = Bot(
+            id = "b-nova",
+            threadId = "t-nova",
+            name = "Nova",
+            color = "green",
+            busy = false,
+            waitingForTeammates = true,
+        )
+        mountChat(
+            bots = listOf(nova, kai),
+            targetBot = nova,
+            threadBody = """
+                {
+                  "messages": [
+                    {
+                      "id": "u-1",
+                      "role": "user",
+                      "kind": "text",
+                      "at": 1000,
+                      "text": "Ask Kai to check this."
+                    },
+                    {
+                      "id": "c-1",
+                      "role": "bot",
+                      "kind": "activity",
+                      "at": 1001,
+                      "comm": {"groupId": "g-1", "withBotId": "b-kai", "withName": "Kai"}
+                    }
+                  ],
+                  "hasMore": false,
+                  "activeLeafId": "c-1"
+                }
+            """.trimIndent(),
+        )
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("teammate-working-pill", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("teammate-requester-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-requester-name", useUnmergedTree = true).assertTextEquals("Nova")
+        compose.onNodeWithTag("teammate-exchange-arrow", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-target-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("teammate-target-name", useUnmergedTree = true).assertTextEquals("Kai")
+        compose.onNodeWithTag("teammate-exchange-status", useUnmergedTree = true).assertTextEquals("作業中…")
+        // Both bots resolve from state.bots so no single-letter fallback initials appear.
+        assertTrue(compose.onAllNodesWithText("N", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("K", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 
     private fun mountChat(

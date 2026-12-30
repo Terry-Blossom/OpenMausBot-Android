@@ -124,9 +124,9 @@ class TeammateWorkingPolicyTest {
     }
 
     @Test
-    fun `when only the waited-on name is known the pill uses compact exchange status`() {
+    fun `when only the waited-on name is known the pill keeps the pair and uses exchange status`() {
         val waiting = handoff(HandoffState.WAITING, waitingOn = HandoffWaitingOn("bot", "Kai"))
-        // An outgoing bot row with no peer request: no confirmed pair is invented.
+        // An outgoing bot row with a waited-on bot keeps both ends even while WAITING.
         val outgoing = Message(
             id = "bot-row",
             role = Message.Role.BOT,
@@ -136,33 +136,39 @@ class TeammateWorkingPolicyTest {
             handoff = waiting,
         )
         val state = assertNotNull(TeammateWorkingPolicy.popup(chat, listOf(outgoing)))
-        assertNull(state.target)
-        assertNull(state.pairLabel())
-        assertFalse(state.hasPair)
-        assertEquals("Kai 待ち", state.headline(isJa = true))
-        assertEquals("Waiting on Kai", state.headline(isJa = false))
+        assertEquals("Nova", state.requester)
+        assertEquals("b-nova", state.requesterBotId)
+        assertEquals("Kai", state.target)
+        assertEquals("Nova ←→ Kai", state.pairLabel())
+        assertTrue(state.hasPair)
+        assertEquals("Nova ←→ Kai · Kai 待ち", state.headline(isJa = true))
+        assertEquals("Nova ←→ Kai · Waiting on Kai", state.headline(isJa = false))
 
-        // Unnamed person waits show Needs attention in the bottom exchange pill.
+        // Unnamed person waits show Needs attention without inventing a bot target.
         val onYou = TeammateWorkingPolicy.popup(
             chat,
             listOf(outgoing.copy(handoff = handoff(HandoffState.WAITING, id = "h-you", waitingOn = HandoffWaitingOn("person", "")))),
         )!!
+        assertNull(onYou.target)
+        assertFalse(onYou.hasPair)
         assertEquals("対応が必要", onYou.headline(isJa = true))
         assertEquals("Needs attention", onYou.headline(isJa = false))
         val onPerson = TeammateWorkingPolicy.popup(
             chat,
             listOf(outgoing.copy(handoff = handoff(HandoffState.WAITING, id = "h-person", waitingOn = HandoffWaitingOn("person", "Alex")))),
         )!!
+        assertNull(onPerson.target)
         assertEquals("Alex 待ち", onPerson.headline(isJa = true))
         assertEquals("Waiting on Alex", onPerson.headline(isJa = false))
         val unnamedBot = TeammateWorkingPolicy.popup(
             chat,
             listOf(outgoing.copy(handoff = handoff(HandoffState.WAITING, id = "h-bot", waitingOn = HandoffWaitingOn("bot", "")))),
         )!!
+        assertNull(unnamedBot.target)
         assertEquals("チームメイト待ち", unnamedBot.headline(isJa = true))
         assertEquals("Waiting on a teammate", unnamedBot.headline(isJa = false))
 
-        // A working outgoing row may pair this bot with the waited-on bot.
+        // A working outgoing row pairs this bot with the waited-on bot.
         val workingOut = TeammateWorkingPolicy.popup(
             chat,
             listOf(outgoing.copy(handoff = handoff(HandoffState.WORKING, id = "h-work", waitingOn = HandoffWaitingOn("bot", "Kai")))),
@@ -181,6 +187,84 @@ class TeammateWorkingPolicyTest {
         assertFalse(self.hasPair)
         assertEquals("作業中…", self.headline(isJa = true))
         assertEquals("Working…", self.headline(isJa = false))
+    }
+
+    @Test
+    fun `outgoing handoff without waitingOn falls back to newest comm chip in current turn`() {
+        val oldUser = Message(id = "u-old", role = Message.Role.USER, kind = Message.Kind.TEXT, at = 1.0, text = "Earlier")
+        val oldComm = Message(
+            id = "c-old",
+            role = Message.Role.BOT,
+            kind = Message.Kind.ACTIVITY,
+            at = 2.0,
+            comm = CommChip(groupId = "g-old", withBotId = "b-old", withName = "OldBot"),
+        )
+        val currentUser = Message(id = "u-now", role = Message.Role.USER, kind = Message.Kind.TEXT, at = 10.0, text = "Check")
+        val partnerComm = Message(
+            id = "c-now",
+            role = Message.Role.BOT,
+            kind = Message.Kind.ACTIVITY,
+            at = 11.0,
+            comm = CommChip(groupId = "g-1", withBotId = "b-kai", withName = "Kai"),
+        )
+        val selfComm = Message(
+            id = "c-self",
+            role = Message.Role.BOT,
+            kind = Message.Kind.ACTIVITY,
+            at = 12.0,
+            comm = CommChip(groupId = "g-self", withBotId = "b-nova", withName = "Nova"),
+        )
+        val outgoing = Message(
+            id = "bot-row",
+            role = Message.Role.BOT,
+            kind = Message.Kind.TEXT,
+            at = 13.0,
+            text = "Checking with Kai.",
+            handoff = handoff(HandoffState.WAITING, id = "h-comm", at = 13.0),
+        )
+
+        val state = assertNotNull(
+            TeammateWorkingPolicy.popup(chat, listOf(oldUser, oldComm, currentUser, partnerComm, selfComm, outgoing)),
+        )
+        assertTrue(state.hasPair)
+        assertEquals("Nova", state.requester)
+        assertEquals("b-nova", state.requesterBotId)
+        assertEquals("Kai", state.target)
+        assertEquals("b-kai", state.targetBotId)
+        assertEquals("Nova ←→ Kai", state.pairLabel())
+
+        // Person waitingOn never borrows a comm chip as a bot target.
+        val personWait = TeammateWorkingPolicy.popup(
+            chat,
+            listOf(
+                currentUser,
+                partnerComm,
+                outgoing.copy(handoff = handoff(HandoffState.WAITING, id = "h-p", at = 13.0, waitingOn = HandoffWaitingOn("person", ""))),
+            ),
+        )!!
+        assertNull(personWait.target)
+        assertFalse(personWait.hasPair)
+
+        // When waitingOn names a bot and a matching comm chip exists, targetBotId is populated too.
+        val withId = TeammateWorkingPolicy.popup(
+            chat,
+            listOf(
+                currentUser,
+                partnerComm,
+                outgoing.copy(handoff = handoff(HandoffState.WAITING, id = "h-id", at = 13.0, waitingOn = HandoffWaitingOn("bot", "Kai"))),
+            ),
+        )!!
+        assertEquals("Kai", withId.target)
+        assertEquals("b-kai", withId.targetBotId)
+
+        // Comm chip from a previous turn is ignored when the current turn has none.
+        val staleOnly = TeammateWorkingPolicy.popup(
+            chat,
+            listOf(oldUser, oldComm, currentUser, outgoing),
+        )!!
+        assertNull(staleOnly.target)
+        assertNull(staleOnly.targetBotId)
+        assertFalse(staleOnly.hasPair)
     }
 
     @Test

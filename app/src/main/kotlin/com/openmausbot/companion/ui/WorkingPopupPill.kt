@@ -75,7 +75,7 @@ private fun WorkingStepKindIcon(
     modifier: Modifier = Modifier,
 ) {
     val ringColor = MaterialTheme.colorScheme.background
-    val fillColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val fillColor = MaterialTheme.colorScheme.surfaceContainer
     val iconTint = if (kind == WorkingStepKind.AI) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -194,7 +194,7 @@ fun WorkingPopupPill(
         WorkingSteps.recentDistinctKinds(details.steps, maxCount = 4)
     }
     val hasFailed = !busy && details.steps.any { it.state == WorkingStepState.FAILED }
-    val labelColor = if (hasFailed) MaterialTheme.colorScheme.error else secondaryTint
+    val labelColor = if (hasFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     val pillBackground = if (expanded) {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
     } else {
@@ -229,13 +229,13 @@ fun WorkingPopupPill(
 
             Column(
                 modifier = Modifier
+                    .widthIn(min = 240.dp, max = 340.dp)
                     .fillMaxWidth()
-                    .widthIn(max = 340.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .border(
                         width = 0.5.dp,
-                        color = AppColors.status.hairline.copy(alpha = 0.4f),
+                        color = AppColors.status.hairline.copy(alpha = 0.6f),
                         shape = RoundedCornerShape(20.dp),
                     )
                     .testTag("working-popup-card")
@@ -260,54 +260,34 @@ fun WorkingPopupPill(
                     }
                 }
 
-                // Header row
-                Row(
+                // Header row (toggle open/close via the bottom step pill)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = headerTitle,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 17.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = subtitleText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                            ),
-                            color = secondaryTint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button) { expanded = false },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = if (isJa) "閉じる" else "Close",
-                            tint = secondaryTint,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
+                    Text(
+                        text = headerTitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
 
                 // Input card
@@ -338,7 +318,7 @@ fun WorkingPopupPill(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
                                     .padding(horizontal = 6.dp, vertical = 1.dp),
                             ) {
                                 Text(
@@ -347,7 +327,7 @@ fun WorkingPopupPill(
                                         fontSize = 10.sp,
                                         lineHeight = 13.sp,
                                     ),
-                                    color = secondaryTint,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Text(
@@ -581,6 +561,7 @@ fun WorkingPopupPill(
                     ),
                     color = labelColor,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 180.dp),
                 )

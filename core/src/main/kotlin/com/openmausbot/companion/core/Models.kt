@@ -677,12 +677,15 @@ fun BotTask.isSnoozed(now: Long = System.currentTimeMillis()): Boolean =
  * snoozed win over the opener because they explain why the row sits where
  * it does.
  */
-fun BotTask.bylineLabel(now: Long = System.currentTimeMillis()): String? =
+fun BotTask.bylineLabel(
+    now: Long = System.currentTimeMillis(),
+    isJa: Boolean = false,
+): String? =
     when {
-        closedBy != null -> "closed by ${closedBy.name}"
-        isArchived -> "Archived"
-        isSnoozed(now) -> "Snoozed"
-        else -> openedByLabel
+        closedBy != null -> if (isJa) "${closedBy.name} が完了" else "closed by ${closedBy.name}"
+        isArchived -> if (isJa) "アーカイブ" else "Archived"
+        isSnoozed(now) -> if (isJa) "スヌーズ中" else "Snoozed"
+        else -> if (isJa) openedBy?.let { "${it.name} が開始" } else openedByLabel
     }
 
 @Serializable

@@ -258,6 +258,34 @@ object TeammateWorkingPolicy {
     fun activeHandoff(transcript: List<Message>): HandoffStatus? = activeHandoffMessage(transcript)?.handoff
 
     /**
+     * Finds the newest `comm` chip naming a bot other than this chat's bot,
+     * checking [preferredMessage] first and then scanning from the newest
+     * non-steered user message forward in reverse order.
+     */
+    fun latestCommPartner(
+        transcript: List<Message>,
+        excludeBotId: String? = null,
+        excludeName: String? = null,
+        preferredMessage: Message? = null,
+    ): CommChip? {
+        fun matching(comm: CommChip?): CommChip? {
+            comm ?: return null
+            val withId = comm.withBotId.trim().takeIf { it.isNotEmpty() }
+            val withName = comm.withName.trim().takeIf { it.isNotEmpty() } ?: return null
+            val sameId = withId != null && !excludeBotId.isNullOrBlank() && withId == excludeBotId.trim()
+            val sameName = withId == null && !excludeName.isNullOrBlank() &&
+                withName.equals(excludeName.trim(), ignoreCase = true)
+            return if (sameId || sameName) null else comm
+        }
+        matching(preferredMessage?.comm)?.let { return it }
+        val lastUserIndex = transcript.indexOfLast { msg ->
+            msg.role == Message.Role.USER && msg.kind == Message.Kind.TEXT && msg.steered != true
+        }
+        val searchFrom = if (lastUserIndex >= 0) transcript.subList(lastUserIndex, transcript.size) else transcript
+        return searchFrom.asReversed().firstNotNullOfOrNull { matching(it.comm) }
+    }
+
+    /**
      * The bottom exchange pill's model, or null when it should stay hidden.
      * Shows only while a concrete hand-off on the transcript is still active
      * (`claimed`, `working`, or `waiting`). Idle `waitingForTeammates` alone
@@ -277,6 +305,19 @@ object TeammateWorkingPolicy {
         val waitingOn = handoff.waitingOn
         val waitingBot = waitingOn?.takeIf { waitingOn.name.isNotBlank() && (waitingOn.isBot || waitingOn.kind.isBlank()) }
             ?.name?.trim()?.takeIf { it.isNotEmpty() }
+        val waitingOnPerson = waitingOn?.isPerson == true
+        val commPartner = if (peerName == null && !waitingOnPerson) {
+            latestCommPartner(
+                transcript = transcript,
+                excludeBotId = chatBotId,
+                excludeName = chatName,
+                preferredMessage = message,
+            )
+        } else {
+            null
+        }
+        val commTargetName = commPartner?.withName?.trim()?.takeIf { it.isNotEmpty() }
+        val commTargetBotId = commPartner?.withBotId?.trim()?.takeIf { it.isNotEmpty() }
         val requester = peerName ?: fromName ?: if (message.role == Message.Role.BOT) chatName else null
         val requesterBotId = when {
             peerName != null -> peerBotId
@@ -287,13 +328,18 @@ object TeammateWorkingPolicy {
         val target = when {
             // An incoming peer request: the requester is the peer and this chat's bot is working on it.
             peerName != null -> chatName
-            // An outgoing row: the waited-on bot names the other end while it is working, but
-            // when the state is `waiting` that name belongs in the status ("{name} 待ち"), not in a pair.
-            waitingBot != null && handoff.state != HandoffState.WAITING -> waitingBot
+            // An outgoing row: keep the waited-on bot even in WAITING so both avatars and names stay visible.
+            waitingBot != null -> waitingBot
+            // Fallback to the newest comm chip in the current turn naming a different bot.
+            commTargetName != null -> commTargetName
             else -> null
         }
         val targetBotId = when {
             peerName != null -> chatBotId
+            waitingBot != null -> commPartner
+                ?.takeIf { it.withName.trim().equals(waitingBot, ignoreCase = true) }
+                ?.withBotId?.trim()?.takeIf { it.isNotEmpty() }
+            commTargetName != null -> commTargetBotId
             else -> null
         }
         val doneWhen = handoff.doneWhen?.trim()?.takeIf { it.isNotEmpty() }

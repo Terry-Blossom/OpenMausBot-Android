@@ -144,6 +144,7 @@ import com.openmausbot.companion.core.DisplayedMessageAttachment
 import com.openmausbot.companion.core.DownloadedFile
 import com.openmausbot.companion.core.HandoffCopy
 import com.openmausbot.companion.core.HandoffState
+import com.openmausbot.companion.core.HandoffStatus
 import com.openmausbot.companion.core.Instance
 import com.openmausbot.companion.core.JobGraph
 import com.openmausbot.companion.core.LocalMessageLink
@@ -152,6 +153,7 @@ import com.openmausbot.companion.core.ModelSelection
 import com.openmausbot.companion.core.PendingMessageAttachment
 import com.openmausbot.companion.core.QueuedSend
 import com.openmausbot.companion.core.Session
+import com.openmausbot.companion.core.TeammatePopupState
 import com.openmausbot.companion.core.TeammateWorkingPolicy
 import com.openmausbot.companion.core.ThreadRef
 import com.openmausbot.companion.core.TranscriptRow
@@ -661,17 +663,60 @@ private fun LoadedChat(
     val activeExchange = remember(jobGraph, chat.name) {
         jobGraph?.exchanges(fallbackAskerName = chat.name)?.firstOrNull { !it.state.isSettled }
     }
-    val teammatePopup = remember(activeExchange, transcriptPopup, chat.name, chat) {
-        activeExchange?.toPopupState()?.let { popup ->
-            if (popup.requester.isNullOrBlank() && chat.name.isNotBlank()) {
-                popup.copy(
-                    requester = chat.name,
-                    requesterBotId = popup.requesterBotId ?: (chat as? Chat.BotChat)?.bot?.id,
+    val teammatePopup = remember(activeExchange, transcriptPopup, chat, rawTranscript) {
+        val chatBotId = (chat as? Chat.BotChat)?.bot?.id?.trim()?.takeIf { it.isNotEmpty() }
+        val chatName = chat.name.trim().takeIf { it.isNotEmpty() }
+        val base = activeExchange?.toPopupState() ?: transcriptPopup
+        if (base != null) {
+            val requesterBlank = base.requester.isNullOrBlank()
+            val targetBlank = base.target.isNullOrBlank()
+            val waitingOnPerson = base.handoff?.waitingOn?.isPerson == true
+            val commPartner = if (targetBlank && !waitingOnPerson) {
+                TeammateWorkingPolicy.latestCommPartner(
+                    transcript = rawTranscript,
+                    excludeBotId = chatBotId,
+                    excludeName = chatName,
                 )
             } else {
-                popup
+                null
             }
-        } ?: transcriptPopup
+            base.copy(
+                requester = base.requester?.takeIf { it.isNotBlank() } ?: chatName,
+                requesterBotId = base.requesterBotId?.takeIf { it.isNotBlank() }
+                    ?: if (requesterBlank) chatBotId else null,
+                target = base.target?.takeIf { it.isNotBlank() }
+                    ?: commPartner?.withName?.trim()?.takeIf { it.isNotEmpty() },
+                targetBotId = base.targetBotId?.takeIf { it.isNotBlank() }
+                    ?: if (targetBlank) commPartner?.withBotId?.trim()?.takeIf { it.isNotEmpty() } else null,
+            )
+        } else if (chat.waitingForTeammates) {
+            val commPartner = TeammateWorkingPolicy.latestCommPartner(
+                transcript = rawTranscript,
+                excludeBotId = chatBotId,
+                excludeName = chatName,
+            )
+            if (commPartner != null && chatName != null) {
+                val withName = commPartner.withName.trim()
+                val withBotId = commPartner.withBotId.trim().takeIf { it.isNotEmpty() }
+                val latestAt = rawTranscript.lastOrNull()?.at ?: 0.0
+                TeammatePopupState(
+                    requester = chatName,
+                    target = withName,
+                    handoff = HandoffStatus(
+                        id = commPartner.groupId.trim().ifEmpty { "comm-${withBotId ?: withName}" },
+                        state = HandoffState.WORKING,
+                        at = latestAt,
+                    ),
+                    generic = false,
+                    requesterBotId = chatBotId,
+                    targetBotId = withBotId,
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
     }
     var openExchangePopup by remember(threadId) { mutableStateOf<BotExchangePopupTarget?>(null) }
     var exchangeMessages by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
@@ -1909,7 +1954,7 @@ private fun LoadedChat(
                     isJa = isJa,
                     modifier = Modifier
                         .align(Alignment.End)
-                        .padding(end = 4.dp, bottom = if (teammatePopup != null) 2.dp else 0.dp),
+                        .padding(start = 12.dp, end = 4.dp, bottom = if (teammatePopup != null) 2.dp else 0.dp),
                 )
             }
             // The bottom-center teammate exchange pill sits directly above the

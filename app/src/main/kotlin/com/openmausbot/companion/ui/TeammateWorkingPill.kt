@@ -348,7 +348,9 @@ fun TeammateWorkingPill(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("teammate-exchange-status"),
+                        modifier = Modifier
+                            .widthIn(max = 140.dp)
+                            .testTag("teammate-exchange-status"),
                     )
                 } else {
                     if (needsAttention) {

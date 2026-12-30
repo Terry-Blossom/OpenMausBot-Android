@@ -529,6 +529,7 @@ class DecodingTest {
         assertEquals(ThreadCloser("pm", "Parker", 9.0), closed.closedBy)
         assertTrue(closed.isClosed)
         assertEquals("closed by Parker", closed.bylineLabel())
+        assertEquals("Parker が完了", closed.bylineLabel(isJa = true))
 
         val open = CompanionJson.decodeFromString<BotTask>(
             """{"threadId":"t1","title":"","createdAt":1,"openedBy":{"botId":"pm","name":"Parker","at":2}}""",
@@ -536,6 +537,7 @@ class DecodingTest {
         assertNull(open.closedBy)
         assertFalse(open.isClosed)
         assertEquals("opened by Parker", open.bylineLabel())
+        assertEquals("Parker が開始", open.bylineLabel(isJa = true))
         assertNull(CompanionJson.decodeFromString<BotTask>("""{"threadId":"t1","title":"","createdAt":1}""").bylineLabel())
         decodeFixture<Fleet>("bots-paged").bots.flatMap { it.tasks.orEmpty() }.forEach { task ->
             assertFalse(task.isClosed, task.threadId)
@@ -559,6 +561,7 @@ class DecodingTest {
         assertTrue(timed.isSnoozed(now = 500L))
         assertFalse(timed.isSnoozed(now = 901L))
         assertEquals("Snoozed", timed.bylineLabel(now = 500L))
+        assertEquals("スヌーズ中", timed.bylineLabel(now = 500L, isJa = true))
 
         val awake = CompanionJson.decodeFromString<BotTask>("""{"threadId":"t3","title":"","createdAt":1}""")
         assertNull(awake.snoozedUntil)
@@ -577,6 +580,7 @@ class DecodingTest {
         )
         assertTrue(atZero.isArchived)
         assertEquals("Archived", atZero.bylineLabel())
+        assertEquals("アーカイブ", atZero.bylineLabel(isJa = true))
 
         val never = CompanionJson.decodeFromString<BotTask>("""{"threadId":"t1","title":"","createdAt":1}""")
         assertFalse(never.isArchived)

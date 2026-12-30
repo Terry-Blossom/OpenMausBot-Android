@@ -256,12 +256,12 @@ class UpdatesTest {
     ).updates.single().line
 
     @Test
-    fun `a working bot with no live text names the tool it is running`() {
+    fun `a working bot with no live text describes the tool it is running`() {
         val state = CompanionState(
             bots = listOf(bot(busy = true)),
             messages = mapOf("thread-bot-1" to listOf(activity("m1", "Bash"))),
         )
-        assertEquals("Bash", state.updates.single().line)
+        assertEquals("Running a command", state.updates.single().line)
     }
 
     @Test
@@ -271,15 +271,15 @@ class UpdatesTest {
             messages = mapOf("thread-bot-1" to listOf(activity("m1", "Bash"))),
             streaming = mapOf("thread-bot-1" to ""),
         )
-        assertEquals("Bash", state.updates.single().line)
+        assertEquals("Running a command", state.updates.single().line)
     }
 
     @Test
     fun `a working bot with nothing to say says so`() {
         val quiet = CompanionState(bots = listOf(bot(busy = true)))
-        assertEquals("Working…", quiet.updates.single().line)
+        assertEquals("Thinking", quiet.updates.single().line)
 
-        // An activity without a tool is not a name, so it is not a line either.
+        // An activity without a tool is not a name, so it falls back to thinking.
         val toolless = CompanionState(
             bots = listOf(bot(busy = true)),
             messages = mapOf(
@@ -288,14 +288,14 @@ class UpdatesTest {
                 ),
             ),
         )
-        assertEquals("Working…", toolless.updates.single().line)
+        assertEquals("Thinking", toolless.updates.single().line)
 
         // The last message being text does not make it a working line either.
         val talked = CompanionState(
             bots = listOf(bot(busy = true)),
             messages = mapOf("thread-bot-1" to listOf(text("m1", "hello"))),
         )
-        assertEquals("Working…", talked.updates.single().line)
+        assertEquals("Thinking", talked.updates.single().line)
     }
 
     @Test
@@ -362,7 +362,7 @@ class UpdatesTest {
         val update = state.updates.single()
         assertEquals("room:room-1:thread-room-1", update.id)
         assertEquals(UpdateKind.WORKING, update.kind)
-        assertEquals("Read", update.line)
+        assertEquals("Reading a file", update.line)
     }
 
     @Test

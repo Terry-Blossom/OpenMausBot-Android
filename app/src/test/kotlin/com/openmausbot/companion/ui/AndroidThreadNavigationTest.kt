@@ -417,11 +417,11 @@ class AndroidThreadNavigationTest {
         assertTrue(compose.onAllNodesWithText("📁 Alpha").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Alpha").assertIsDisplayed()
 
-        // Completed threads live behind the two-tab header showing counts.
+        // Archived threads live behind the two-tab header showing counts.
         compose.onNodeWithTag("task-sheet-tab-open").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-tab-completed").assertIsDisplayed()
-        compose.onNodeWithText("Open (1)").assertIsDisplayed()
-        compose.onNodeWithText("Completed (1)").assertIsDisplayed()
+        compose.onNodeWithText("Threads (1)").assertIsDisplayed()
+        compose.onNodeWithText("Archived (1)").assertIsDisplayed()
         compose.onNodeWithText("First thread").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("Archived thread").fetchSemanticsNodes().isEmpty())
 
@@ -431,7 +431,7 @@ class AndroidThreadNavigationTest {
         compose.onNodeWithText("Archived").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("First thread").fetchSemanticsNodes().isEmpty())
 
-        // Switching back to Open restores the active thread list.
+        // Switching back to Threads restores the active thread list.
         compose.onNodeWithTag("task-sheet-tab-open").performClick()
         compose.onNodeWithText("First thread").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("Archived thread").fetchSemanticsNodes().isEmpty())
@@ -458,6 +458,55 @@ class AndroidThreadNavigationTest {
         }
         assertTrue(compose.onAllNodesWithTag("task-sheet-tab-open").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithTag("task-sheet-tab-completed").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Working (1)").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Done (2)").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `task sheet separates working and done threads with section headers`() {
+        val mixed = fixture.copy(
+            projects = listOf(BotProject(id = "proj-1", name = "Alpha", emoji = "📁")),
+            tasks = listOf(
+                BotTask(
+                    threadId = "first",
+                    title = "Active thread",
+                    createdAt = 0.0,
+                    busy = true,
+                    activity = "working",
+                    projectId = "proj-1",
+                ),
+                BotTask(
+                    threadId = "second",
+                    title = "Idle thread",
+                    createdAt = 0.0,
+                    projectId = "proj-1",
+                ),
+                BotTask(
+                    threadId = "third",
+                    title = "Unfiled done thread",
+                    createdAt = 0.0,
+                ),
+                BotTask(
+                    threadId = "arch-1",
+                    title = "Old archived thread",
+                    createdAt = 0.0,
+                    archivedAt = 1.0,
+                ),
+            ),
+        )
+        mount(mixed) {
+            TaskSheet(Chat.BotChat(mixed), onDismiss = {}, onSelectTask = {})
+        }
+        compose.onNodeWithText("Threads (3)").assertIsDisplayed()
+        compose.onNodeWithText("Archived (1)").assertIsDisplayed()
+        compose.onNodeWithText("Working (1)").assertIsDisplayed()
+        compose.onNodeWithText("Done (2)").assertIsDisplayed()
+        compose.onNodeWithText("Active thread").assertIsDisplayed()
+        compose.onNodeWithText("Working").assertIsDisplayed()
+        compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Idle thread"))
+        compose.onNodeWithText("Idle thread").assertIsDisplayed()
+        compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Unfiled done thread"))
+        compose.onNodeWithText("Unfiled done thread").assertIsDisplayed()
     }
 
     @Test
@@ -473,8 +522,8 @@ class AndroidThreadNavigationTest {
         mount(mixed) {
             TaskSheet(Chat.BotChat(mixed), onDismiss = {}, onSelectTask = {})
         }
-        compose.onNodeWithText("Open (1)").assertIsDisplayed()
-        compose.onNodeWithText("Completed (2)").assertIsDisplayed()
+        compose.onNodeWithText("Threads (1)").assertIsDisplayed()
+        compose.onNodeWithText("Archived (2)").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-tab-completed").performClick()
         compose.onNodeWithText("Closed thread").assertIsDisplayed()
         compose.onNodeWithText("Completed").assertIsDisplayed()

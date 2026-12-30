@@ -1,5 +1,7 @@
 package com.openmausbot.companion.update
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -61,15 +63,16 @@ class ApkInstaller(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}"),
         ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
     },
     private val launchInstaller: (Uri) -> Unit = { uri ->
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, APK_MIME_TYPE)
+            clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
     },
@@ -81,9 +84,11 @@ class ApkInstaller(
     },
 ) : UpdateInstaller {
 
-    override fun install(apkFile: File): InstallOutcome {
+    fun canInstall(): Boolean = canInstallPackages()
+
+    internal fun verify(apkFile: File): String? {
         if (!apkFile.isFile) {
-            return InstallOutcome.Failed("The downloaded update file is missing.")
+            return "The downloaded update file is missing."
         }
         val verificationError = try {
             verifyApk(apkFile)
@@ -92,8 +97,12 @@ class ApkInstaller(
         }
         if (verificationError != null) {
             runCatching { apkFile.delete() }
-            return InstallOutcome.Failed(verificationError)
+            return verificationError
         }
+        return null
+    }
+
+    internal fun launch(apkFile: File): InstallOutcome {
         if (!canInstallPackages()) {
             return try {
                 openUnknownSourcesSettings()
@@ -114,6 +123,14 @@ class ApkInstaller(
                     (error.message ?: error::class.simpleName),
             )
         }
+    }
+
+    override fun install(apkFile: File): InstallOutcome {
+        val verificationError = verify(apkFile)
+        if (verificationError != null) {
+            return InstallOutcome.Failed(verificationError)
+        }
+        return launch(apkFile)
     }
 
     companion object {
@@ -167,7 +184,10 @@ class ApkInstaller(
             sdkInt: Int = Build.VERSION.SDK_INT,
         ): Set<String> {
             val rawSignatures = if (sdkInt >= Build.VERSION_CODES.P) {
-                packageInfo.signingInfo?.apkContentsSigners
+                val info = packageInfo.signingInfo ?: return emptySet()
+                val signers = info.apkContentsSigners ?: emptyArray()
+                val history = info.signingCertificateHistory ?: emptyArray()
+                if (signers.isNotEmpty()) signers else history
             } else {
                 @Suppress("DEPRECATION")
                 packageInfo.signatures
