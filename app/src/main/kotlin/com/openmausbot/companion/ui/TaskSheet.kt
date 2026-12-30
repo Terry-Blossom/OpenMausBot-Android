@@ -917,7 +917,8 @@ private fun TaskRow(
     ) {
         ThreadPopupRow(
             task = task,
-            selected = current,
+            // When opened from Home (allowSelectCurrent = true), no thread is open so no row should show a selected highlight.
+            selected = current && !allowSelectCurrent,
             now = now,
             queued = queued,
             isJa = isJa,

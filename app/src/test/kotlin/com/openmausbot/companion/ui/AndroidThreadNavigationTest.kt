@@ -6,16 +6,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isNotSelected
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -576,11 +584,39 @@ class AndroidThreadNavigationTest {
                 allowSelectCurrent = true,
             )
         }
+        compose.onNode(
+            hasAnyAncestor(hasTestTag("task-row.first")).and(isSelectable()),
+            useUnmergedTree = true,
+        ).assert(isNotSelected())
         compose.onNodeWithText("First thread").performClick()
         compose.waitUntil(5_000) { selected != null }
         assertEquals(ChatTarget.Bot(fixture.id, "first"), selected)
         assertEquals(1, dismissed)
         assertTrue(requests.none { it.method == "POST" })
+    }
+
+    @Test
+    fun `task sheet highlights current thread only when allowSelectCurrent is false`() {
+        var allowSelectCurrent by mutableStateOf(true)
+        mount(fixture) {
+            TaskSheet(
+                Chat.BotChat(fixture),
+                onDismiss = {},
+                onSelectTask = {},
+                allowSelectCurrent = allowSelectCurrent,
+            )
+        }
+        val firstRowSemantics = hasAnyAncestor(hasTestTag("task-row.first")).and(isSelectable())
+        val secondRowSemantics = hasAnyAncestor(hasTestTag("task-row.second")).and(isSelectable())
+
+        compose.onNode(firstRowSemantics, useUnmergedTree = true).assertIsNotSelected()
+        compose.onNode(secondRowSemantics, useUnmergedTree = true).assertIsNotSelected()
+
+        compose.runOnIdle { allowSelectCurrent = false }
+        compose.waitForIdle()
+
+        compose.onNode(firstRowSemantics, useUnmergedTree = true).assertIsSelected()
+        compose.onNode(secondRowSemantics, useUnmergedTree = true).assertIsNotSelected()
     }
 
     @Test
