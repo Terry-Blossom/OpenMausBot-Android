@@ -53,8 +53,11 @@ import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.BotExchange
 import com.openmausbot.companion.core.BotExchangeState
 import com.openmausbot.companion.core.HandoffCopy
+import com.openmausbot.companion.core.JobGraph
 import com.openmausbot.companion.core.Message
+import com.openmausbot.companion.core.exchanges
 import com.openmausbot.companion.core.peerAskContent
+import com.openmausbot.companion.core.toPopupState
 import java.util.Locale
 
 internal data class BotExchangePopupTarget(
@@ -72,6 +75,38 @@ internal data class BotExchangePopupTarget(
     val fallbackQuestion: String? = null,
     val fallbackAt: Double = 0.0,
 )
+
+/**
+ * Re-resolves a popup target against the latest job graph so the dialog header,
+ * the message window and the polling stop condition follow the exchange as it
+ * settles instead of freezing at the state captured when the popup opened.
+ *
+ * Falls back to the captured target when the graph has not reported the
+ * exchange (or the popup came from a transcript hand-off with no exchange).
+ */
+internal fun BotExchangePopupTarget.resolveLiveExchange(
+    jobGraph: JobGraph?,
+    fallbackAskerName: String = askerName,
+    isJa: Boolean = false,
+): BotExchangePopupTarget {
+    val id = exchangeId?.takeIf { it.isNotBlank() } ?: return this
+    val live = jobGraph?.exchanges(fallbackAskerName = fallbackAskerName)
+        ?.firstOrNull { it.id == id }
+        ?: return this
+    return copy(
+        askerName = live.asker.name.ifBlank { askerName },
+        helperName = live.helper.name.ifBlank { helperName },
+        askerBotId = live.asker.botId ?: askerBotId,
+        helperBotId = live.helper.botId ?: helperBotId,
+        helperThreadId = live.threadId.takeIf { it.isNotBlank() } ?: helperThreadId,
+        statusLabel = live.toPopupState().statusLabel(isJa),
+        needsAttention = live.state == BotExchangeState.NEEDS_YOU,
+        state = live.state,
+        exchange = live,
+        fallbackQuestion = live.question ?: fallbackQuestion,
+        fallbackAt = live.createdAt,
+    )
+}
 
 private data class ExchangeDisplayEntry(
     val id: String,

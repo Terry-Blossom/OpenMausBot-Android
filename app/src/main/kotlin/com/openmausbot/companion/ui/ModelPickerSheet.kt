@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,6 +83,8 @@ fun ModelPickerModalSheet(
     excludedKeys: Set<String> = emptySet(),
     allowReasoningOnly: Boolean = true,
     planUsage: PlanUsageReport? = null,
+    modelsError: String? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -113,6 +117,8 @@ fun ModelPickerModalSheet(
                 excludedKeys = excludedKeys,
                 allowReasoningOnly = allowReasoningOnly,
                 planUsage = planUsage,
+                modelsError = modelsError,
+                onRetry = onRetry,
             )
         }
     }
@@ -134,6 +140,8 @@ fun ModelPickerBody(
     excludedKeys: Set<String> = emptySet(),
     allowReasoningOnly: Boolean = true,
     planUsage: PlanUsageReport? = null,
+    modelsError: String? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val hasCurrentModel = savedSelection.model.isNotBlank()
@@ -241,16 +249,81 @@ fun ModelPickerBody(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (!modelsLoaded) {
+        if (!modelsLoaded && modelsError != null) {
+            // First read failed: end the spinner and offer a retry instead of loading forever.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp, bottom = 28.dp)
+                    .testTag("model-picker-error"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (isJa) "モデル一覧を取得できませんでした" else "Couldn't load the model list",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = modelsError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = secondaryTint,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("model-picker-error-detail"),
+                )
+                if (onRetry != null) {
+                    TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("model-picker-retry"),
+                    ) {
+                        Text(if (isJa) "再試行" else "Retry")
+                    }
+                }
+            }
+        } else if (!modelsLoaded) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 20.dp, bottom = 28.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .testTag("model-picker-loading"),
+                    strokeWidth = 2.dp,
+                )
             }
         } else {
+            if (modelsError != null) {
+                // A refresh failed while a cached list is on screen: keep the list,
+                // show the stale notice and let the user retry.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("model-picker-stale-error"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = if (isJa) "モデル一覧を更新できませんでした" else "Couldn't refresh the model list",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onRetry != null) {
+                        TextButton(
+                            onClick = onRetry,
+                            modifier = Modifier.testTag("model-picker-retry"),
+                        ) {
+                            Text(if (isJa) "再試行" else "Retry")
+                        }
+                    }
+                }
+            }
             val modelNote = if (hasCurrentModel) {
                 ModelRules.note(botBusy, currentInstance, isJa)
             } else {

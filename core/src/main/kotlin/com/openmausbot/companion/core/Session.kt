@@ -126,6 +126,15 @@ class Session(
     private val _modelInstancesLoaded = MutableStateFlow(false)
     val modelInstancesLoaded: StateFlow<Boolean> = _modelInstancesLoaded.asStateFlow()
 
+    /**
+     * Why the last model-list read failed, or null when it succeeded (or has
+     * not been attempted since the last reset). The picker uses this together
+     * with [modelInstancesLoaded] to end its spinner and offer a retry instead
+     * of loading forever after an initial failure.
+     */
+    private val _modelInstancesError = MutableStateFlow<String?>(null)
+    val modelInstancesError: StateFlow<String?> = _modelInstancesError.asStateFlow()
+
     private val _planUsage = MutableStateFlow<PlanUsageReport?>(null)
     val planUsage: StateFlow<PlanUsageReport?> = _planUsage.asStateFlow()
 
@@ -616,6 +625,7 @@ class Session(
         _state.value = CompanionState()
         _modelInstances.value = emptyList()
         _modelInstancesLoaded.value = false
+        _modelInstancesError.value = null
         _planUsage.value = null
         notificationSink.setBadge(0)
     }
@@ -887,6 +897,7 @@ class Session(
         endpointRefreshJob = null
         _modelInstances.value = emptyList()
         _modelInstancesLoaded.value = false
+        _modelInstancesError.value = null
         _planUsage.value = null
     }
 
@@ -2612,39 +2623,36 @@ class Session(
      * The model catalog lives on the paired computer because availability
      * depends on which engines are installed and signed in there.
      */
-    suspend fun modelInstances(forceRefresh: Boolean = false): List<Instance> {
-        if (!forceRefresh && _modelInstancesLoaded.value) return _modelInstances.value
-        val activeClient = client ?: return _modelInstances.value
-        val connectionId = _connection.value?.id
-        return try {
-            val fetched = instancesFn(activeClient)
-            currentCoroutineContext().ensureActive()
-            if (client === activeClient && _connection.value?.id == connectionId) {
-                _modelInstances.value = fetched
-                _modelInstancesLoaded.value = true
-                _steeringInstanceIds.value = fetched
-                    .filter { it.capabilities?.queueing == true }
-                    .map { it.instanceId }
-                    .toSet()
-            }
-            fetched
-        } catch (error: Throwable) {
-            if (error is kotlinx.coroutines.CancellationException) throw error
-            _actionError.value = error.message
-            _modelInstances.value
-        }
-    }
+    suspend fun modelInstances(forceRefresh: Boolean = false): List<Instance> =
+        loadModelInstances(forceRefresh = forceRefresh, reportError = true)
 
-    suspend fun refreshModelInstances(forceRefresh: Boolean = true): List<Instance> {
+    suspend fun refreshModelInstances(forceRefresh: Boolean = true): List<Instance> =
+        loadModelInstances(forceRefresh = forceRefresh, reportError = false)
+
+    /**
+     * Shared body of [modelInstances] and [refreshModelInstances].
+     *
+     * The list and its completion flag only change when the same client and
+     * connection are still active. [modelInstancesError] is cleared when an
+     * attempt starts and records the failure otherwise, so a failed first read
+     * ends the picker's loading state and can be retried. [reportError] keeps
+     * the older difference in whether [_actionError] is updated.
+     */
+    private suspend fun loadModelInstances(
+        forceRefresh: Boolean,
+        reportError: Boolean,
+    ): List<Instance> {
         if (!forceRefresh && _modelInstancesLoaded.value) return _modelInstances.value
         val activeClient = client ?: return _modelInstances.value
         val connectionId = _connection.value?.id
+        _modelInstancesError.value = null
         return try {
             val fetched = instancesFn(activeClient)
             currentCoroutineContext().ensureActive()
             if (client === activeClient && _connection.value?.id == connectionId) {
                 _modelInstances.value = fetched
                 _modelInstancesLoaded.value = true
+                _modelInstancesError.value = null
                 _steeringInstanceIds.value = fetched
                     .filter { it.capabilities?.queueing == true }
                     .map { it.instanceId }
@@ -2653,6 +2661,12 @@ class Session(
             fetched
         } catch (error: Throwable) {
             if (error is kotlinx.coroutines.CancellationException) throw error
+            if (reportError) _actionError.value = error.message
+            if (client === activeClient && _connection.value?.id == connectionId) {
+                _modelInstancesError.value = error.message
+                    ?: error::class.simpleName
+                    ?: "Failed to load models"
+            }
             _modelInstances.value
         }
     }
