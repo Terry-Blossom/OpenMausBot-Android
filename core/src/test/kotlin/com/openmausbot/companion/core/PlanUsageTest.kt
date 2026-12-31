@@ -145,6 +145,76 @@ class PlanUsageTest {
     }
 
     @Test
+    fun `displayWindows falls back to safe bounds for NaN and infinite percentages`() {
+        val provider = PlanUsageProvider(
+            id = "p-non-finite",
+            ok = true,
+            fiveHour = PlanUsageSlot(
+                available = true,
+                usedPercent = Double.NaN,
+                remainingPercent = Double.NaN,
+            ),
+            weekly = PlanUsageSlot(
+                available = true,
+                usedPercent = Double.POSITIVE_INFINITY,
+                remainingPercent = Double.NEGATIVE_INFINITY,
+            ),
+            extra = listOf(
+                PlanUsageExtraLine(
+                    label = "NegInfUsed",
+                    usedPercent = Double.NEGATIVE_INFINITY,
+                ),
+                PlanUsageExtraLine(
+                    label = "InfRemaining",
+                    usedPercent = 40.0,
+                    remainingPercent = Double.POSITIVE_INFINITY,
+                ),
+                PlanUsageExtraLine(
+                    label = "NanRemaining",
+                    usedPercent = 60.0,
+                    remainingPercent = Double.NaN,
+                ),
+            ),
+        )
+
+        val windows = provider.displayWindows()
+        assertEquals(5, windows.size)
+        windows.forEach { window ->
+            assertTrue(window.usedPercent in 0..100, "${window.label} used=${window.usedPercent}")
+            assertTrue(window.remainingPercent in 0..100, "${window.label} remaining=${window.remainingPercent}")
+        }
+
+        // NaN used% falls back to 0 and the derived remaining to 100.
+        assertEquals("5-hour", windows[0].label)
+        assertEquals(0, windows[0].usedPercent)
+        assertEquals(100, windows[0].remainingPercent)
+        assertEquals(UsageTone.PLENTY, windows[0].tone)
+
+        // +Infinity used% and -Infinity remaining% are treated as non-finite.
+        assertEquals("Weekly", windows[1].label)
+        assertEquals(0, windows[1].usedPercent)
+        assertEquals(100, windows[1].remainingPercent)
+        assertEquals(UsageTone.PLENTY, windows[1].tone)
+
+        // -Infinity used% falls back to 0 and derives remaining from it.
+        assertEquals("NegInfUsed", windows[2].label)
+        assertEquals(0, windows[2].usedPercent)
+        assertEquals(100, windows[2].remainingPercent)
+        assertEquals(UsageTone.PLENTY, windows[2].tone)
+
+        // A finite used% with a non-finite remaining% derives the complement.
+        assertEquals("InfRemaining", windows[3].label)
+        assertEquals(40, windows[3].usedPercent)
+        assertEquals(60, windows[3].remainingPercent)
+        assertEquals(UsageTone.PLENTY, windows[3].tone)
+
+        assertEquals("NanRemaining", windows[4].label)
+        assertEquals(60, windows[4].usedPercent)
+        assertEquals(40, windows[4].remainingPercent)
+        assertEquals(UsageTone.PLENTY, windows[4].tone)
+    }
+
+    @Test
     fun `client planUsage passes refresh flag and returns null on 404 or 405`() = runBlocking {
         MockWebServer().use { server ->
             server.start()

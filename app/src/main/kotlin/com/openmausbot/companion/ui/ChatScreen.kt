@@ -124,7 +124,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.openmausbot.companion.R
 import com.openmausbot.companion.core.AttachmentPolicy
 import com.openmausbot.companion.core.Bot
@@ -743,6 +745,17 @@ private fun LoadedChat(
         }
     }
     var openExchangePopup by remember(threadId) { mutableStateOf<BotExchangePopupTarget?>(null) }
+    // The popup keeps only the selection keys captured when it opened. What the
+    // dialog shows and when polling stops come from the live job graph, so an
+    // exchange that settles while the dialog is open updates without reopening.
+    val liveExchangePopup = remember(openExchangePopup, jobGraph, chat.name, isJa) {
+        openExchangePopup?.resolveLiveExchange(
+            jobGraph = jobGraph,
+            fallbackAskerName = chat.name,
+            isJa = isJa,
+        )
+    }
+    val latestExchangePopup by rememberUpdatedState(liveExchangePopup)
     var exchangeMessages by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
         mutableStateOf<List<Message>>(emptyList())
     }
@@ -760,18 +773,25 @@ private fun LoadedChat(
         transcriptPopup != null ||
         activeExchange != null ||
         openExchangePopup != null
-    LaunchedEffect(threadId, shouldPollJob) {
-        val fetched = session.fetchThreadJob(threadId)
-        if (fetched != null) jobGraph = fetched
-        val fetchedActive = fetched?.exchanges(fallbackAskerName = chat.name)?.any { !it.state.isSettled } == true
-        if (!shouldPollJob && !fetchedActive) return@LaunchedEffect
-        while (true) {
-            delay(3_000L)
-            val next = session.fetchThreadJob(threadId)
-            if (next != null) jobGraph = next
+    LaunchedEffect(threadId, shouldPollJob, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val fetched = session.fetchThreadJob(threadId)
+            if (fetched != null) jobGraph = fetched
+            val fetchedActive = fetched?.exchanges(fallbackAskerName = chat.name)?.any { !it.state.isSettled } == true
+            if (!shouldPollJob && !fetchedActive) return@repeatOnLifecycle
+            while (true) {
+                delay(3_000L)
+                val next = session.fetchThreadJob(threadId)
+                if (next != null) jobGraph = next
+            }
         }
     }
-    LaunchedEffect(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId, exchangeRetryTick) {
+    LaunchedEffect(
+        openExchangePopup?.exchangeId,
+        openExchangePopup?.helperThreadId,
+        exchangeRetryTick,
+        lifecycleOwner,
+    ) {
         val target = openExchangePopup ?: return@LaunchedEffect
         val helperTid = target.helperThreadId?.takeIf { it.isNotBlank() }
         if (helperTid == null) {
@@ -790,36 +810,40 @@ private fun LoadedChat(
             } ?: emptyList()
             return@LaunchedEffect
         }
-        exchangeLoading = exchangeMessages.isEmpty()
-        exchangeError = null
-        while (true) {
-            val result = session.fetchExchangeMessages(helperTid, limit = 60)
-            result.onSuccess { fetched ->
-                val scoped = target.exchange?.let { scopeExchangeMessages(fetched, it) } ?: fetched.takeLast(20)
-                exchangeMessages = if (scoped.isNotEmpty()) {
-                    scoped
-                } else if (!target.fallbackQuestion.isNullOrBlank()) {
-                    listOf(
-                        Message(
-                            id = target.exchangeId ?: "fallback-request",
-                            role = Message.Role.USER,
-                            kind = Message.Kind.TEXT,
-                            at = target.fallbackAt,
-                            text = target.fallbackQuestion,
-                        ),
-                    )
-                } else {
-                    emptyList()
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            exchangeLoading = exchangeMessages.isEmpty()
+            exchangeError = null
+            while (true) {
+                val result = session.fetchExchangeMessages(helperTid, limit = 60)
+                result.onSuccess { fetched ->
+                    val current = latestExchangePopup ?: target
+                    val scoped = current.exchange?.let { scopeExchangeMessages(fetched, it) } ?: fetched.takeLast(20)
+                    exchangeMessages = if (scoped.isNotEmpty()) {
+                        scoped
+                    } else if (!current.fallbackQuestion.isNullOrBlank()) {
+                        listOf(
+                            Message(
+                                id = current.exchangeId ?: "fallback-request",
+                                role = Message.Role.USER,
+                                kind = Message.Kind.TEXT,
+                                at = current.fallbackAt,
+                                text = current.fallbackQuestion,
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    exchangeError = null
+                }.onFailure { err ->
+                    if (exchangeMessages.isEmpty()) {
+                        exchangeError = err.message ?: "error"
+                    }
                 }
-                exchangeError = null
-            }.onFailure { err ->
-                if (exchangeMessages.isEmpty()) {
-                    exchangeError = err.message ?: "error"
-                }
+                exchangeLoading = false
+                // Judge settlement from the live graph, not the snapshot captured on open.
+                if ((latestExchangePopup ?: target).state?.isSettled == true) break
+                delay(3_000L)
             }
-            exchangeLoading = false
-            if (target.state?.isSettled == true) break
-            delay(3_000L)
         }
     }
     val openExchangeDialog: () -> Unit = {
@@ -2210,7 +2234,7 @@ private fun LoadedChat(
         )
     }
 
-    openExchangePopup?.let { target ->
+    liveExchangePopup?.let { target ->
         BotExchangeDialog(
             askerName = target.askerName,
             helperName = target.helperName,
@@ -2540,6 +2564,7 @@ private fun ChatModelPickerSheet(
     val state by session.state.collectAsState()
     val instances by session.modelInstances.collectAsState()
     val modelsLoaded by session.modelInstancesLoaded.collectAsState()
+    val modelsError by session.modelInstancesError.collectAsState()
     val planUsage by session.planUsage.collectAsState()
     val scope = rememberCoroutineScope()
     val isJa = environment.chatPreferences.language.collectAsState().value ==
@@ -2559,9 +2584,13 @@ private fun ChatModelPickerSheet(
         savedSelection = savedSelection,
         instances = instances,
         modelsLoaded = modelsLoaded,
+        modelsError = modelsError,
         isJa = isJa,
         strings = strings,
         planUsage = planUsage,
+        onRetry = {
+            scope.launch { session.refreshModelInstances(forceRefresh = true) }
+        },
         onSelect = { nextSelection, closeSheet ->
             scope.launch {
                 session.updateModel(nextSelection, forBot = liveBot)

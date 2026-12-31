@@ -77,8 +77,12 @@ private fun buildDisplayWindow(
     rawRemainingPercent: Double?,
     resetsAt: String?,
 ): PlanUsageDisplayWindow {
-    val used = rawUsedPercent.roundToInt().coerceIn(0, 100)
-    val remaining = (rawRemainingPercent?.roundToInt() ?: (100 - used)).coerceIn(0, 100)
+    // A server can report NaN or +/-Infinity; roundToInt() throws on NaN and
+    // rounds unbounded infinities, so non-finite input falls back to a safe
+    // baseline instead of crashing the usage view.
+    val used = rawUsedPercent.takeIf { it.isFinite() }?.roundToInt()?.coerceIn(0, 100) ?: 0
+    val remaining = (rawRemainingPercent?.takeIf { it.isFinite() }?.roundToInt() ?: (100 - used))
+        .coerceIn(0, 100)
     val tone = when {
         remaining <= 0 -> UsageTone.OUT
         remaining <= 20 -> UsageTone.LOW
