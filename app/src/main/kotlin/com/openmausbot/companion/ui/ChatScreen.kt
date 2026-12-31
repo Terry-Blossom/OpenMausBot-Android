@@ -147,6 +147,7 @@ import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.core.ModelSelection
 import com.openmausbot.companion.core.PendingMessageAttachment
 import com.openmausbot.companion.core.QueuedSend
+import com.openmausbot.companion.core.Sender
 import com.openmausbot.companion.core.Session
 import com.openmausbot.companion.core.TeammatePopupState
 import com.openmausbot.companion.core.TeammateWorkingPolicy
@@ -157,11 +158,13 @@ import com.openmausbot.companion.core.exchanges
 import com.openmausbot.companion.core.forTask
 import com.openmausbot.companion.core.isPlanLive
 import com.openmausbot.companion.core.localizedTitle
+import com.openmausbot.companion.core.peerAskContent
 import com.openmausbot.companion.core.planCard
 import com.openmausbot.companion.core.scopeExchangeMessages
 import com.openmausbot.companion.core.sidebarTabs
 import com.openmausbot.companion.core.target
 import com.openmausbot.companion.core.taskPlans
+import com.openmausbot.companion.core.toHandoffStatus
 import com.openmausbot.companion.core.toPopupState
 import com.openmausbot.companion.core.transcriptRows
 import com.openmausbot.companion.core.visibleTasks
@@ -403,6 +406,7 @@ private fun LoadedChat(
     var openingFileName by remember(threadId) { mutableStateOf<String?>(null) }
     var fileOpenError by remember(threadId) { mutableStateOf<String?>(null) }
     var filePreview by remember(threadId) { mutableStateOf<FilePreviewItem?>(null) }
+    var previewingAttachmentId by remember(threadId) { mutableStateOf<String?>(null) }
     var fileDownloadJob by remember(threadId) { mutableStateOf<Job?>(null) }
     val filePreviews = remember(context) { FilePreviews(context) }
     DisposableEffect(filePreviews) {
@@ -483,6 +487,7 @@ private fun LoadedChat(
         val requestedThreadId = threadId
         fileDownloadJob?.cancel()
         fileOpenError = null
+        previewingAttachmentId = null
         openingFileName = preferredName ?: prepared?.filename ?: FilePreviewRules.nameForOpening(path)
         fileDownloadJob = scope.launch {
             val fetched = prepared ?: session.downloadFile(
@@ -563,6 +568,7 @@ private fun LoadedChat(
         val requestGeneration = filePreviews.beginRequest()
         fileDownloadJob?.cancel()
         fileOpenError = null
+        previewingAttachmentId = null
         openingFileName = null
         fileDownloadJob = scope.launch {
             val item = try {
@@ -578,6 +584,41 @@ private fun LoadedChat(
                 }
                 return@launch
             } ?: return@launch
+            if (!filePreviews.isCurrent(requestGeneration)) return@launch
+            filePreview = item
+        }
+    }
+
+    fun openPendingAttachment(attachment: PendingMessageAttachment) {
+        if (attachment.kind != PendingMessageAttachment.Kind.IMAGE) return
+        val downloaded = DownloadedFile(
+            filename = attachment.name,
+            contentType = attachment.mime,
+            data = attachment.data,
+        )
+        val requestGeneration = filePreviews.beginRequest()
+        fileDownloadJob?.cancel()
+        fileOpenError = null
+        openingFileName = null
+        previewingAttachmentId = attachment.id
+        fileDownloadJob = scope.launch {
+            val item = try {
+                withContext(Dispatchers.IO) { filePreviews.store(downloaded, requestGeneration) }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                if (!filePreviews.isCurrent(requestGeneration)) return@launch
+                previewingAttachmentId = null
+                fileOpenError = if (isJa) {
+                    "添付画像をプレビューできませんでした。"
+                } else {
+                    "The attached image couldn't be previewed."
+                }
+                return@launch
+            } ?: run {
+                if (filePreviews.isCurrent(requestGeneration)) previewingAttachmentId = null
+                return@launch
+            }
             if (!filePreviews.isCurrent(requestGeneration)) return@launch
             filePreview = item
         }
@@ -743,23 +784,46 @@ private fun LoadedChat(
         }
     }
     var openExchangePopup by remember(threadId) { mutableStateOf<BotExchangePopupTarget?>(null) }
-    var exchangeMessages by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+    val liveExchangeTarget = remember(
+        openExchangePopup,
+        jobGraph,
+        activeExchange,
+        teammatePopup,
+        rawTranscript,
+        state.bots,
+        chat,
+        isJa,
+    ) {
+        openExchangePopup?.let { existing ->
+            resolveExchangePopupTarget(
+                chat = chat,
+                bots = state.bots,
+                jobGraph = jobGraph,
+                activeExchange = activeExchange,
+                teammatePopup = teammatePopup,
+                rawTranscript = rawTranscript,
+                isJa = isJa,
+                existingTarget = existing,
+            )
+        }
+    }
+    var exchangeMessages by remember(liveExchangeTarget?.exchangeId, liveExchangeTarget?.helperThreadId) {
         mutableStateOf<List<Message>>(emptyList())
     }
-    var exchangeLoading by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+    var exchangeLoading by remember(liveExchangeTarget?.exchangeId, liveExchangeTarget?.helperThreadId) {
         mutableStateOf(false)
     }
-    var exchangeError by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+    var exchangeError by remember(liveExchangeTarget?.exchangeId, liveExchangeTarget?.helperThreadId) {
         mutableStateOf<String?>(null)
     }
-    var exchangeRetryTick by remember(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId) {
+    var exchangeRetryTick by remember(liveExchangeTarget?.exchangeId, liveExchangeTarget?.helperThreadId) {
         mutableIntStateOf(0)
     }
     val shouldPollJob = chat.busy ||
         chat.waitingForTeammates ||
         transcriptPopup != null ||
         activeExchange != null ||
-        openExchangePopup != null
+        liveExchangeTarget != null
     LaunchedEffect(threadId, shouldPollJob) {
         val fetched = session.fetchThreadJob(threadId)
         if (fetched != null) jobGraph = fetched
@@ -771,137 +835,63 @@ private fun LoadedChat(
             if (next != null) jobGraph = next
         }
     }
-    LaunchedEffect(openExchangePopup?.exchangeId, openExchangePopup?.helperThreadId, exchangeRetryTick) {
-        val target = openExchangePopup ?: return@LaunchedEffect
+    val currentLiveExchangeTarget by rememberUpdatedState(liveExchangeTarget)
+    val currentExchangeTranscript by rememberUpdatedState(rawTranscript)
+    LaunchedEffect(liveExchangeTarget?.exchangeId, liveExchangeTarget?.helperThreadId, exchangeRetryTick) {
+        val target = liveExchangeTarget ?: return@LaunchedEffect
         val helperTid = target.helperThreadId?.takeIf { it.isNotBlank() }
         if (helperTid == null) {
             exchangeLoading = false
             exchangeError = null
-            exchangeMessages = target.fallbackQuestion?.takeIf { it.isNotBlank() }?.let { question ->
-                listOf(
-                    Message(
-                        id = target.exchangeId ?: "fallback-request",
-                        role = Message.Role.USER,
-                        kind = Message.Kind.TEXT,
-                        at = target.fallbackAt,
-                        text = question,
-                    ),
-                )
-            } ?: emptyList()
+            exchangeMessages = buildFallbackExchangeMessages(currentLiveExchangeTarget ?: target, currentExchangeTranscript)
             return@LaunchedEffect
         }
         exchangeLoading = exchangeMessages.isEmpty()
         exchangeError = null
         while (true) {
+            val activeTarget = currentLiveExchangeTarget ?: target
             val result = session.fetchExchangeMessages(helperTid, limit = 60)
             result.onSuccess { fetched ->
-                val scoped = target.exchange?.let { scopeExchangeMessages(fetched, it) } ?: fetched.takeLast(20)
-                exchangeMessages = if (scoped.isNotEmpty()) {
-                    scoped
-                } else if (!target.fallbackQuestion.isNullOrBlank()) {
-                    listOf(
-                        Message(
-                            id = target.exchangeId ?: "fallback-request",
-                            role = Message.Role.USER,
-                            kind = Message.Kind.TEXT,
-                            at = target.fallbackAt,
-                            text = target.fallbackQuestion,
-                        ),
-                    )
+                val scoped = activeTarget.exchange?.let { scopeExchangeMessages(fetched, it) }
+                    ?: fetched.takeLast(20)
+                val displayable = scoped.filter(::isDisplayableExchangeMessage)
+                val nonEmpty = if (displayable.isNotEmpty()) {
+                    displayable
                 } else {
-                    emptyList()
+                    fetched.filter(::isDisplayableExchangeMessage).takeLast(20)
+                }
+                exchangeMessages = if (nonEmpty.isNotEmpty()) {
+                    nonEmpty
+                } else {
+                    buildFallbackExchangeMessages(activeTarget, currentExchangeTranscript)
                 }
                 exchangeError = null
             }.onFailure { err ->
                 if (exchangeMessages.isEmpty()) {
-                    exchangeError = err.message ?: "error"
+                    val fallback = buildFallbackExchangeMessages(activeTarget, currentExchangeTranscript)
+                    if (fallback.isNotEmpty()) {
+                        exchangeMessages = fallback
+                        exchangeError = null
+                    } else {
+                        exchangeError = err.message ?: "error"
+                    }
                 }
             }
             exchangeLoading = false
-            if (target.state?.isSettled == true) break
+            if (activeTarget.state?.isSettled == true) break
             delay(3_000L)
         }
     }
     val openExchangeDialog: () -> Unit = {
-        val exchange = activeExchange
-        val popup = teammatePopup
-        val target = when {
-            exchange != null -> {
-                val exchangePopup = exchange.toPopupState()
-                val askerName = exchange.asker.name.ifBlank { chat.name }
-                val helperName = exchange.helper.name.ifBlank {
-                    popup?.target?.takeIf { it.isNotBlank() }
-                        ?: if (isJa) "チームメイト" else "Teammate"
-                }
-                val helperBotId = exchange.helper.botId
-                val resolvedThreadId = exchange.threadId.takeIf { it.isNotBlank() }
-                    ?: helperBotId?.let { id -> state.bots.firstOrNull { it.id == id }?.threadId }
-                    ?: state.bots.firstOrNull { it.name.equals(helperName, ignoreCase = true) }?.threadId
-                BotExchangePopupTarget(
-                    exchangeId = exchange.id,
-                    askerName = askerName,
-                    helperName = helperName,
-                    askerBotId = exchange.asker.botId ?: (chat as? Chat.BotChat)?.bot?.id,
-                    helperBotId = helperBotId,
-                    helperThreadId = resolvedThreadId,
-                    statusLabel = exchangePopup.statusLabel(isJa),
-                    needsAttention = exchange.state == BotExchangeState.NEEDS_YOU,
-                    state = exchange.state,
-                    doneWhen = popup?.doneWhen,
-                    exchange = exchange,
-                    fallbackQuestion = exchange.question,
-                    fallbackAt = exchange.createdAt,
-                )
-            }
-            popup != null -> {
-                val chatBotId = (chat as? Chat.BotChat)?.bot?.id
-                val askerName = popup.requester?.takeIf { it.isNotBlank() } ?: chat.name
-                val helperName = popup.target?.takeIf { it.isNotBlank() }
-                    ?: popup.handoff?.waitingOn?.name?.takeIf { it.isNotBlank() }
-                    ?: if (isJa) "チームメイト" else "Teammate"
-                val helperBotId = popup.targetBotId
-                    ?: state.bots.firstOrNull {
-                        it.name.equals(helperName, ignoreCase = true) && it.id != chatBotId
-                    }?.id
-                val helperThreadId = helperBotId?.let { id ->
-                    state.bots.firstOrNull { it.id == id }?.threadId
-                }
-                val handoffMessage = popup.handoff?.id?.takeIf { it.isNotBlank() }?.let { hid ->
-                    rawTranscript.firstOrNull { it.handoff?.id == hid }
-                } ?: TeammateWorkingPolicy.activeHandoffMessage(rawTranscript)
-                val waitingOn = popup.handoff?.waitingOn
-                val waitingOnYou = popup.handoff?.state == HandoffState.WAITING &&
-                    waitingOn?.isPerson == true &&
-                    waitingOn.name.isBlank()
-                BotExchangePopupTarget(
-                    exchangeId = popup.handoff?.id,
-                    askerName = askerName,
-                    helperName = helperName,
-                    askerBotId = popup.requesterBotId ?: chatBotId,
-                    helperBotId = helperBotId,
-                    helperThreadId = helperThreadId,
-                    statusLabel = popup.statusLabel(isJa),
-                    needsAttention = waitingOnYou,
-                    state = when (popup.handoff?.state) {
-                        HandoffState.CLAIMED -> BotExchangeState.ASKING
-                        HandoffState.WORKING -> BotExchangeState.WORKING
-                        HandoffState.WAITING -> if (waitingOnYou) {
-                            BotExchangeState.NEEDS_YOU
-                        } else {
-                            BotExchangeState.WORKING
-                        }
-                        HandoffState.DONE -> BotExchangeState.ANSWERED
-                        HandoffState.FAILED -> BotExchangeState.FAILED
-                        else -> null
-                    },
-                    doneWhen = popup.doneWhen,
-                    exchange = null,
-                    fallbackQuestion = handoffMessage?.text,
-                    fallbackAt = handoffMessage?.at ?: 0.0,
-                )
-            }
-            else -> null
-        }
+        val target = resolveExchangePopupTarget(
+            chat = chat,
+            bots = state.bots,
+            jobGraph = jobGraph,
+            activeExchange = activeExchange,
+            teammatePopup = teammatePopup,
+            rawTranscript = rawTranscript,
+            isJa = isJa,
+        )
         if (target != null) {
             openExchangePopup = target
         }
@@ -1203,9 +1193,7 @@ private fun LoadedChat(
             }
             ChatActionId.FILES -> {
                 pickerDraft = attachmentDraft
-                pickFiles.launch(
-                (AttachmentPolicy.IMAGE_MIME_TYPES + AttachmentPolicy.DOCUMENT_MIME_TYPES).toTypedArray(),
-                )
+                pickFiles.launch(arrayOf("*/*"))
             }
             ChatActionId.NEW_TASK -> if (!creatingThread && TaskRules.canCreate(chat)) {
                 creatingThread = true
@@ -2055,10 +2043,14 @@ private fun LoadedChat(
                 attachmentError = fileOpenError ?: attachmentError,
                 onRemoveAttachment = { attachment ->
                     if (!preparingAttachments && !sendingMessage) {
+                        if (previewingAttachmentId == attachment.id) {
+                            previewingAttachmentId = null
+                        }
                         attachments.removeAll { it.id == attachment.id }
                         attachmentError = null
                     }
                 },
+                onPreviewAttachment = ::openPendingAttachment,
                 onDismissError = {
                     fileOpenError = null
                     attachmentError = null
@@ -2210,7 +2202,7 @@ private fun LoadedChat(
         )
     }
 
-    openExchangePopup?.let { target ->
+    liveExchangeTarget?.let { target ->
         BotExchangeDialog(
             askerName = target.askerName,
             helperName = target.helperName,
@@ -2222,6 +2214,8 @@ private fun LoadedChat(
             state = target.state,
             doneWhen = target.doneWhen,
             messages = exchangeMessages,
+            fallbackQuestion = target.fallbackQuestion,
+            fallbackResult = target.fallbackResult,
             loading = exchangeLoading,
             error = exchangeError,
             isJa = isJa,
@@ -2231,16 +2225,296 @@ private fun LoadedChat(
     }
 
     filePreview?.let { item ->
+        val editingId = previewingAttachmentId
         FilePreviewSheet(
             item = item,
             onDismiss = {
                 filePreview = null
+                previewingAttachmentId = null
                 scope.launch(Dispatchers.IO) { filePreviews.dismiss(item) }
             },
             onShare = { filePreviews.share(item, isJa) },
             onOpen = { filePreviews.openWithSystem(item, isJa) },
+            onApplyEdited = if (editingId != null) {
+                { bytes, mime ->
+                    val normalizedMime = AttachmentPolicy.normalizedMime(mime)
+                    val ext = AttachmentImportRules.extensionForImageMime(normalizedMime)
+                    val idx = attachmentDraft.items.indexOfFirst { it.id == editingId }
+                    val updatedName = if (idx >= 0) {
+                        val old = attachmentDraft.items[idx]
+                        val nextName = replaceImageExtension(old.name, ext)
+                        attachmentDraft.items[idx] = PendingMessageAttachment(
+                            id = old.id,
+                            data = bytes,
+                            name = nextName,
+                            mime = normalizedMime,
+                            kind = old.kind,
+                        )
+                        nextName
+                    } else {
+                        replaceImageExtension(item.filename, ext)
+                    }
+                    val requestGeneration = filePreviews.beginRequest()
+                    fileDownloadJob?.cancel()
+                    fileDownloadJob = scope.launch {
+                        val updatedItem = withContext(Dispatchers.IO) {
+                            filePreviews.store(
+                                DownloadedFile(
+                                    filename = updatedName,
+                                    contentType = normalizedMime,
+                                    data = bytes,
+                                ),
+                                requestGeneration,
+                            )
+                        }
+                        if (updatedItem != null && filePreviews.isCurrent(requestGeneration)) {
+                            filePreview = updatedItem
+                        }
+                    }
+                }
+            } else {
+                null
+            },
         )
     }
+}
+
+private fun replaceImageExtension(name: String, newExt: String): String {
+    val dot = name.lastIndexOf('.')
+    val base = if (dot > 0) name.substring(0, dot) else name
+    return "$base.$newExt"
+}
+
+private fun isGenericTeammateName(name: String?): Boolean {
+    val trimmed = name?.trim().orEmpty()
+    return trimmed.isEmpty() ||
+        trimmed == "チームメイト" ||
+        trimmed.equals("Teammate", ignoreCase = true)
+}
+
+private fun String?.takeNonGeneric(): String? =
+    this?.trim()?.takeIf { !isGenericTeammateName(it) }
+
+private fun isDisplayableExchangeMessage(message: Message): Boolean {
+    if (message.kind == Message.Kind.ACTIVITY || message.kind == Message.Kind.COMPACTION) {
+        return false
+    }
+    val body = message.peerAskContent?.body ?: message.text
+    return !body.isNullOrBlank()
+}
+
+private fun buildFallbackExchangeMessages(
+    target: BotExchangePopupTarget,
+    rawTranscript: List<Message>,
+): List<Message> {
+    val transcriptMatches = rawTranscript.filter { msg ->
+        if (!isDisplayableExchangeMessage(msg)) return@filter false
+        val idMatch = !target.exchangeId.isNullOrBlank() && msg.handoff?.id == target.exchangeId
+        val peer = msg.peerAskContent
+        val peerMatch = peer != null && (
+            target.exchangeId.isNullOrBlank() ||
+                msg.handoff?.id == target.exchangeId ||
+                (!target.askerBotId.isNullOrBlank() && peer.botId == target.askerBotId) ||
+                (!target.helperBotId.isNullOrBlank() && peer.botId == target.helperBotId) ||
+                peer.name.equals(target.askerName, ignoreCase = true) ||
+                peer.name.equals(target.helperName, ignoreCase = true)
+            )
+        idMatch || peerMatch
+    }
+    if (transcriptMatches.isNotEmpty()) return transcriptMatches
+    return buildList {
+        target.fallbackQuestion?.trim()?.takeIf { it.isNotEmpty() }?.let { question ->
+            add(
+                Message(
+                    id = "${target.exchangeId ?: "fallback"}-ask",
+                    role = Message.Role.USER,
+                    kind = Message.Kind.TEXT,
+                    at = target.fallbackAt,
+                    text = question,
+                    from = Sender(
+                        botId = target.askerBotId.orEmpty(),
+                        name = target.askerName,
+                    ),
+                ),
+            )
+        }
+        target.fallbackResult?.trim()?.takeIf { it.isNotEmpty() }?.let { result ->
+            add(
+                Message(
+                    id = "${target.exchangeId ?: "fallback"}-result",
+                    role = Message.Role.BOT,
+                    kind = Message.Kind.TEXT,
+                    at = target.exchange?.finishedAt ?: target.fallbackAt,
+                    text = result,
+                    from = Sender(
+                        botId = target.helperBotId.orEmpty(),
+                        name = target.helperName,
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+private fun resolveExchangePopupTarget(
+    chat: Chat,
+    bots: List<Bot>,
+    jobGraph: JobGraph?,
+    activeExchange: BotExchange?,
+    teammatePopup: TeammatePopupState?,
+    rawTranscript: List<Message>,
+    isJa: Boolean,
+    existingTarget: BotExchangePopupTarget? = null,
+): BotExchangePopupTarget? {
+    val allExchanges = jobGraph?.exchanges(fallbackAskerName = chat.name).orEmpty()
+    val exchange = existingTarget?.exchangeId?.takeIf { it.isNotBlank() }?.let { id ->
+        allExchanges.firstOrNull { it.id == id }
+    } ?: activeExchange
+    val popup = teammatePopup
+    if (exchange == null && popup == null && existingTarget == null) return null
+
+    val chatBotId = (chat as? Chat.BotChat)?.bot?.id?.trim()?.takeIf { it.isNotEmpty() }
+    val chatName = chat.name.trim().takeIf { it.isNotEmpty() }
+    val candidateExchangeId = exchange?.id?.takeIf { it.isNotBlank() }
+        ?: popup?.handoff?.id?.takeIf { it.isNotBlank() }
+        ?: existingTarget?.exchangeId?.takeIf { it.isNotBlank() }
+
+    val nodeById = candidateExchangeId?.let { exId ->
+        jobGraph?.nodes?.firstOrNull { it.id == exId }
+    }
+    val childNode = jobGraph?.nodes?.firstOrNull { node ->
+        !node.parentId.isNullOrBlank() &&
+            node.botId != chatBotId &&
+            node.botName.isNotBlank()
+    }
+    val matchingNode = nodeById ?: childNode
+
+    val commPartner = TeammateWorkingPolicy.latestCommPartner(
+        transcript = rawTranscript,
+        excludeBotId = chatBotId,
+        excludeName = chatName,
+    )
+
+    val exchangeHelperName = exchange?.helper?.name.takeNonGeneric()
+    val nodeHelperName = nodeById?.botName.takeNonGeneric() ?: childNode?.botName.takeNonGeneric()
+    val popupHelperName = popup?.target.takeNonGeneric()
+        ?: popup?.handoff?.waitingOn?.takeIf { it.isBot || it.kind.isBlank() }?.name.takeNonGeneric()
+    val commHelperName = commPartner?.withName.takeNonGeneric()
+    val existingHelperName = existingTarget?.helperName.takeNonGeneric()
+
+    val initialHelperBotId = exchange?.helper?.botId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: nodeById?.botId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: childNode?.botId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: popup?.targetBotId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: commPartner?.withBotId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: existingTarget?.helperBotId?.trim()?.takeIf { it.isNotEmpty() }
+
+    val resolvedHelperName = exchangeHelperName
+        ?: nodeHelperName
+        ?: popupHelperName
+        ?: commHelperName
+        ?: initialHelperBotId?.let { id -> bots.firstOrNull { it.id == id }?.name.takeNonGeneric() }
+        ?: existingHelperName
+        ?: if (isJa) "チームメイト" else "Teammate"
+
+    val resolvedHelperBotId = initialHelperBotId
+        ?: resolvedHelperName.takeNonGeneric()?.let { name ->
+            bots.firstOrNull { it.name.trim().equals(name, ignoreCase = true) && it.id != chatBotId }?.id
+        }
+
+    val resolvedThreadId = exchange?.threadId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: nodeById?.threadId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: childNode?.threadId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: resolvedHelperBotId?.let { id ->
+            bots.firstOrNull { it.id == id }?.threadId?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        ?: resolvedHelperName.takeNonGeneric()?.let { name ->
+            bots.firstOrNull { it.name.trim().equals(name, ignoreCase = true) && it.id != chatBotId }?.threadId?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        ?: existingTarget?.helperThreadId?.trim()?.takeIf { it.isNotEmpty() }
+
+    val askerName = exchange?.asker?.name.takeNonGeneric()
+        ?: popup?.requester.takeNonGeneric()
+        ?: existingTarget?.askerName.takeNonGeneric()
+        ?: chatName
+        ?: if (isJa) "エージェント" else "Agent"
+    val askerBotId = exchange?.asker?.botId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: popup?.requesterBotId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: existingTarget?.askerBotId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: chatBotId
+
+    val resolvedExchangeId = candidateExchangeId
+        ?: matchingNode?.id?.takeIf { it.isNotBlank() }
+
+    val handoffMessage = resolvedExchangeId?.let { hid ->
+        rawTranscript.firstOrNull { it.handoff?.id == hid }
+    } ?: TeammateWorkingPolicy.activeHandoffMessage(rawTranscript)
+
+    val waitingOn = popup?.handoff?.waitingOn
+    val waitingOnYou = popup?.handoff?.state == HandoffState.WAITING &&
+        waitingOn?.isPerson == true &&
+        waitingOn.name.isBlank()
+
+    val resolvedState = exchange?.state
+        ?: when (popup?.handoff?.state) {
+            HandoffState.CLAIMED -> BotExchangeState.ASKING
+            HandoffState.WORKING -> BotExchangeState.WORKING
+            HandoffState.WAITING -> if (waitingOnYou) BotExchangeState.NEEDS_YOU else BotExchangeState.WORKING
+            HandoffState.DONE -> BotExchangeState.ANSWERED
+            HandoffState.FAILED -> BotExchangeState.FAILED
+            else -> null
+        }
+        ?: existingTarget?.state
+
+    val resolvedNeedsAttention = when {
+        exchange != null -> exchange.state == BotExchangeState.NEEDS_YOU
+        popup != null -> waitingOnYou
+        else -> existingTarget?.needsAttention ?: false
+    }
+
+    val resolvedStatusLabel = when {
+        exchange != null -> exchange.toPopupState().statusLabel(isJa)
+            ?: HandoffCopy.stateLabel(exchange.toHandoffStatus(), isJa)
+        popup != null -> popup.statusLabel(isJa)
+        else -> existingTarget?.statusLabel
+    }
+
+    val resolvedDoneWhen = popup?.doneWhen?.trim()?.takeIf { it.isNotEmpty() }
+        ?: handoffMessage?.handoff?.doneWhen?.trim()?.takeIf { it.isNotEmpty() }
+        ?: handoffMessage?.doneWhen?.trim()?.takeIf { it.isNotEmpty() }
+        ?: existingTarget?.doneWhen
+
+    val resolvedFallbackQuestion = exchange?.question?.trim()?.takeIf { it.isNotEmpty() }
+        ?: matchingNode?.question?.trim()?.takeIf { it.isNotEmpty() }
+        ?: handoffMessage?.let { it.peerAskContent?.body ?: it.text }?.trim()?.takeIf { it.isNotEmpty() }
+        ?: existingTarget?.fallbackQuestion
+
+    val resolvedFallbackResult = exchange?.result?.trim()?.takeIf { it.isNotEmpty() }
+        ?: matchingNode?.result?.trim()?.takeIf { it.isNotEmpty() }
+        ?: existingTarget?.fallbackResult
+
+    val resolvedFallbackAt = exchange?.createdAt?.takeIf { it > 0.0 }
+        ?: matchingNode?.createdAt?.takeIf { it > 0.0 }
+        ?: handoffMessage?.at?.takeIf { it > 0.0 }
+        ?: existingTarget?.fallbackAt
+        ?: 0.0
+
+    return BotExchangePopupTarget(
+        exchangeId = resolvedExchangeId,
+        askerName = askerName,
+        helperName = resolvedHelperName,
+        askerBotId = askerBotId,
+        helperBotId = resolvedHelperBotId,
+        helperThreadId = resolvedThreadId,
+        statusLabel = resolvedStatusLabel,
+        needsAttention = resolvedNeedsAttention,
+        state = resolvedState,
+        doneWhen = resolvedDoneWhen,
+        exchange = exchange ?: existingTarget?.exchange,
+        fallbackQuestion = resolvedFallbackQuestion,
+        fallbackResult = resolvedFallbackResult,
+        fallbackAt = resolvedFallbackAt,
+    )
 }
 
 private fun share(
@@ -3051,6 +3325,7 @@ private fun Composer(
     openingFileName: String?,
     attachmentError: String?,
     onRemoveAttachment: (PendingMessageAttachment) -> Unit,
+    onPreviewAttachment: (PendingMessageAttachment) -> Unit = {},
     onDismissError: () -> Unit,
     shiftEnterOnly: Boolean = false,
     /** Stop the running turn. Null where no turn can be stopped: the round
@@ -3163,6 +3438,11 @@ private fun Composer(
                         attachment = attachment,
                         enabled = !inFlight,
                         onRemove = { onRemoveAttachment(attachment) },
+                        onPreview = if (attachment.kind == PendingMessageAttachment.Kind.IMAGE) {
+                            { onPreviewAttachment(attachment) }
+                        } else {
+                            null
+                        },
                     )
                 }
             }

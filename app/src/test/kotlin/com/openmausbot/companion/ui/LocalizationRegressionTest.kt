@@ -1030,7 +1030,7 @@ class LocalizationRegressionTest {
         // AttachmentPolicy
         val exType = assertFailsWith<AttachmentPolicyException> {
             AttachmentPolicy.validate(
-                listOf(PendingMessageAttachment(data = byteArrayOf(1), name = "archive.zip", mime = "application/zip", kind = PendingMessageAttachment.Kind.FILE)),
+                listOf(PendingMessageAttachment(data = byteArrayOf(1), name = "archive.zip", mime = "not-a-mime", kind = PendingMessageAttachment.Kind.FILE)),
             )
         }
         assertEquals(AttachmentPolicyErrorCode.UNSUPPORTED_TYPE, exType.errorCode)

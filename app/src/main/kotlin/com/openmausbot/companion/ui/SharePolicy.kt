@@ -76,14 +76,15 @@ object SharePolicy {
 
     fun classifyStream(mime: String?, fileName: String?): StreamKind {
         val normalized = mime?.lowercase()?.substringBefore(';')?.trim().orEmpty()
-        if (normalized in IMAGE_MIMES || normalized.startsWith("image/")) return StreamKind.IMAGE
-        if (normalized in DOCUMENT_MIMES) return StreamKind.FILE
+        if (normalized in IMAGE_MIMES || (normalized.startsWith("image/") && normalized != "image/svg+xml")) {
+            return StreamKind.IMAGE
+        }
         val inferred = fileName?.substringAfterLast('.', "")?.lowercase()?.let(::mimeForExtension)
         if (inferred in IMAGE_MIMES) return StreamKind.IMAGE
-        if (inferred in DOCUMENT_MIMES) return StreamKind.FILE
+        if (normalized in DOCUMENT_MIMES || inferred in DOCUMENT_MIMES) return StreamKind.FILE
         if (normalized == "text/x-uri" || normalized == "text/uri-list") return StreamKind.URL
         if (normalized.startsWith("text/")) return StreamKind.TEXT
-        return StreamKind.IGNORE
+        return StreamKind.FILE
     }
 
     fun mimeForExtension(extension: String): String? = when (extension.lowercase()) {
@@ -91,6 +92,7 @@ object SharePolicy {
         "jpg", "jpeg" -> "image/jpeg"
         "gif" -> "image/gif"
         "webp" -> "image/webp"
+        "svg" -> "image/svg+xml"
         "txt" -> "text/plain"
         "md" -> "text/markdown"
         "csv" -> "text/csv"
@@ -107,6 +109,35 @@ object SharePolicy {
         "odt" -> "application/vnd.oasis.opendocument.text"
         "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
         "odp" -> "application/vnd.oasis.opendocument.presentation"
+        "zip" -> "application/zip"
+        "rar" -> "application/vnd.rar"
+        "7z" -> "application/x-7z-compressed"
+        "tar" -> "application/x-tar"
+        "gz" -> "application/gzip"
+        "mp4" -> "video/mp4"
+        "mov" -> "video/quicktime"
+        "webm" -> "video/webm"
+        "mkv" -> "video/x-matroska"
+        "mp3" -> "audio/mpeg"
+        "wav" -> "audio/wav"
+        "m4a" -> "audio/mp4"
+        "ogg" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "aac" -> "audio/aac"
+        "html", "htm" -> "text/html"
+        "xml" -> "application/xml"
+        "yaml", "yml" -> "application/yaml"
+        "toml" -> "application/toml"
+        "ini" -> "text/plain"
+        "log" -> "text/plain"
+        "sh" -> "application/x-sh"
+        "py" -> "text/x-python"
+        "js" -> "text/javascript"
+        "ts" -> "application/typescript"
+        "kt" -> "text/x-kotlin"
+        "java" -> "text/x-java-source"
+        "apk" -> "application/vnd.android.package-archive"
+        "bin" -> "application/octet-stream"
         else -> null
     }
 

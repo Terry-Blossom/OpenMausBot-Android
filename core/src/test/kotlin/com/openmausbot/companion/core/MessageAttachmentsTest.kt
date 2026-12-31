@@ -86,16 +86,37 @@ class MessageAttachmentsTest {
     }
 
     @Test
-    fun attachmentPolicyAcceptsSupportedImageAndMarkdown() {
+    fun attachmentPolicyAcceptsSupportedImageAndAnyValidFileType() {
         AttachmentPolicy.validate(
             listOf(
                 PendingMessageAttachment(data = byteArrayOf(0x89.toByte(), 0x50), name = "photo.png", mime = "IMAGE/PNG; charset=binary", kind = PendingMessageAttachment.Kind.IMAGE),
                 PendingMessageAttachment(data = "# Notes".toByteArray(), name = "notes.md", mime = "text/markdown", kind = PendingMessageAttachment.Kind.FILE),
+                PendingMessageAttachment(data = byteArrayOf(0x50, 0x4B), name = "archive.zip", mime = "application/zip", kind = PendingMessageAttachment.Kind.FILE),
+                PendingMessageAttachment(data = byteArrayOf(0x00, 0x01), name = "clip.mp4", mime = "video/mp4", kind = PendingMessageAttachment.Kind.FILE),
+            ),
+        )
+        AttachmentPolicy.validate(
+            listOf(
+                PendingMessageAttachment(data = byteArrayOf(1, 2), name = "data.bin", mime = "application/octet-stream", kind = PendingMessageAttachment.Kind.FILE),
+                PendingMessageAttachment(data = "<svg/>".toByteArray(), name = "icon.svg", mime = "image/svg+xml", kind = PendingMessageAttachment.Kind.FILE),
             ),
         )
         assertEquals(PendingMessageAttachment.Kind.IMAGE, AttachmentPolicy.kindForMime(" IMAGE/JPEG "))
         assertEquals(PendingMessageAttachment.Kind.FILE, AttachmentPolicy.kindForMime("application/pdf"))
-        assertNull(AttachmentPolicy.kindForMime("application/zip"))
+        assertEquals(PendingMessageAttachment.Kind.FILE, AttachmentPolicy.kindForMime("application/zip"))
+        assertEquals(PendingMessageAttachment.Kind.FILE, AttachmentPolicy.kindForMime("video/mp4"))
+        assertEquals(PendingMessageAttachment.Kind.FILE, AttachmentPolicy.kindForMime("application/octet-stream"))
+        assertEquals(PendingMessageAttachment.Kind.FILE, AttachmentPolicy.kindForMime("image/svg+xml"))
+    }
+
+    @Test
+    fun normalizeUploadMimeNormalizesValidAndFallsBackForInvalid() {
+        assertEquals("application/zip", AttachmentPolicy.normalizeUploadMime("APPLICATION/ZIP; charset=binary"))
+        assertEquals(AttachmentPolicy.GENERIC_FILE_MIME, AttachmentPolicy.normalizeUploadMime(""))
+        assertEquals(AttachmentPolicy.GENERIC_FILE_MIME, AttachmentPolicy.normalizeUploadMime("   "))
+        assertEquals(AttachmentPolicy.GENERIC_FILE_MIME, AttachmentPolicy.normalizeUploadMime("bad"))
+        assertEquals(AttachmentPolicy.GENERIC_FILE_MIME, AttachmentPolicy.normalizeUploadMime("text/plain\u0000"))
+        assertEquals(AttachmentPolicy.GENERIC_FILE_MIME, AttachmentPolicy.normalizeUploadMime("*/*"))
     }
 
     @Test
@@ -105,11 +126,13 @@ class MessageAttachmentsTest {
             AttachmentPolicy.TOO_MANY_ITEMS,
             assertFailsWith<AttachmentPolicyException> { AttachmentPolicy.validate(List(5) { valid }) }.message,
         )
+        val invalidMimeEx = assertFailsWith<AttachmentPolicyException> {
+            AttachmentPolicy.validate(listOf(PendingMessageAttachment(data = byteArrayOf(1), name = "bad.bin", mime = "not-a-mime", kind = PendingMessageAttachment.Kind.FILE)))
+        }
+        assertEquals(AttachmentPolicyErrorCode.UNSUPPORTED_TYPE, invalidMimeEx.errorCode)
         assertEquals(
-            "archive.zip isn't a supported file. Try PDF, text, Word, Excel, or PowerPoint.",
-            assertFailsWith<AttachmentPolicyException> {
-                AttachmentPolicy.validate(listOf(PendingMessageAttachment(data = byteArrayOf(1), name = "archive.zip", mime = "application/zip", kind = PendingMessageAttachment.Kind.FILE)))
-            }.message,
+            AttachmentPolicy.unsupportedType("bad.bin"),
+            invalidMimeEx.message,
         )
         assertEquals(
             AttachmentPolicy.INVALID_NAME,

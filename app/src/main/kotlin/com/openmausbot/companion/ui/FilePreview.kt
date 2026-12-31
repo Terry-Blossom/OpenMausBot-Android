@@ -23,6 +23,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -621,6 +623,7 @@ internal fun FilePreviewSheet(
     onShare: () -> String?,
     onOpen: () -> String?,
     onSaveImage: (() -> SaveImageResult)? = null,
+    onApplyEdited: ((ByteArray, String) -> Unit)? = null,
 ) {
     var actionError by remember(item.file.absolutePath) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
@@ -639,6 +642,7 @@ internal fun FilePreviewSheet(
                 onShare = onShare,
                 onOpen = onOpen,
                 onSaveImage = onSaveImage,
+                onApplyEdited = onApplyEdited,
             )
         } else {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -755,6 +759,12 @@ private val OpenExternalIcon: ImageVector by lazy {
     }.build()
 }
 
+internal fun updatedFilenameForEditedMime(filename: String, editedMime: String): String {
+    val ext = AttachmentImportRules.extensionForImageMime(editedMime)
+    val base = filename.substringBeforeLast('.', missingDelimiterValue = filename).ifBlank { "image" }
+    return "$base.$ext"
+}
+
 @Composable
 private fun ImmersiveImageViewer(
     item: FilePreviewItem,
@@ -764,6 +774,7 @@ private fun ImmersiveImageViewer(
     onShare: () -> String?,
     onOpen: () -> String?,
     onSaveImage: (() -> SaveImageResult)?,
+    onApplyEdited: ((ByteArray, String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -786,13 +797,16 @@ private fun ImmersiveImageViewer(
         }
     }
     val scope = rememberCoroutineScope()
-    var bitmap by remember(item.file.absolutePath) { mutableStateOf<ImageBitmap?>(null) }
-    var finished by remember(item.file.absolutePath) { mutableStateOf(false) }
+    var activeItem by remember(item.file.absolutePath, item.data) { mutableStateOf(item) }
+    var bitmap by remember(item.file.absolutePath, item.data) { mutableStateOf<ImageBitmap?>(null) }
+    var finished by remember(item.file.absolutePath, item.data) { mutableStateOf(false) }
     var chromeVisible by remember(item.file.absolutePath) { mutableStateOf(true) }
+    var editMode by remember(item.file.absolutePath) { mutableStateOf(false) }
+    var applyingEdit by remember(item.file.absolutePath) { mutableStateOf(false) }
     var saving by remember(item.file.absolutePath) { mutableStateOf(false) }
-    var feedback by remember(item.file.absolutePath) { mutableStateOf<SaveImageResult?>(null) }
+    var feedback by remember { mutableStateOf<SaveImageResult?>(null) }
 
-    LaunchedEffect(item.file.absolutePath) {
+    LaunchedEffect(item.file.absolutePath, item.data) {
         bitmap = withContext(Dispatchers.Default) {
             decodeAttachmentImage(item.data, AttachmentImageRules.FULL_SCREEN_EDGE)
         }
@@ -817,10 +831,96 @@ private fun ImmersiveImageViewer(
         contentAlignment = Alignment.Center,
     ) {
         val image = bitmap
+        if (editMode && image != null) {
+            ImageEditorOverlay(
+                sourceImage = image,
+                isJa = isJa,
+                applying = applyingEdit,
+                onCancel = {
+                    if (!applyingEdit) editMode = false
+                },
+                onApply = { editState ->
+                    if (applyingEdit) return@ImageEditorOverlay
+                    applyingEdit = true
+                    scope.launch {
+                        try {
+                            val rendered = withContext(Dispatchers.Default) {
+                                renderEditedImage(activeItem.data, activeItem.contentType, editState)
+                            }
+                            if (rendered == null) {
+                                feedback = SaveImageResult(
+                                    ok = false,
+                                    message = if (isJa) "画像を編集できませんでした" else "Couldn't apply edits",
+                                )
+                                return@launch
+                            }
+                            val (editedBytes, editedMime) = rendered
+                            val editedBitmap = withContext(Dispatchers.Default) {
+                                decodeAttachmentImage(editedBytes, AttachmentImageRules.FULL_SCREEN_EDGE)
+                            }
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    if (activeItem.file.parentFile?.exists() == true) {
+                                        activeItem.file.writeBytes(editedBytes)
+                                    }
+                                }
+                            }
+                            val updatedName = updatedFilenameForEditedMime(activeItem.filename, editedMime)
+                            activeItem = FilePreviewItem(
+                                file = activeItem.file,
+                                filename = updatedName,
+                                contentType = editedMime,
+                                data = editedBytes,
+                            )
+                            if (editedBitmap != null) {
+                                bitmap = editedBitmap
+                                finished = true
+                            }
+                            editMode = false
+                            feedback = SaveImageResult(
+                                ok = true,
+                                message = if (isJa) "編集を適用しました" else "Edits applied",
+                            )
+                            onApplyEdited?.invoke(editedBytes, editedMime)
+                        } catch (error: kotlinx.coroutines.CancellationException) {
+                            throw error
+                        } catch (_: Throwable) {
+                            feedback = SaveImageResult(
+                                ok = false,
+                                message = if (isJa) "画像を編集できませんでした" else "Couldn't apply edits",
+                            )
+                        } finally {
+                            applyingEdit = false
+                        }
+                    }
+                },
+            )
+            feedback?.let { result ->
+                if (!result.ok) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 92.dp),
+                    ) {
+                        Text(
+                            text = result.message,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+            return@Box
+        }
+
         when {
             image != null -> ZoomableImage(
                 image = image,
-                name = item.filename,
+                name = activeItem.filename,
                 chromeVisible = chromeVisible,
                 onToggleChrome = { chromeVisible = !chromeVisible },
             )
@@ -850,7 +950,7 @@ private fun ImmersiveImageViewer(
                     Text(if (isJa) "完了" else "Done", color = Color.White)
                 }
                 Text(
-                    text = item.filename,
+                    text = activeItem.filename,
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                     maxLines = 1,
@@ -899,12 +999,13 @@ private fun ImmersiveImageViewer(
                         .fillMaxWidth()
                         .background(scrimColor)
                         .navigationBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
-                        enabled = !saving,
+                        enabled = !saving && !applyingEdit,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         onClick = {
                             if (saving) return@TextButton
                             saving = true
@@ -912,7 +1013,7 @@ private fun ImmersiveImageViewer(
                                 try {
                                     val result = withContext(Dispatchers.IO) {
                                         onSaveImage?.invoke()
-                                            ?: FilePreviews.saveImageToGallery(context, item, isJa)
+                                            ?: FilePreviews.saveImageToGallery(context, activeItem, isJa)
                                     }
                                     feedback = result
                                 } catch (error: kotlinx.coroutines.CancellationException) {
@@ -930,7 +1031,7 @@ private fun ImmersiveImageViewer(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_download),
@@ -943,6 +1044,8 @@ private fun ImmersiveImageViewer(
                     }
 
                     TextButton(
+                        enabled = !applyingEdit,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         onClick = {
                             val err = onShare()
                             if (err != null) feedback = SaveImageResult(ok = false, message = err)
@@ -950,7 +1053,7 @@ private fun ImmersiveImageViewer(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Share,
@@ -963,6 +1066,8 @@ private fun ImmersiveImageViewer(
                     }
 
                     TextButton(
+                        enabled = !applyingEdit,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         onClick = {
                             val err = onOpen()
                             if (err != null) feedback = SaveImageResult(ok = false, message = err)
@@ -970,7 +1075,7 @@ private fun ImmersiveImageViewer(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
                                 imageVector = OpenExternalIcon,
@@ -979,6 +1084,29 @@ private fun ImmersiveImageViewer(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(if (isJa) "開く" else "Open", color = Color.White, maxLines = 1)
+                        }
+                    }
+
+                    TextButton(
+                        enabled = image != null && !saving && !applyingEdit,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = { editMode = true },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                tint = if (image != null) Color.White else Color.White.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (isJa) "編集" else "Edit",
+                                color = if (image != null) Color.White else Color.White.copy(alpha = 0.4f),
+                                maxLines = 1,
+                            )
                         }
                     }
                 }

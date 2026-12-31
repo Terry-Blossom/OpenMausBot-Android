@@ -173,8 +173,9 @@ class ShareItemLoaderTest {
     }
 
     @Test
-    fun aZipIsLeftOutOfAShareThatAlsoCarriesText() {
-        val archive = content("archive.zip", "application/zip", byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+    fun aZipIsIncludedAlongsideTextAsAFileAttachment() {
+        val zipBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+        val archive = content("archive.zip", "application/zip", zipBytes)
 
         val items = ShareItemLoader.load(
             send {
@@ -187,26 +188,34 @@ class ShareItemLoaderTest {
         )
 
         assertEquals(listOf("the build output"), items.text)
-        assertEquals(emptyList(), items.attachments)
-        assertEquals(1, items.ignoredCount)
+        assertEquals(0, items.ignoredCount)
+        val attachment = items.attachments.single()
+        assertEquals(LocalShareAttachment.Kind.FILE, attachment.kind)
+        assertEquals("application/zip", attachment.mime)
+        assertEquals("archive.zip", attachment.name)
+        assertContentEquals(zipBytes, attachment.file.readBytes())
     }
 
     @Test
-    fun aShareOfNothingButAZipIsRefused() {
-        val archive = content("archive.zip", "application/zip", byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+    fun aShareOfNothingButAZipSucceedsAsAFileAttachment() {
+        val zipBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+        val archive = content("archive.zip", "application/zip", zipBytes)
 
-        val refusal = assertFailsWith<ShareLoadException> {
-            ShareItemLoader.load(
-                send {
-                    type = "application/zip"
-                    putExtra(Intent.EXTRA_STREAM, archive)
-                },
-                resolver,
-                inboxRoot,
-            )
-        }
+        val items = ShareItemLoader.load(
+            send {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, archive)
+            },
+            resolver,
+            inboxRoot,
+        )
 
-        assertEquals("There isn't any text, link, image, or supported document to send.", refusal.message)
+        assertEquals(0, items.ignoredCount)
+        val attachment = items.attachments.single()
+        assertEquals(LocalShareAttachment.Kind.FILE, attachment.kind)
+        assertEquals("application/zip", attachment.mime)
+        assertEquals("archive.zip", attachment.name)
+        assertContentEquals(zipBytes, attachment.file.readBytes())
     }
 
     @Test

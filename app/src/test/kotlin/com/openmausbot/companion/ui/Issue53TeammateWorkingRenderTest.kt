@@ -574,6 +574,83 @@ class Issue53TeammateWorkingRenderTest {
         assertTrue(compose.onAllNodesWithText("K", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 
+    @Test
+    fun `bot exchange dialog header displays full Japanese names without teammate fallback`() {
+        val architect = Bot(id = "b-arch", threadId = "t-arch", name = "アーキテクト", color = "blue")
+        val builder = Bot(id = "b-build", threadId = "t-build", name = "ビルダー", color = "green")
+        val wiring = WiringScene(language = AppLanguage.JA).also { scene = it }
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    BotExchangeDialog(
+                        askerName = architect.name,
+                        helperName = builder.name,
+                        bots = listOf(architect, builder),
+                        askerBotId = architect.id,
+                        helperBotId = builder.id,
+                        statusLabel = "作業中…",
+                        state = BotExchangeState.WORKING,
+                        messages = emptyList(),
+                        fallbackQuestion = "仕様を実装してください。",
+                        isJa = true,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val askerBounds = compose.onNodeWithTag("bot-exchange-asker-name", useUnmergedTree = true)
+            .assertTextEquals("アーキテクト")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val helperBounds = compose.onNodeWithTag("bot-exchange-helper-name", useUnmergedTree = true)
+            .assertTextEquals("ビルダー")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(askerBounds.width > 0f && askerBounds.height > 0f)
+        assertTrue(helperBounds.width > 0f && helperBounds.height > 0f)
+        assertTrue(compose.onAllNodesWithText("チームメイト", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `bot exchange dialog displays fallbackQuestion and fallbackResult instead of empty placeholder`() {
+        val architect = Bot(id = "b-arch", threadId = "t-arch", name = "アーキテクト", color = "blue")
+        val builder = Bot(id = "b-build", threadId = "t-build", name = "ビルダー", color = "green")
+        val wiring = WiringScene(language = AppLanguage.JA).also { scene = it }
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides wiring.environment) {
+                CompanionTheme(darkTheme = false) {
+                    BotExchangeDialog(
+                        askerName = architect.name,
+                        helperName = builder.name,
+                        bots = listOf(architect, builder),
+                        askerBotId = architect.id,
+                        helperBotId = builder.id,
+                        statusLabel = "完了",
+                        state = BotExchangeState.ANSWERED,
+                        messages = listOf(
+                            Message(
+                                id = "act-only",
+                                role = Message.Role.BOT,
+                                kind = Message.Kind.ACTIVITY,
+                                at = 1.0,
+                                text = "tool",
+                            ),
+                        ),
+                        fallbackQuestion = "仕様を確認してください。",
+                        fallbackResult = "確認を完了しました。",
+                        isJa = true,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("仕様を確認してください。").assertIsDisplayed()
+        compose.onNodeWithText("確認を完了しました。").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("まだメッセージはありません。").fetchSemanticsNodes().isEmpty())
+    }
+
     private fun mountChat(
         bots: List<Bot>,
         targetBot: Bot,

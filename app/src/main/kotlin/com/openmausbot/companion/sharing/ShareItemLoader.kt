@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.webkit.MimeTypeMap
 import androidx.exifinterface.media.ExifInterface
+import com.openmausbot.companion.core.AttachmentPolicy
 import com.openmausbot.companion.ui.ShareLoadException
 import com.openmausbot.companion.ui.SharePolicy
 import java.io.ByteArrayOutputStream
@@ -180,13 +181,18 @@ object ShareItemLoader {
     }
 
     private fun mimeOf(resolver: ContentResolver, intent: Intent, uri: Uri): String? {
-        val fromResolver = resolver.getType(uri)
-        if (!fromResolver.isNullOrBlank()) return fromResolver
+        val fromResolver = resolver.getType(uri)?.takeIf { it.isNotBlank() && it != "*/*" }
+        if (fromResolver != null && AttachmentPolicy.normalizedMime(fromResolver) != AttachmentPolicy.GENERIC_FILE_MIME) {
+            return fromResolver
+        }
         val fromIntent = intent.type?.takeIf { it.isNotBlank() && it != "*/*" }
-        if (fromIntent != null) return fromIntent
+        if (fromIntent != null && AttachmentPolicy.normalizedMime(fromIntent) != AttachmentPolicy.GENERIC_FILE_MIME) {
+            return fromIntent
+        }
         val extension = nameOf(resolver, uri)?.substringAfterLast('.', "")
-        return extension?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.lowercase()) }
+        val fromExt = extension?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.lowercase()) }
             ?: SharePolicy.mimeForExtension(extension.orEmpty())
+        return fromExt ?: fromResolver ?: fromIntent
     }
 
     private fun nameOf(resolver: ContentResolver, uri: Uri): String? {
@@ -252,9 +258,10 @@ object ShareItemLoader {
             target.delete()
             throw ShareLoadException(SharePolicy.unreadable(displayName))
         }
-        val resolvedMime = mime.ifEmpty {
-            SharePolicy.mimeForExtension(displayName.substringAfterLast('.', "")) ?: "application/octet-stream"
-        }
+        val resolvedMime = mime
+            .takeIf { it.isNotEmpty() && it != "*/*" && it != AttachmentPolicy.GENERIC_FILE_MIME }
+            ?: SharePolicy.mimeForExtension(displayName.substringAfterLast('.', ""))
+            ?: AttachmentPolicy.GENERIC_FILE_MIME
         if (kind == SharePolicy.StreamKind.IMAGE) {
             if (resolvedMime in SharePolicy.IMAGE_MIMES && size <= SharePolicy.MAXIMUM_IMAGE_BYTES.toLong()) {
                 return attachment(target, displayName, resolvedMime, size.toInt(), LocalShareAttachment.Kind.IMAGE)
@@ -267,11 +274,8 @@ object ShareItemLoader {
             target.delete()
             throw ShareLoadException(SharePolicy.tooLarge(displayName, 25))
         }
-        if (resolvedMime !in SharePolicy.DOCUMENT_MIMES) {
-            target.delete()
-            throw ShareLoadException(SharePolicy.unsupportedDocument(displayName))
-        }
-        return attachment(target, displayName, resolvedMime, size.toInt(), LocalShareAttachment.Kind.FILE)
+        val uploadMime = AttachmentPolicy.normalizeUploadMime(resolvedMime)
+        return attachment(target, displayName, uploadMime, size.toInt(), LocalShareAttachment.Kind.FILE)
     }
 
     /**

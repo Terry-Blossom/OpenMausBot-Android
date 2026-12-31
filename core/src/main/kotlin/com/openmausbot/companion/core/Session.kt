@@ -1531,7 +1531,8 @@ class Session(
                         displayName = attachment.name,
                     )
                     PendingMessageAttachment.Kind.FILE -> {
-                        val file = activeClient.uploadFile(attachment.data, attachment.name, mime, attachment.id)
+                        val uploadMime = AttachmentPolicy.normalizeUploadMime(attachment.mime)
+                        val file = activeClient.uploadFile(attachment.data, attachment.name, uploadMime, attachment.id)
                         SharedAttachmentReference(file.path, SharedAttachmentKind.FILE, file.name)
                     }
                 }

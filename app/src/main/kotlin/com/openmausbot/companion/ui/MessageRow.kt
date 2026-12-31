@@ -19,7 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,6 +102,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import kotlin.math.abs
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -194,6 +197,21 @@ private val REPLY_SWIPE_THRESHOLD = 72.dp
 private const val DIMMED_MESSAGE_ALPHA = 0.38f
 
 /**
+ * Returns true once pointer movement clearly exceeds [touchSlop] horizontally
+ * and dominates vertical movement by more than 1.6x, preventing vertical
+ * transcript scrolling or diagonal finger wobble from locking reply swipe.
+ */
+internal fun isHorizontalReplySwipe(totalDx: Float, totalDy: Float, touchSlop: Float): Boolean =
+    abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.6f
+
+/**
+ * Returns true once vertical movement exceeds [touchSlop] without qualifying as
+ * a horizontal reply swipe, so [replySwipe] yields immediately to vertical scroll.
+ */
+internal fun isVerticalScrollGesture(totalDx: Float, totalDy: Float, touchSlop: Float): Boolean =
+    abs(totalDy) > touchSlop && abs(totalDx) <= abs(totalDy) * 1.6f
+
+/**
  * Horizontal drag that springs back. It never removes the row: releasing past
  * [REPLY_SWIPE_THRESHOLD] in either direction only calls [onTriggered].
  * Disabled while text selection owns the row, so the two gestures do not share a drag.
@@ -224,19 +242,54 @@ private fun Modifier.replySwipe(enabled: Boolean, onTriggered: () -> Unit): Modi
         .pointerInput(enabled) {
             if (!enabled) return@pointerInput
             val threshold = REPLY_SWIPE_THRESHOLD.toPx()
-            detectHorizontalDragGestures(
-                onDragStart = { settleJob?.cancel() },
-                onDragEnd = {
-                    val triggered = kotlin.math.abs(offsetX) >= threshold
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pointerId = down.id
+                var totalDx = 0f
+                var totalDy = 0f
+                var lockedHorizontal = false
+                var pointerReleased = false
+
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) {
+                        pointerReleased = true
+                        break
+                    }
+                    val delta = change.positionChange()
+                    totalDx += delta.x
+                    totalDy += delta.y
+
+                    if (!lockedHorizontal) {
+                        if (change.isConsumed) {
+                            return@awaitEachGesture
+                        }
+                        if (isVerticalScrollGesture(totalDx, totalDy, touchSlop)) {
+                            return@awaitEachGesture
+                        }
+                        if (isHorizontalReplySwipe(totalDx, totalDy, touchSlop)) {
+                            lockedHorizontal = true
+                            change.consume()
+                            settleJob?.cancel()
+                            offsetX = totalDx
+                        }
+                    } else {
+                        if (change.isConsumed) {
+                            break
+                        }
+                        change.consume()
+                        offsetX += delta.x
+                    }
+                }
+
+                if (lockedHorizontal) {
+                    val triggered = pointerReleased && abs(offsetX) >= threshold
                     settleBack()
                     if (triggered) trigger.value()
-                },
-                onDragCancel = { settleBack() },
-                onHorizontalDrag = { change, dragAmount ->
-                    change.consume()
-                    offsetX += dragAmount
-                },
-            )
+                }
+            }
         }
 }
 

@@ -79,6 +79,7 @@ object AttachmentPolicy {
     const val MAXIMUM_TOTAL_BYTES: Int = 50 * 1_024 * 1_024
     const val MAXIMUM_IMAGE_BYTES: Int = 10 * 1_024 * 1_024
     const val MAXIMUM_FILE_BYTES: Int = 25 * 1_024 * 1_024
+    const val GENERIC_FILE_MIME: String = "application/octet-stream"
 
     val IMAGE_MIME_TYPES: Set<String> = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
 
@@ -119,11 +120,15 @@ object AttachmentPolicy {
     fun normalizedMime(value: String): String =
         value.substringBefore(';').trim().lowercase()
 
+    fun normalizeUploadMime(value: String): String {
+        val mime = normalizedMime(value)
+        return if (validMime(mime)) mime else GENERIC_FILE_MIME
+    }
+
     fun kindForMime(value: String): PendingMessageAttachment.Kind? {
         val mime = normalizedMime(value)
         if (mime in IMAGE_MIME_TYPES) return PendingMessageAttachment.Kind.IMAGE
-        if (mime in DOCUMENT_MIME_TYPES) return PendingMessageAttachment.Kind.FILE
-        return null
+        return PendingMessageAttachment.Kind.FILE
     }
 
     /** Throws [AttachmentPolicyException] with the sentence the composer shows. */
@@ -159,7 +164,7 @@ object AttachmentPolicy {
                     }
                 }
                 PendingMessageAttachment.Kind.FILE -> {
-                    if (mime !in DOCUMENT_MIME_TYPES) {
+                    if (!validMime(mime)) {
                         throw AttachmentPolicyException(
                             unsupportedType(name),
                             AttachmentPolicyErrorCode.UNSUPPORTED_TYPE,

@@ -152,7 +152,17 @@ fun BotExchange.toPopupState(): TeammatePopupState = TeammatePopupState(
     targetBotId = helper.botId,
 )
 
+private fun Message.hasDisplayableExchangeText(): Boolean {
+    if (kind == Message.Kind.ACTIVITY || kind == Message.Kind.COMPACTION) return false
+    val body = peerAskContent?.body ?: text
+    return !body.isNullOrBlank()
+}
+
 fun scopeExchangeMessages(messages: List<Message>, exchange: BotExchange): List<Message> {
+    val windowed = messages.filter { msg ->
+        msg.at >= exchange.createdAt - EXCHANGE_WINDOW_SLACK_MS &&
+            (exchange.finishedAt == null || msg.at <= exchange.finishedAt + EXCHANGE_WINDOW_SLACK_MS)
+    }
     if (exchange.id.isNotEmpty()) {
         val matchIndex = messages.indexOfFirst { it.handoff?.id == exchange.id }
         if (matchIndex >= 0) {
@@ -163,12 +173,16 @@ fun scopeExchangeMessages(messages: List<Message>, exchange: BotExchange): List<
                 if (exchange.finishedAt != null && msg.at > exchange.finishedAt) break
                 scoped += msg
             }
+            if (scoped.any { it.hasDisplayableExchangeText() }) return scoped
+            val windowedDisplayable = windowed.filter { it.hasDisplayableExchangeText() }
+            if (windowedDisplayable.isNotEmpty()) return windowedDisplayable
+            val allDisplayable = messages.filter { it.hasDisplayableExchangeText() }
+            if (allDisplayable.isNotEmpty()) return allDisplayable.takeLast(EXCHANGE_FALLBACK_LIMIT)
             return scoped
         }
     }
-    val windowed = messages.filter { msg ->
-        msg.at >= exchange.createdAt - EXCHANGE_WINDOW_SLACK_MS &&
-            (exchange.finishedAt == null || msg.at <= exchange.finishedAt + EXCHANGE_WINDOW_SLACK_MS)
-    }
+    if (windowed.any { it.hasDisplayableExchangeText() }) return windowed
+    val allDisplayable = messages.filter { it.hasDisplayableExchangeText() }
+    if (allDisplayable.isNotEmpty()) return allDisplayable.takeLast(EXCHANGE_FALLBACK_LIMIT)
     return if (windowed.isNotEmpty()) windowed else messages.takeLast(EXCHANGE_FALLBACK_LIMIT)
 }

@@ -231,6 +231,59 @@ class JobExchangeTest {
     }
 
     @Test
+    fun `scopeExchangeMessages falls back when matched slice or window has no displayable text`() {
+        val exchange = BotExchange(
+            id = "ex-empty",
+            asker = BotExchangeEndpoint("b-pm", "PM"),
+            helper = BotExchangeEndpoint("b-dev", "Dev"),
+            threadId = "t-dev",
+            state = BotExchangeState.ANSWERED,
+            createdAt = 10_000.0,
+            finishedAt = 20_000.0,
+        )
+
+        // Matched handoff row has blank text and is followed by activity/compaction only;
+        // fallback picks up the displayable reply within the window.
+        val markedWithBlank = listOf(
+            Message(
+                id = "m-blank",
+                role = Message.Role.USER,
+                kind = Message.Kind.TEXT,
+                at = 10_000.0,
+                text = "   ",
+                handoff = HandoffStatus(id = "ex-empty", state = HandoffState.WORKING),
+            ),
+            Message(id = "m-act", role = Message.Role.BOT, kind = Message.Kind.ACTIVITY, at = 11_000.0, text = "tool"),
+            Message(id = "m-user", role = Message.Role.USER, kind = Message.Kind.TEXT, at = 12_000.0, text = "   "),
+            Message(id = "m-reply", role = Message.Role.BOT, kind = Message.Kind.TEXT, at = 15_000.0, text = "Checked it."),
+        )
+        assertEquals(
+            listOf("m-reply"),
+            scopeExchangeMessages(markedWithBlank, exchange).map { it.id },
+        )
+
+        // Windowed slice has only activity/compaction/blank text; falls back to displayable messages.
+        val windowNonTextOnly = listOf(
+            Message(
+                id = "old-peer",
+                role = Message.Role.USER,
+                kind = Message.Kind.TEXT,
+                at = 5_000.0,
+                text = "Please inspect.",
+                peerAsk = PeerAsk(botId = "b-pm", name = "PM"),
+            ),
+            Message(id = "win-act", role = Message.Role.BOT, kind = Message.Kind.ACTIVITY, at = 12_000.0, text = "step"),
+            Message(id = "win-comp", role = Message.Role.BOT, kind = Message.Kind.COMPACTION, at = 13_000.0, text = "comp"),
+            Message(id = "win-blank", role = Message.Role.BOT, kind = Message.Kind.TEXT, at = 14_000.0, text = ""),
+            Message(id = "late-reply", role = Message.Role.BOT, kind = Message.Kind.TEXT, at = 25_000.0, text = "All good."),
+        )
+        assertEquals(
+            listOf("old-peer", "late-reply"),
+            scopeExchangeMessages(windowNonTextOnly, exchange).map { it.id },
+        )
+    }
+
+    @Test
     fun `client threadJob passes since query and returns null on 404 or 405`() = runBlocking {
         MockWebServer().use { server ->
             server.start()

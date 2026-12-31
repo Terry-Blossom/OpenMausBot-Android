@@ -190,4 +190,25 @@ class AttachmentRulesTest {
         assertEquals("image/heic" to "heic", resolveGalleryImageMimeType("image/heic", unknownBytes))
         assertEquals("image/png" to "png", resolveGalleryImageMimeType("application/octet-stream", unknownBytes))
     }
+
+    @Test
+    fun `edited image filename updates extension to match output MIME`() {
+        assertEquals("Photo.jpg", updatedFilenameForEditedMime("Photo.png", "image/jpeg"))
+        assertEquals("Photo.png", updatedFilenameForEditedMime("Photo.png", "image/png"))
+        assertEquals("image.jpg", updatedFilenameForEditedMime("image", "image/jpeg"))
+    }
+
+    @Test
+    fun `share mimeForExtension and normalizeUploadMime cover common archive media code and fallback types`() {
+        assertEquals("application/zip", SharePolicy.mimeForExtension("zip"))
+        assertEquals("video/mp4", SharePolicy.mimeForExtension("mp4"))
+        assertEquals("audio/mpeg", SharePolicy.mimeForExtension("mp3"))
+        assertEquals("image/svg+xml", SharePolicy.mimeForExtension("svg"))
+        assertEquals("text/x-kotlin", SharePolicy.mimeForExtension("kt"))
+        assertEquals("application/vnd.android.package-archive", SharePolicy.mimeForExtension("apk"))
+        assertEquals("application/octet-stream", SharePolicy.mimeForExtension("bin"))
+
+        assertEquals("video/mp4", AttachmentPolicy.normalizeUploadMime(" VIDEO/MP4; codecs=avc1 "))
+        assertEquals(AttachmentPolicy.GENERIC_FILE_MIME, AttachmentPolicy.normalizeUploadMime("invalid"))
+    }
 }

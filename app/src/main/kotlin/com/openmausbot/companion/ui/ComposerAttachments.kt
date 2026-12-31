@@ -9,6 +9,7 @@ import android.webkit.MimeTypeMap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,13 +135,15 @@ object AttachmentImport {
         isJa: Boolean = false,
     ): PendingMessageAttachment {
         val name = safeName(displayName(resolver, uri) ?: if (isJa) "このファイル" else "that file")
-        val mime = AttachmentPolicy.normalizedMime(
-            resolver.getType(uri)?.takeIf { it.isNotBlank() && it != "*/*" }
+        val declaredMime = resolver.getType(uri)
+            ?.let(AttachmentPolicy::normalizedMime)
+            ?.takeIf { it.isNotEmpty() && it != "*/*" && it != AttachmentPolicy.GENERIC_FILE_MIME }
+        val mime = AttachmentPolicy.normalizeUploadMime(
+            declaredMime
                 ?: mimeForName(name)
-                ?: "application/octet-stream",
+                ?: AttachmentPolicy.GENERIC_FILE_MIME,
         )
-        val kind = AttachmentPolicy.kindForMime(mime)
-            ?: throw AttachmentImportException(AttachmentImportRules.unsupported(name, isJa))
+        val kind = AttachmentPolicy.kindForMime(mime) ?: PendingMessageAttachment.Kind.FILE
         val limit = AttachmentImportRules.readLimit(kind, remainingBytes)
         val data = readBounded(resolver, uri, limit)
             ?: throw AttachmentImportException(AttachmentImportRules.tooLarge(name, limit, isJa))
@@ -259,36 +263,63 @@ internal fun PendingAttachmentChip(
     attachment: PendingMessageAttachment,
     enabled: Boolean,
     onRemove: () -> Unit,
+    onPreview: (() -> Unit)? = null,
 ) {
+    val isJa = LocalAppStrings.current.isJa
+    val previewable = attachment.kind == PendingMessageAttachment.Kind.IMAGE && onPreview != null
+    val previewLabel = if (isJa) "${attachment.name} をプレビュー" else "Preview ${attachment.name}"
     val outline = secondaryTint.copy(alpha = 0.10f)
+    val chipShape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .widthIn(max = 280.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(chipShape)
             .background(outline)
-            .border(1.dp, outline, RoundedCornerShape(14.dp))
+            .border(1.dp, outline, chipShape)
             .padding(start = 7.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AttachmentThumbnail(attachment)
-        Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = attachment.name,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = AttachmentImportRules.formatBytes(attachment.data.size.toLong()),
-                style = MaterialTheme.typography.labelSmall,
-                color = secondaryTint,
-            )
+        Row(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .clip(RoundedCornerShape(8.dp))
+                .then(
+                    if (previewable) {
+                        Modifier
+                            .clickable(
+                                enabled = enabled,
+                                role = Role.Button,
+                                onClickLabel = previewLabel,
+                                onClick = onPreview,
+                            )
+                            .semantics { contentDescription = previewLabel }
+                    } else {
+                        Modifier
+                    },
+                ),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AttachmentThumbnail(attachment)
+            Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = attachment.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = AttachmentImportRules.formatBytes(attachment.data.size.toLong()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = secondaryTint,
+                )
+            }
         }
         TouchTarget(
             onClick = onRemove,
             enabled = enabled,
-            contentDescription = if (LocalAppStrings.current.isJa) {
+            contentDescription = if (isJa) {
                 "${attachment.name} を削除"
             } else {
                 "Remove ${attachment.name}"
@@ -314,7 +345,7 @@ internal fun PendingAttachmentChip(
 @Composable
 private fun AttachmentThumbnail(attachment: PendingMessageAttachment) {
     val shape = RoundedCornerShape(8.dp)
-    val bitmap = remember(attachment.id) {
+    val bitmap = remember(attachment.id, attachment.data) {
         if (attachment.kind != PendingMessageAttachment.Kind.IMAGE) return@remember null
         runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

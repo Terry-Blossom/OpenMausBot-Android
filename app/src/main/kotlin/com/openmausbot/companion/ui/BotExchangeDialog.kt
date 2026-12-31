@@ -70,6 +70,7 @@ internal data class BotExchangePopupTarget(
     val doneWhen: String? = null,
     val exchange: BotExchange? = null,
     val fallbackQuestion: String? = null,
+    val fallbackResult: String? = null,
     val fallbackAt: Double = 0.0,
 )
 
@@ -99,6 +100,8 @@ fun BotExchangeDialog(
     state: BotExchangeState? = null,
     doneWhen: String? = null,
     messages: List<Message> = emptyList(),
+    fallbackQuestion: String? = null,
+    fallbackResult: String? = null,
     loading: Boolean = false,
     error: String? = null,
     isJa: Boolean = LocalAppStrings.current.isJa,
@@ -125,6 +128,8 @@ fun BotExchangeDialog(
             state = state,
             doneWhen = doneWhen,
             messages = messages,
+            fallbackQuestion = fallbackQuestion,
+            fallbackResult = fallbackResult,
             loading = loading,
             error = error,
             isJa = isJa,
@@ -146,6 +151,8 @@ internal fun BotExchangeDialogContent(
     state: BotExchangeState? = null,
     doneWhen: String? = null,
     messages: List<Message> = emptyList(),
+    fallbackQuestion: String? = null,
+    fallbackResult: String? = null,
     loading: Boolean = false,
     error: String? = null,
     isJa: Boolean = LocalAppStrings.current.isJa,
@@ -161,15 +168,28 @@ internal fun BotExchangeDialogContent(
         resolveExchangeBot(bots, helperBotId, resolvedHelperName)
     }
 
-    val entries = remember(messages, resolvedAskerName, resolvedHelperName, askerBotId, helperBotId) {
-        messages.mapNotNull { message ->
+    val entries = remember(
+        messages,
+        resolvedAskerName,
+        resolvedHelperName,
+        askerBotId,
+        helperBotId,
+        fallbackQuestion,
+        fallbackResult,
+    ) {
+        val fromMessages = messages.mapNotNull { message ->
             if (message.kind == Message.Kind.ACTIVITY || message.kind == Message.Kind.COMPACTION) {
                 return@mapNotNull null
             }
             val peer = message.peerAskContent
             val rawBody = (peer?.body ?: message.text)?.trim().orEmpty()
             if (rawBody.isEmpty()) return@mapNotNull null
-            val isHelper = peer == null && message.role == Message.Role.BOT
+            val isHelper = when {
+                peer != null -> false
+                !askerBotId.isNullOrBlank() && message.from?.botId == askerBotId -> false
+                !helperBotId.isNullOrBlank() && message.from?.botId == helperBotId -> true
+                else -> message.role == Message.Role.BOT
+            }
             val speakerBotId = when {
                 peer != null -> peer.botId.takeIf { it.isNotBlank() } ?: askerBotId
                 isHelper -> message.from?.botId?.takeIf { it.isNotBlank() } ?: helperBotId
@@ -188,6 +208,36 @@ internal fun BotExchangeDialogContent(
                 body = rawBody,
                 at = message.at,
             )
+        }
+        if (fromMessages.isNotEmpty()) {
+            fromMessages
+        } else {
+            buildList {
+                fallbackQuestion?.trim()?.takeIf { it.isNotEmpty() }?.let { question ->
+                    add(
+                        ExchangeDisplayEntry(
+                            id = "fallback-question",
+                            speakerBotId = askerBotId,
+                            speakerName = resolvedAskerName,
+                            isHelper = false,
+                            body = question,
+                            at = 0.0,
+                        ),
+                    )
+                }
+                fallbackResult?.trim()?.takeIf { it.isNotEmpty() }?.let { result ->
+                    add(
+                        ExchangeDisplayEntry(
+                            id = "fallback-result",
+                            speakerBotId = helperBotId,
+                            speakerName = resolvedHelperName,
+                            isHelper = true,
+                            body = result,
+                            at = 0.0,
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -218,80 +268,81 @@ internal fun BotExchangeDialogContent(
             .testTag("bot-exchange-dialog"),
     ) {
         // Centered rounded pair pill header + close button on the right
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 44.dp)
-                    .testTag("bot-exchange-dialog-header"),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(Dp.Hairline, AppColors.status.hairline),
-                shadowElevation = 1.dp,
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    modifier = Modifier.testTag("bot-exchange-dialog-header"),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(Dp.Hairline, AppColors.status.hairline),
+                    shadowElevation = 1.dp,
                 ) {
-                    ExchangeAvatar(
-                        bot = askerBot,
-                        name = resolvedAskerName,
-                        size = 22.dp,
-                        modifier = Modifier.testTag("bot-exchange-asker-avatar"),
-                    )
-                    Text(
-                        text = resolvedAskerName,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .widthIn(max = 112.dp)
-                            .testTag("bot-exchange-asker-name"),
-                    )
-                    Icon(
-                        imageVector = ExchangeArrowsIcon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    ExchangeAvatar(
-                        bot = helperBot,
-                        name = resolvedHelperName,
-                        size = 22.dp,
-                        modifier = Modifier.testTag("bot-exchange-helper-avatar"),
-                    )
-                    Text(
-                        text = resolvedHelperName,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .widthIn(max = 112.dp)
-                            .testTag("bot-exchange-helper-name"),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ExchangeAvatar(
+                            bot = askerBot,
+                            name = resolvedAskerName,
+                            size = 20.dp,
+                            modifier = Modifier.testTag("bot-exchange-asker-avatar"),
+                        )
+                        Text(
+                            text = resolvedAskerName,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("bot-exchange-asker-name"),
+                        )
+                        Icon(
+                            imageVector = ExchangeArrowsIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        ExchangeAvatar(
+                            bot = helperBot,
+                            name = resolvedHelperName,
+                            size = 20.dp,
+                            modifier = Modifier.testTag("bot-exchange-helper-avatar"),
+                        )
+                        Text(
+                            text = resolvedHelperName,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("bot-exchange-helper-name"),
+                        )
+                    }
                 }
             }
 
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(40.dp)
+                    .size(MIN_TOUCH_TARGET)
                     .testTag("bot-exchange-dialog-close"),
             ) {
                 Icon(
