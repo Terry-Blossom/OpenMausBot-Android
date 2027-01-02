@@ -104,12 +104,14 @@ class CallRulesTest {
             for (liveActive in listOf(false, true)) {
                 for (liveConnecting in listOf(false, true)) {
                     for (hasLiveCallId in listOf(false, true)) {
-                        val expected = started && !liveActive && !liveConnecting && !hasLiveCallId
-                        assertEquals(
-                            expected,
-                            CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, hasLiveCallId),
-                            "started=$started liveActive=$liveActive liveConnecting=$liveConnecting hasLiveCallId=$hasLiveCallId",
-                        )
+                        for (liveFailed in listOf(false, true)) {
+                            val expected = started && !liveActive && !liveConnecting && !hasLiveCallId && !liveFailed
+                            assertEquals(
+                                expected,
+                                CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, hasLiveCallId, liveFailed),
+                                "started=$started liveActive=$liveActive liveConnecting=$liveConnecting hasLiveCallId=$hasLiveCallId liveFailed=$liveFailed",
+                            )
+                        }
                     }
                 }
             }

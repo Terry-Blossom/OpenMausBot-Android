@@ -127,7 +127,8 @@ object CallRules {
         liveActive: Boolean,
         liveConnecting: Boolean,
         hasLiveCallId: Boolean,
-    ): Boolean = started && !liveActive && !liveConnecting && !hasLiveCallId
+        liveFailed: Boolean = false,
+    ): Boolean = started && !liveActive && !liveConnecting && !hasLiveCallId && !liveFailed
 
     fun clearStaleNoVoiceNote(currentNote: String?, name: String, isJa: Boolean): String? {
         if (currentNote == null) return null

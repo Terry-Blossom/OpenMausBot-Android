@@ -157,6 +157,7 @@ internal fun CallScreen(
     var liveCallId by remember { mutableStateOf<String?>(null) }
     var liveActive by remember { mutableStateOf(false) }
     var liveConnecting by remember { mutableStateOf(false) }
+    var liveFailed by remember { mutableStateOf(false) }
     var liveMuted by remember { mutableStateOf(false) }
     var liveHeard by remember { mutableStateOf("") }
     var liveSaid by remember { mutableStateOf("") }
@@ -315,7 +316,7 @@ internal fun CallScreen(
      * still the one that asked (an interrupt or hang-up bumps the generation).
      */
     suspend fun say(text: String): Boolean {
-        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null)) {
+        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null, liveFailed)) {
             return false
         }
         sayGeneration += 1
@@ -344,7 +345,7 @@ internal fun CallScreen(
     }
 
     fun sayThenListen(text: String) {
-        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null)) {
+        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null, liveFailed)) {
             return
         }
         scope.launch {
@@ -429,6 +430,7 @@ internal fun CallScreen(
             liveConnecting = false
             if (wantsGeminiLive || attempt.isFailure) {
                 // Never silently drop to fake STT+TTS when Gemini Live is configured or session start failed.
+                liveFailed = true
                 val err = attempt.exceptionOrNull()?.message
                 note = err ?: if (isJa) "Gemini Live 通話の開始に失敗しました。" else "Failed to start Gemini Live call."
                 return@LaunchedEffect
@@ -438,7 +440,7 @@ internal fun CallScreen(
     }
 
     LaunchedEffect(messages, current.busy, isJa) {
-        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null)) {
+        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null, liveFailed)) {
             return@LaunchedEffect
         }
         val fresh = messages.filter { it.id !in spokenIds }
