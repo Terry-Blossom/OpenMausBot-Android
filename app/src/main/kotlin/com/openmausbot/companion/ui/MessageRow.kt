@@ -1278,7 +1278,7 @@ private fun SharedImageAttachment(
 ) {
     val foreground = if (message.isUserAuthored) BubbleColor.mineText else MaterialTheme.colorScheme.onSurface
     val session = LocalCompanion.current.session
-    val connectionId = session.connection.value?.id.orEmpty()
+    val connectionId = session.connection.collectAsState().value?.id.orEmpty()
     val cacheKey = remember(connectionId, threadId, message.id, attachment.path) {
         "thumb:$connectionId:$threadId:${message.id}:${attachment.path}"
     }
@@ -2033,7 +2033,7 @@ private fun ScreenShot(
     val session = LocalCompanion.current.session
     val isJa = LocalAppStrings.current.isJa
     val scope = rememberCoroutineScope()
-    val connectionId = session.connection.value?.id.orEmpty()
+    val connectionId = session.connection.collectAsState().value?.id.orEmpty()
     var attempt by remember(message.id) { mutableStateOf(0) }
     var opening by remember(message.id) { mutableStateOf(false) }
 
