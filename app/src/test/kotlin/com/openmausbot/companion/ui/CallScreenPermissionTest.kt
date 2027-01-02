@@ -2,12 +2,16 @@ package com.openmausbot.companion.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -16,6 +20,7 @@ import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.permissions.CompanionPermissions
 import com.openmausbot.companion.storage.AppLanguage
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -110,6 +115,89 @@ class CallScreenPermissionTest {
         compose.onNodeWithText("Open Settings").assertDoesNotExist()
         // The call moved past the permission gate and tried to start.
         compose.onNodeWithText("Scout is working…").assertExists()
+        compose.onNodeWithText(CallRules.noVoiceNote("Scout", isJa = false)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `bubble expands to compact card, minimizes back to bubble, and stays below header clearance`() {
+        val scene = WiringScene(
+            permissions = CompanionPermissions(sdkInt = 34, granted = { false }),
+            mic = deniedMic(),
+            language = AppLanguage.EN,
+        )
+        lateinit var controller: CallController
+        compose.setContent {
+            controller = remember { CallController().apply { start(scout); minimize() } }
+            CompositionLocalProvider(LocalCompanion provides scene.environment) {
+                CompanionTheme(darkTheme = false) {
+                    CallScreen(
+                        bot = scout,
+                        displayMode = controller.displayMode,
+                        bubbleOnRight = controller.bubbleOnRight,
+                        bubbleYFraction = controller.bubbleYFraction,
+                        onChangeDisplayMode = { mode ->
+                            when (mode) {
+                                CallDisplayMode.FULL -> controller.expand()
+                                CallDisplayMode.COMPACT -> controller.showCompact()
+                                CallDisplayMode.BUBBLE -> controller.showBubble()
+                            }
+                        },
+                        onUpdateBubblePosition = controller::updateBubblePosition,
+                        onDismiss = controller::end,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val bubbleNode = compose.onNodeWithTag("call-bubble").assertIsDisplayed()
+        val bubbleTop = bubbleNode.getUnclippedBoundsInRoot().top
+        assertTrue(
+            bubbleTop >= CallOverlayPlacement.TOP_SAFE_CLEARANCE_DP.dp,
+            "Expected bubble top ($bubbleTop) >= ${CallOverlayPlacement.TOP_SAFE_CLEARANCE_DP}.dp",
+        )
+
+        bubbleNode.performClick()
+        compose.waitForIdle()
+        val compactNode = compose.onNodeWithTag("call-compact-card").assertIsDisplayed()
+        val compactTop = compactNode.getUnclippedBoundsInRoot().top
+        assertTrue(
+            compactTop >= CallOverlayPlacement.TOP_SAFE_CLEARANCE_DP.dp,
+            "Expected compact card top ($compactTop) >= ${CallOverlayPlacement.TOP_SAFE_CLEARANCE_DP}.dp",
+        )
+
+        compose.onNodeWithTag("call-minimize-bubble").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("call-bubble").assertIsDisplayed()
+        compose.onNodeWithTag("call-compact-card").assertDoesNotExist()
+
+        compose.onNodeWithTag("call-bubble").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("call-expand-full").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("call-bubble").assertDoesNotExist()
+        compose.onNodeWithTag("call-compact-card").assertDoesNotExist()
+        compose.onNodeWithText("Scout").assertIsDisplayed()
+    }
+
+    @Test
+    fun `starting a call never shows the stale no-voice warning while live start is pending or failed`() {
+        val scene = WiringScene(
+            permissions = CompanionPermissions(sdkInt = 34, granted = { true }),
+            mic = MicPermissionController(isGranted = { true }, request = {}),
+            language = AppLanguage.EN,
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalCompanion provides scene.environment) {
+                CompanionTheme(darkTheme = false) {
+                    CallScreen(bot = scout, onDismiss = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Scout is working…").assertExists()
+        compose.onNodeWithText(CallRules.noVoiceNote("Scout", isJa = false)).assertDoesNotExist()
     }
 
     private class TestLifecycleOwner : LifecycleOwner {

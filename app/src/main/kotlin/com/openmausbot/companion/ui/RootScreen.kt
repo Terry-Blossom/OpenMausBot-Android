@@ -402,24 +402,42 @@ internal fun notificationAuthorization(
 
 internal class CallController {
     var activeBot by mutableStateOf<Bot?>(null)
-    var minimized by mutableStateOf(false)
+    var displayMode by mutableStateOf(CallDisplayMode.FULL)
+    var bubbleOnRight by mutableStateOf(true)
+    var bubbleYFraction by mutableStateOf(CallOverlayPlacement.DEFAULT_Y_FRACTION)
+
+    val minimized: Boolean
+        get() = displayMode != CallDisplayMode.FULL
 
     fun start(bot: Bot) {
         activeBot = bot
-        minimized = false
+        displayMode = CallDisplayMode.FULL
     }
 
     fun minimize() {
-        minimized = true
+        displayMode = CallDisplayMode.BUBBLE
     }
 
     fun expand() {
-        minimized = false
+        displayMode = CallDisplayMode.FULL
+    }
+
+    fun showCompact() {
+        displayMode = CallDisplayMode.COMPACT
+    }
+
+    fun showBubble() {
+        displayMode = CallDisplayMode.BUBBLE
+    }
+
+    fun updateBubblePosition(onRight: Boolean, yFraction: Float) {
+        bubbleOnRight = onRight
+        bubbleYFraction = yFraction.coerceIn(0f, 1f)
     }
 
     fun end() {
         activeBot = null
-        minimized = false
+        displayMode = CallDisplayMode.FULL
     }
 }
 
@@ -531,7 +549,17 @@ private fun PairedScreen(
             callController.activeBot?.let { callBot ->
                 CallScreen(
                     bot = callBot,
-                    minimized = callController.minimized,
+                    displayMode = callController.displayMode,
+                    bubbleOnRight = callController.bubbleOnRight,
+                    bubbleYFraction = callController.bubbleYFraction,
+                    onChangeDisplayMode = { mode ->
+                        when (mode) {
+                            CallDisplayMode.FULL -> callController.expand()
+                            CallDisplayMode.COMPACT -> callController.showCompact()
+                            CallDisplayMode.BUBBLE -> callController.showBubble()
+                        }
+                    },
+                    onUpdateBubblePosition = callController::updateBubblePosition,
                     onMinimize = callController::minimize,
                     onExpand = callController::expand,
                     onDismiss = callController::end,

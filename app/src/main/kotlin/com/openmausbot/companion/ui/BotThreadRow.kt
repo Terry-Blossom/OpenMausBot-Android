@@ -74,8 +74,7 @@ internal fun BotThreadRow(
             .semantics(mergeDescendants = true) {
                 this.selected = selected
                 if (dimmed) foldedState?.let { stateDescription = it }
-            }
-            .padding(vertical = 3.dp),
+            },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -84,16 +83,21 @@ internal fun BotThreadRow(
         } else {
             task.localizedTitle(isJa)
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        val showUnreadInline = showWorkingInline && task.unread == true
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = resolvedTitle,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (task.unread == true) FontWeight.SemiBold else FontWeight.Normal,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = when {
+                    task.unread == true -> FontWeight.SemiBold
+                    dimmed -> FontWeight.Normal
+                    else -> FontWeight.Medium
+                },
                 color = if (dimmed) secondaryTint else MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (visibleRuntime != null || task.unread == true) {
+            if (visibleRuntime != null || showUnreadInline) {
                 val showWorkingSpinner = showWorkingInline && isActivelyWorking
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -124,7 +128,7 @@ internal fun BotThreadRow(
                             )
                         }
                     }
-                    if (task.unread == true) {
+                    if (showUnreadInline) {
                         Text(
                             if (isJa) "未読" else "Unread",
                             style = MaterialTheme.typography.labelMedium,

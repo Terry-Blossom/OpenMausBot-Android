@@ -97,4 +97,72 @@ class CallRulesTest {
         assertTrue(VoiceSettingsRules.canRemove(ready, saving = false))
         assertFalse(VoiceSettingsRules.canRemove(null, saving = false))
     }
+
+    @Test
+    fun `turn fallback runs only when started and not using or connecting live call`() {
+        for (started in listOf(false, true)) {
+            for (liveActive in listOf(false, true)) {
+                for (liveConnecting in listOf(false, true)) {
+                    for (hasLiveCallId in listOf(false, true)) {
+                        val expected = started && !liveActive && !liveConnecting && !hasLiveCallId
+                        assertEquals(
+                            expected,
+                            CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, hasLiveCallId),
+                            "started=$started liveActive=$liveActive liveConnecting=$liveConnecting hasLiveCallId=$hasLiveCallId",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `clearStaleNoVoiceNote clears only matching no-voice warnings in Japanese or English`() {
+        val en = CallRules.noVoiceNote("Scout", isJa = false)
+        val ja = CallRules.noVoiceNote("Scout", isJa = true)
+        assertNull(CallRules.clearStaleNoVoiceNote(null, "Scout", isJa = false))
+        assertNull(CallRules.clearStaleNoVoiceNote(en, "Scout", isJa = false))
+        assertNull(CallRules.clearStaleNoVoiceNote(en, "Scout", isJa = true))
+        assertNull(CallRules.clearStaleNoVoiceNote(ja, "Scout", isJa = true))
+        assertNull(CallRules.clearStaleNoVoiceNote(ja, "Scout", isJa = false))
+
+        val otherBot = CallRules.noVoiceNote("Atlas", isJa = false)
+        assertEquals(otherBot, CallRules.clearStaleNoVoiceNote(otherBot, "Scout", isJa = false))
+
+        val micDeniedJa = CallRules.microphoneDeniedNote(isJa = true)
+        assertEquals(micDeniedJa, CallRules.clearStaleNoVoiceNote(micDeniedJa, "Scout", isJa = true))
+
+        val micDeniedEn = CallRules.microphoneDeniedNote(isJa = false)
+        assertEquals(micDeniedEn, CallRules.clearStaleNoVoiceNote(micDeniedEn, "Scout", isJa = false))
+
+        val liveNotice = "通話の接続が切れました。"
+        assertEquals(liveNotice, CallRules.clearStaleNoVoiceNote(liveNotice, "Scout", isJa = true))
+    }
+
+    @Test
+    fun `call overlay placement clamps y, snaps horizontally, and maps fractions safely`() {
+        assertEquals(0.22f, CallOverlayPlacement.DEFAULT_Y_FRACTION)
+        assertEquals(68f, CallOverlayPlacement.TOP_SAFE_CLEARANCE_DP)
+        assertEquals(92f, CallOverlayPlacement.BOTTOM_SAFE_CLEARANCE_DP)
+        assertEquals(12f, CallOverlayPlacement.EDGE_MARGIN_DP)
+
+        assertEquals(100f, CallOverlayPlacement.clampY(50f, minY = 100f, maxY = 500f))
+        assertEquals(250f, CallOverlayPlacement.clampY(250f, minY = 100f, maxY = 500f))
+        assertEquals(500f, CallOverlayPlacement.clampY(650f, minY = 100f, maxY = 500f))
+        assertEquals(300f, CallOverlayPlacement.clampY(100f, minY = 300f, maxY = 200f))
+
+        assertFalse(CallOverlayPlacement.snapToRight(centerX = 199f, containerWidth = 400f))
+        assertTrue(CallOverlayPlacement.snapToRight(centerX = 200f, containerWidth = 400f))
+        assertTrue(CallOverlayPlacement.snapToRight(centerX = 320f, containerWidth = 400f))
+
+        assertEquals(0f, CallOverlayPlacement.yFractionFromOffset(50f, minY = 100f, maxY = 500f))
+        assertEquals(0.5f, CallOverlayPlacement.yFractionFromOffset(300f, minY = 100f, maxY = 500f))
+        assertEquals(1f, CallOverlayPlacement.yFractionFromOffset(600f, minY = 100f, maxY = 500f))
+        assertEquals(0f, CallOverlayPlacement.yFractionFromOffset(300f, minY = 200f, maxY = 200f))
+
+        assertEquals(100f, CallOverlayPlacement.yOffsetFromFraction(-0.5f, minY = 100f, maxY = 500f))
+        assertEquals(188f, CallOverlayPlacement.yOffsetFromFraction(0.22f, minY = 100f, maxY = 500f))
+        assertEquals(500f, CallOverlayPlacement.yOffsetFromFraction(1.5f, minY = 100f, maxY = 500f))
+        assertEquals(200f, CallOverlayPlacement.yOffsetFromFraction(0.5f, minY = 200f, maxY = 100f))
+    }
 }

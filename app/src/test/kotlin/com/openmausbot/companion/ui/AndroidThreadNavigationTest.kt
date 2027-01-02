@@ -539,6 +539,7 @@ class AndroidThreadNavigationTest {
         }
         compose.onNodeWithText("Threads (4)").assertIsDisplayed()
         compose.onNodeWithText("Archived (1)").assertIsDisplayed()
+        compose.onNodeWithText("1 active").assertIsDisplayed()
         compose.onNodeWithText("Working (1)").assertIsDisplayed()
         compose.onNodeWithText("Unread (1)").assertIsDisplayed()
 
@@ -563,12 +564,79 @@ class AndroidThreadNavigationTest {
         compose.onNodeWithTag("task-row-spinner.first").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Unread thread"))
         compose.onNodeWithText("Unread thread").assertIsDisplayed()
+        compose.onNodeWithTag("task-row-unread-dot.unread-1", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Done (2)"))
         compose.onNodeWithText("Done (2)").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Idle thread"))
         compose.onNodeWithText("Idle thread").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasText("Unfiled done thread"))
         compose.onNodeWithText("Unfiled done thread").assertIsDisplayed()
+    }
+
+    @Test
+    fun `task sheet groups multiple threads inside section cards with unread dots and active count`() {
+        val grouped = fixture.copy(
+            tasks = listOf(
+                BotTask(
+                    threadId = "work-1",
+                    title = "Working one",
+                    createdAt = 0.0,
+                    busy = true,
+                    activity = "working",
+                ),
+                BotTask(
+                    threadId = "work-2",
+                    title = "Working two",
+                    createdAt = 0.0,
+                    busy = true,
+                    activity = "working",
+                ),
+                BotTask(
+                    threadId = "unread-1",
+                    title = "Unread one",
+                    createdAt = 0.0,
+                    unread = true,
+                ),
+                BotTask(
+                    threadId = "unread-2",
+                    title = "Unread two",
+                    createdAt = 0.0,
+                    unread = true,
+                ),
+                BotTask(threadId = "idle-1", title = "Idle one", createdAt = 0.0),
+            ),
+        )
+        mount(grouped) {
+            TaskSheet(Chat.BotChat(grouped), onDismiss = {}, onSelectTask = {})
+        }
+        compose.onNodeWithText("2 active").assertIsDisplayed()
+        compose.onNodeWithText("Working (2)").assertIsDisplayed()
+        compose.onNodeWithText("Unread (2)").assertIsDisplayed()
+
+        // Both working threads live inside a single grouped section card.
+        compose.onNodeWithTag("task-section-card-working-unfiled").assertIsDisplayed()
+        compose.onNode(
+            hasTestTag("task-row.work-1").and(hasAnyAncestor(hasTestTag("task-section-card-working-unfiled"))),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasTestTag("task-row.work-2").and(hasAnyAncestor(hasTestTag("task-section-card-working-unfiled"))),
+        ).assertIsDisplayed()
+        compose.onNodeWithTag("task-row-spinner.work-1").assertIsDisplayed()
+        compose.onNodeWithTag("task-row-spinner.work-2").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithTag("task-row-unread-dot.work-1", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+
+        // Both unread threads live inside a single grouped section card with blue unread dots.
+        compose.onNodeWithTag("task-sheet-list").performScrollToNode(hasTestTag("task-section-card-unread-unfiled"))
+        compose.onNodeWithTag("task-section-card-unread-unfiled").assertIsDisplayed()
+        compose.onNode(
+            hasTestTag("task-row.unread-1").and(hasAnyAncestor(hasTestTag("task-section-card-unread-unfiled"))),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasTestTag("task-row.unread-2").and(hasAnyAncestor(hasTestTag("task-section-card-unread-unfiled"))),
+        ).assertIsDisplayed()
+        compose.onNodeWithTag("task-row-unread-dot.unread-1", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("task-row-unread-dot.unread-2", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Unread", substring = false).fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -587,6 +655,13 @@ class AndroidThreadNavigationTest {
         compose.onNodeWithText("Threads (1)").assertIsDisplayed()
         compose.onNodeWithText("Archived (2)").assertIsDisplayed()
         compose.onNodeWithTag("task-sheet-tab-completed").performClick()
+        compose.onNodeWithTag("task-section-card-completed").assertIsDisplayed()
+        compose.onNode(
+            hasTestTag("task-row.closed-1").and(hasAnyAncestor(hasTestTag("task-section-card-completed"))),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasTestTag("task-row.arch-1").and(hasAnyAncestor(hasTestTag("task-section-card-completed"))),
+        ).assertIsDisplayed()
         compose.onNodeWithText("Closed thread").assertIsDisplayed()
         compose.onNodeWithText("Completed").assertIsDisplayed()
         compose.onNodeWithText("Archived thread").assertIsDisplayed()

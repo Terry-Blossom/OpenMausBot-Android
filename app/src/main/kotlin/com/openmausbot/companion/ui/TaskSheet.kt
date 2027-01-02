@@ -25,6 +25,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -44,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -71,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -208,6 +211,21 @@ fun TaskSheet(
     val groups = split.openGroups
     val completedTasks = split.completedTasks
     val openCount = groups.sumOf { it.tasks.size }
+    val workingGroups = groups.mapNotNull { group ->
+        group.copy(tasks = group.tasks.filter(TaskRules::isWorking))
+            .takeIf { it.tasks.isNotEmpty() }
+    }
+    val workingCount = workingGroups.sumOf { it.tasks.size }
+    val unreadGroups = groups.mapNotNull { group ->
+        group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread == true })
+            .takeIf { it.tasks.isNotEmpty() }
+    }
+    val unreadCount = unreadGroups.sumOf { it.tasks.size }
+    val doneGroups = groups.mapNotNull { group ->
+        group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread != true })
+            .takeIf { it.tasks.isNotEmpty() }
+    }
+    val doneCount = doneGroups.sumOf { it.tasks.size }
 
     LaunchedEffect(completedTasks.isEmpty()) {
         if (completedTasks.isEmpty()) selectedTab = THREAD_TAB_OPEN
@@ -266,7 +284,7 @@ fun TaskSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                    .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -291,7 +309,19 @@ fun TaskSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (workingCount > 0) {
+                        Text(
+                            text = if (isJa) "$workingCount 件稼働中" else "$workingCount active",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = secondaryTint,
+                            maxLines = 1,
+                            modifier = Modifier.padding(end = 2.dp),
+                        )
+                    }
                     IconButton(
                         enabled = !saving && TaskRules.canCreate(current),
                         onClick = createNewThread,
@@ -320,13 +350,17 @@ fun TaskSheet(
                     }
                 }
             }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
 
             error?.let {
                 Text(
                     text = it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 )
             }
 
@@ -346,8 +380,7 @@ fun TaskSheet(
                     .weight(1f, fill = false)
                     .heightIn(max = 460.dp)
                     .testTag("task-sheet-list"),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
             ) {
                 if (activeTab == THREAD_TAB_OPEN) {
                     if (openCount == 0) {
@@ -356,27 +389,13 @@ fun TaskSheet(
                                 text = if (isJa) "開いているスレッドはありません" else "No open threads",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = secondaryTint,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                                    .padding(horizontal = 20.dp, vertical = 20.dp),
                             )
                         }
                     } else {
-                        val workingGroups = groups.mapNotNull { group ->
-                            group.copy(tasks = group.tasks.filter(TaskRules::isWorking))
-                                .takeIf { it.tasks.isNotEmpty() }
-                        }
-                        val workingCount = workingGroups.sumOf { it.tasks.size }
-                        val unreadGroups = groups.mapNotNull { group ->
-                            group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread == true })
-                                .takeIf { it.tasks.isNotEmpty() }
-                        }
-                        val unreadCount = unreadGroups.sumOf { it.tasks.size }
-                        val doneGroups = groups.mapNotNull { group ->
-                            group.copy(tasks = group.tasks.filter { !TaskRules.isWorking(it) && it.unread != true })
-                                .takeIf { it.tasks.isNotEmpty() }
-                        }
-                        val doneCount = doneGroups.sumOf { it.tasks.size }
                         val openSections = if (workingCount > 0 || unreadCount > 0) {
                             buildList {
                                 if (workingCount > 0) {
@@ -392,73 +411,34 @@ fun TaskSheet(
                         } else {
                             listOf("all" to groups)
                         }
-                        openSections.forEach { (sectionKey, sectionGroups) ->
+                        openSections.forEachIndexed { sectionIndex, (sectionKey, sectionGroups) ->
+                            val hasSectionHeader = sectionKey != "all"
                             if (sectionKey == "working") {
                                 item(key = "section-header-working") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(AppColors.status.success),
-                                        )
-                                        Text(
-                                            text = if (isJa) "作業中 ($workingCount)" else "Working ($workingCount)",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = AppColors.status.success,
-                                        )
-                                    }
+                                    TaskSectionHeader(
+                                        sectionKey = sectionKey,
+                                        count = workingCount,
+                                        isJa = isJa,
+                                        topPadding = if (sectionIndex == 0) 12.dp else 16.dp,
+                                    )
                                 }
                             } else if (sectionKey == "unread") {
                                 item(key = "section-header-unread") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(
-                                                start = 20.dp,
-                                                end = 20.dp,
-                                                top = if (workingCount > 0) 12.dp else 4.dp,
-                                                bottom = 4.dp,
-                                            ),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.tertiary),
-                                        )
-                                        Text(
-                                            text = if (isJa) "未読 ($unreadCount)" else "Unread ($unreadCount)",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.tertiary,
-                                        )
-                                    }
+                                    TaskSectionHeader(
+                                        sectionKey = sectionKey,
+                                        count = unreadCount,
+                                        isJa = isJa,
+                                        topPadding = if (sectionIndex == 0) 12.dp else 16.dp,
+                                    )
                                 }
                             } else if (sectionKey == "done") {
                                 item(key = "section-header-done") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = if (isJa) "作業完了 ($doneCount)" else "Done ($doneCount)",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = secondaryTint,
-                                        )
-                                    }
+                                    TaskSectionHeader(
+                                        sectionKey = sectionKey,
+                                        count = doneCount,
+                                        isJa = isJa,
+                                        topPadding = if (sectionIndex == 0) 12.dp else 16.dp,
+                                    )
                                 }
                             }
                             sectionGroups.forEachIndexed { index, group ->
@@ -470,7 +450,11 @@ fun TaskSheet(
                                                 .padding(
                                                     start = 20.dp,
                                                     end = 20.dp,
-                                                    top = if (index == 0) 4.dp else 12.dp,
+                                                    top = when {
+                                                        index == 0 && !hasSectionHeader -> 12.dp
+                                                        index == 0 -> 2.dp
+                                                        else -> 12.dp
+                                                    },
                                                     bottom = 4.dp,
                                                 ),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -492,14 +476,94 @@ fun TaskSheet(
                                         }
                                     }
                                 }
-                                items(group.tasks, key = { it.threadId }) { task ->
+                                item(key = "task-section-card-$sectionKey-${group.id}") {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                start = 16.dp,
+                                                end = 16.dp,
+                                                top = when {
+                                                    group.project == null && index == 0 && !hasSectionHeader -> 12.dp
+                                                    group.project == null && index > 0 -> 10.dp
+                                                    else -> 0.dp
+                                                },
+                                            )
+                                            .testTag("task-section-card-$sectionKey-${group.id}"),
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            group.tasks.forEachIndexed { rowIndex, task ->
+                                                TaskRow(
+                                                    task = task,
+                                                    chat = current,
+                                                    enabled = !saving,
+                                                    now = now,
+                                                    queued = task.threadId in state.queuedThreadIds,
+                                                    allowSelectCurrent = allowSelectCurrent,
+                                                    inCard = true,
+                                                    onSwitch = {
+                                                        saving = true
+                                                        error = null
+                                                        scope.launch {
+                                                            val selected = switchTask(session, task, current)
+                                                            saving = false
+                                                            if (selected == null) failed() else {
+                                                                onDismiss()
+                                                                onSelectTask(selected.target)
+                                                            }
+                                                        }
+                                                    },
+                                                    onRename = {
+                                                        title = task.title
+                                                        error = null
+                                                        renaming = task
+                                                    },
+                                                    onSnooze = if (current is Chat.BotChat) {
+                                                        { error = null; pendingSnooze = task.threadId }
+                                                    } else {
+                                                        null
+                                                    },
+                                                    onDelete = { error = null; pendingDelete = task },
+                                                    onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
+                                                    onPin = pinHandler,
+                                                )
+                                                if (rowIndex < group.tasks.lastIndex) {
+                                                    HorizontalDivider(
+                                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                                        thickness = 0.5.dp,
+                                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item(key = "task-section-card-completed") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                                .testTag("task-section-card-completed"),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                completedTasks.forEachIndexed { rowIndex, task ->
                                     TaskRow(
                                         task = task,
                                         chat = current,
                                         enabled = !saving,
                                         now = now,
                                         queued = task.threadId in state.queuedThreadIds,
+                                        showCompletionBadge = true,
                                         allowSelectCurrent = allowSelectCurrent,
+                                        inCard = true,
                                         onSwitch = {
                                             saving = true
                                             error = null
@@ -517,79 +581,56 @@ fun TaskSheet(
                                             error = null
                                             renaming = task
                                         },
-                                        onSnooze = if (current is Chat.BotChat) {
-                                            { error = null; pendingSnooze = task.threadId }
-                                        } else {
-                                            null
-                                        },
+                                        onSnooze = null,
                                         onDelete = { error = null; pendingDelete = task },
                                         onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
                                         onPin = pinHandler,
                                     )
+                                    if (rowIndex < completedTasks.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            thickness = 0.5.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                } else {
-                    items(completedTasks, key = { it.threadId }) { task ->
-                        TaskRow(
-                            task = task,
-                            chat = current,
-                            enabled = !saving,
-                            now = now,
-                            queued = task.threadId in state.queuedThreadIds,
-                            showCompletionBadge = true,
-                            allowSelectCurrent = allowSelectCurrent,
-                            onSwitch = {
-                                saving = true
-                                error = null
-                                scope.launch {
-                                    val selected = switchTask(session, task, current)
-                                    saving = false
-                                    if (selected == null) failed() else {
-                                        onDismiss()
-                                        onSelectTask(selected.target)
-                                    }
-                                }
-                            },
-                            onRename = {
-                                title = task.title
-                                error = null
-                                renaming = task
-                            },
-                            onSnooze = null,
-                            onDelete = { error = null; pendingDelete = task },
-                            onArchive = (current as? Chat.BotChat)?.let { archiveHandler },
-                            onPin = pinHandler,
-                        )
                     }
                 }
 
                 item(key = "new-thread-row") {
                     val canCreate = !saving && TaskRules.canCreate(current)
                     val rowTint = if (canCreate) secondaryTint else secondaryTint.copy(alpha = 0.4f)
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = canCreate, role = Role.Button, onClick = createNewThread)
-                            .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = null,
-                            tint = rowTint,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = strings.newThread,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = rowTint,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = canCreate, role = Role.Button, onClick = createNewThread)
+                                .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = null,
+                                tint = rowTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = strings.newThread,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = rowTint,
+                            )
+                        }
                     }
                 }
             }
@@ -746,7 +787,7 @@ private fun TaskSheetTabs(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(3.dp)
@@ -783,7 +824,7 @@ private fun TaskSheetTabPill(
             .defaultMinSize(minHeight = 40.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(
-                if (selected) MaterialTheme.colorScheme.surfaceContainerLowest
+                if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 else Color.Transparent,
             )
             .testTag(tag)
@@ -807,6 +848,52 @@ private fun TaskSheetTabPill(
 }
 
 @Composable
+private fun TaskSectionHeader(
+    sectionKey: String,
+    count: Int,
+    isJa: Boolean,
+    topPadding: Dp,
+) {
+    val dotColor: Color? = when (sectionKey) {
+        "working" -> AppColors.status.success
+        "unread" -> MaterialTheme.colorScheme.tertiary
+        else -> null
+    }
+    val textColor = when (sectionKey) {
+        "working" -> AppColors.status.success
+        "unread" -> MaterialTheme.colorScheme.tertiary
+        else -> secondaryTint
+    }
+    val title = when (sectionKey) {
+        "working" -> if (isJa) "作業中 ($count)" else "Working ($count)"
+        "unread" -> if (isJa) "未読 ($count)" else "Unread ($count)"
+        else -> if (isJa) "作業完了 ($count)" else "Done ($count)"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = topPadding, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = textColor,
+        )
+    }
+}
+
+@Composable
 internal fun ThreadPopupRow(
     task: BotTask,
     selected: Boolean,
@@ -818,25 +905,27 @@ internal fun ThreadPopupRow(
     interactionModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
     showCompletionBadge: Boolean = false,
+    inCard: Boolean = false,
 ) {
     val showWorkingSpinner = task.isWorking &&
         task.activity != "waiting-on-you" &&
         !task.isWaitingOnTeammate
+    val rowShape = if (inCard) RoundedCornerShape(0.dp) else RoundedCornerShape(12.dp)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(rowShape)
             .background(
-                if (selected) MaterialTheme.colorScheme.surfaceContainerHigh
+                if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
                 else Color.Transparent,
             )
             .testTag(rowTag)
             .then(interactionModifier)
             .defaultMinSize(minHeight = MIN_TOUCH_TARGET)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BotThreadRow(
             task = task,
@@ -873,17 +962,41 @@ internal fun ThreadPopupRow(
             }
         }
 
-        if (showWorkingSpinner) {
-            Box(
-                modifier = Modifier.size(28.dp),
+        when {
+            showWorkingSpinner -> Box(
+                modifier = Modifier.size(20.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(14.dp)
                         .testTag(spinnerTag),
-                    strokeWidth = 2.dp,
+                    strokeWidth = 1.75.dp,
                     color = AppColors.status.success,
+                )
+            }
+            showCompletionBadge -> Unit
+            task.unread == true -> Box(
+                modifier = Modifier.size(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.tertiary)
+                        .testTag("task-row-unread-dot.${task.threadId}"),
+                )
+            }
+            else -> Box(
+                modifier = Modifier.size(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = secondaryTint.copy(alpha = 0.5f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -906,6 +1019,7 @@ private fun TaskRow(
     onPin: (BotTask) -> Unit,
     showCompletionBadge: Boolean = false,
     allowSelectCurrent: Boolean = false,
+    inCard: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
     val isJa = strings.isJa
@@ -927,7 +1041,7 @@ private fun TaskRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp),
+            .then(if (inCard) Modifier else Modifier.padding(horizontal = 8.dp)),
     ) {
         ThreadPopupRow(
             task = task,
@@ -939,6 +1053,7 @@ private fun TaskRow(
             rowTag = "task-row.${task.threadId}",
             spinnerTag = "task-row-spinner.${task.threadId}",
             showCompletionBadge = showCompletionBadge,
+            inCard = inCard,
             interactionModifier = Modifier.combinedClickable(
                 enabled = enabled,
                 onClick = { if (canSwitch) onSwitch() },
