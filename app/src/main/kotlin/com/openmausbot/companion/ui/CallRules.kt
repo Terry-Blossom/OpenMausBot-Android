@@ -44,6 +44,38 @@ object CallAudioRules {
     }
 }
 
+/** How the active call overlay is presented on screen. */
+enum class CallDisplayMode { FULL, COMPACT, BUBBLE }
+
+/**
+ * Safe-area clamping and edge-snapping rules for the floating call bubble and
+ * compact control card so neither overlaps top headers or bottom bars.
+ */
+object CallOverlayPlacement {
+    const val DEFAULT_Y_FRACTION = 0.22f
+    const val TOP_SAFE_CLEARANCE_DP = 68f
+    const val BOTTOM_SAFE_CLEARANCE_DP = 92f
+    const val EDGE_MARGIN_DP = 12f
+
+    fun clampY(rawY: Float, minY: Float, maxY: Float): Float =
+        if (maxY <= minY) minY else rawY.coerceIn(minY, maxY)
+
+    fun snapToRight(centerX: Float, containerWidth: Float): Boolean =
+        centerX >= containerWidth / 2f
+
+    fun yFractionFromOffset(y: Float, minY: Float, maxY: Float): Float {
+        val span = maxY - minY
+        if (span <= 0f) return 0f
+        return ((y - minY) / span).coerceIn(0f, 1f)
+    }
+
+    fun yOffsetFromFraction(fraction: Float, minY: Float, maxY: Float): Float {
+        val span = maxY - minY
+        if (span <= 0f) return minY
+        return clampY(minY + span * fraction.coerceIn(0f, 1f), minY, maxY)
+    }
+}
+
 /** Where a call is — `CallView.Phase` on iOS. */
 enum class CallPhase { LISTENING, SENDING, WORKING, SPEAKING }
 
@@ -89,6 +121,23 @@ object CallRules {
     fun noVoiceNote(name: String, isJa: Boolean = false): String =
         if (isJa) "$name の音声を有効にするにはパソコン側の設定を確認してください。"
         else "Set up voice on your computer to hear $name."
+
+    fun shouldRunTurnFallback(
+        started: Boolean,
+        liveActive: Boolean,
+        liveConnecting: Boolean,
+        hasLiveCallId: Boolean,
+        liveFailed: Boolean = false,
+    ): Boolean = started && !liveActive && !liveConnecting && !hasLiveCallId && !liveFailed
+
+    fun clearStaleNoVoiceNote(currentNote: String?, name: String, isJa: Boolean): String? {
+        if (currentNote == null) return null
+        return if (currentNote == noVoiceNote(name, isJa) || currentNote == noVoiceNote(name, !isJa)) {
+            null
+        } else {
+            currentNote
+        }
+    }
 
     fun microphonePermissionNote(isJa: Boolean = false): String =
         if (isJa) "音声通話を始めるにはマイクの権限が必要です。"

@@ -15,25 +15,32 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,12 +61,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -72,6 +85,7 @@ import com.openmausbot.companion.core.Bot
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.Message
 import com.openmausbot.companion.lifecycle.CallForegroundService
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,10 +107,25 @@ import kotlinx.coroutines.launch
 internal fun CallScreen(
     bot: Bot,
     minimized: Boolean = false,
+    displayMode: CallDisplayMode = if (minimized) CallDisplayMode.BUBBLE else CallDisplayMode.FULL,
+    bubbleOnRight: Boolean = true,
+    bubbleYFraction: Float = CallOverlayPlacement.DEFAULT_Y_FRACTION,
+    onChangeDisplayMode: ((CallDisplayMode) -> Unit)? = null,
+    onUpdateBubblePosition: (onRight: Boolean, yFraction: Float) -> Unit = { _, _ -> },
     onMinimize: () -> Unit = {},
     onExpand: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    fun changeMode(mode: CallDisplayMode) {
+        if (onChangeDisplayMode != null) {
+            onChangeDisplayMode(mode)
+        } else {
+            when (mode) {
+                CallDisplayMode.FULL -> onExpand()
+                CallDisplayMode.COMPACT, CallDisplayMode.BUBBLE -> onMinimize()
+            }
+        }
+    }
     val environment = LocalCompanion.current
     val session = environment.session
     val microphone = environment.dictation
@@ -127,6 +156,8 @@ internal fun CallScreen(
     var liveClient by remember { mutableStateOf<GeminiLiveClient?>(null) }
     var liveCallId by remember { mutableStateOf<String?>(null) }
     var liveActive by remember { mutableStateOf(false) }
+    var liveConnecting by remember { mutableStateOf(false) }
+    var liveFailed by remember { mutableStateOf(false) }
     var liveMuted by remember { mutableStateOf(false) }
     var liveHeard by remember { mutableStateOf("") }
     var liveSaid by remember { mutableStateOf("") }
@@ -285,6 +316,9 @@ internal fun CallScreen(
      * still the one that asked (an interrupt or hang-up bumps the generation).
      */
     suspend fun say(text: String): Boolean {
+        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null, liveFailed)) {
+            return false
+        }
         sayGeneration += 1
         val mine = sayGeneration
         phase = CallPhase.SPEAKING
@@ -311,6 +345,9 @@ internal fun CallScreen(
     }
 
     fun sayThenListen(text: String) {
+        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null, liveFailed)) {
+            return
+        }
         scope.launch {
             val stillMine = say(text)
             if (stillMine && phase == CallPhase.SPEAKING) listen()
@@ -318,6 +355,7 @@ internal fun CallScreen(
     }
 
     fun startTurnFallback() {
+        liveConnecting = false
         if (current.busy == true) phase = CallPhase.WORKING else listen()
     }
 
@@ -326,23 +364,40 @@ internal fun CallScreen(
         if (started) return@LaunchedEffect
         started = true
         spokenIds += messages.map { it.id }
+        liveConnecting = true
+        phase = CallPhase.WORKING
         val liveCfg = session.configStatus()?.live
         val wantsGeminiLive = liveCfg?.provider == "gemini" || (liveCfg?.configured == true && liveCfg.provider == null)
         if (wantsGeminiLive || liveCfg == null) {
-            phase = CallPhase.WORKING
             val attempt = runCatching { session.startLiveSession(current.id, current.threadId) }
             val res = attempt.getOrNull()
+            if (callEnded) {
+                val appScope = (context.applicationContext as? OpenMausApp)?.appScope ?: scope
+                res?.call?.callId?.let { id ->
+                    appScope.launch(kotlinx.coroutines.Dispatchers.IO) { session.endLiveCall(id) }
+                }
+                liveConnecting = false
+                return@LaunchedEffect
+            }
             val gemini = res?.transport?.session
             if (res != null && res.transport.type == "gemini" && gemini != null) {
                 liveCallId = res.call.callId
                 liveActive = true
+                liveConnecting = false
+                note = CallRules.clearStaleNoVoiceNote(note, current.name, isJa)
                 val client = GeminiLiveClient(
                     session = session,
                     liveSession = gemini,
                     relayToken = res.transport.relayToken,
-                    onConnected = { phase = CallPhase.LISTENING },
+                    onConnected = {
+                        phase = CallPhase.LISTENING
+                        note = CallRules.clearStaleNoVoiceNote(note, current.name, isJa)
+                    },
                     onSpeakingChanged = { isSpeaking ->
                         phase = if (isSpeaking) CallPhase.SPEAKING else CallPhase.LISTENING
+                        if (isSpeaking) {
+                            note = CallRules.clearStaleNoVoiceNote(note, current.name, isJa)
+                        }
                     },
                     onHeard = { text ->
                         liveHeard = text
@@ -354,6 +409,7 @@ internal fun CallScreen(
                     onNotice = { msg -> note = msg },
                     onEnded = { reason ->
                         liveActive = false
+                        liveConnecting = false
                         liveClient = null
                         callEnded = true
                         if (reason != "ended") {
@@ -371,8 +427,10 @@ internal fun CallScreen(
                 return@LaunchedEffect
             }
             res?.call?.callId?.let { id -> scope.launch { session.endLiveCall(id) } }
+            liveConnecting = false
             if (wantsGeminiLive || attempt.isFailure) {
                 // Never silently drop to fake STT+TTS when Gemini Live is configured or session start failed.
+                liveFailed = true
                 val err = attempt.exceptionOrNull()?.message
                 note = err ?: if (isJa) "Gemini Live 通話の開始に失敗しました。" else "Failed to start Gemini Live call."
                 return@LaunchedEffect
@@ -382,7 +440,9 @@ internal fun CallScreen(
     }
 
     LaunchedEffect(messages, current.busy, isJa) {
-        if (!started || liveActive) return@LaunchedEffect
+        if (!CallRules.shouldRunTurnFallback(started, liveActive, liveConnecting, liveCallId != null, liveFailed)) {
+            return@LaunchedEffect
+        }
         val fresh = messages.filter { it.id !in spokenIds }
         spokenIds += fresh.map { it.id }
         val pendingCard = messages.lastOrNull { it.card?.isPending == true }
@@ -423,6 +483,7 @@ internal fun CallScreen(
         microphone.stop()
         speaker.stop()
         liveActive = false
+        liveConnecting = false
         liveClient?.close()
         liveClient = null
         CallForegroundService.stop(context)
@@ -479,94 +540,249 @@ internal fun CallScreen(
     }
     val elapsedLabel = String.format("%02d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
 
-    if (minimized) {
-        Box(
+    if (displayMode == CallDisplayMode.BUBBLE || displayMode == CallDisplayMode.COMPACT) {
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .fillMaxSize()
                 .zIndex(100f),
         ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                shadowElevation = 10.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(Dp.Hairline, AppColors.hairline, RoundedCornerShape(20.dp))
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onExpand),
-            ) {
-                Row(
+            val density = LocalDensity.current
+            val containerWidthPx = with(density) { maxWidth.toPx() }
+            val containerHeightPx = with(density) { maxHeight.toPx() }
+            val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+            val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+            val topSafePx = statusBarTopPx + with(density) { CallOverlayPlacement.TOP_SAFE_CLEARANCE_DP.dp.toPx() }
+            val bottomSafePx = navBarBottomPx + with(density) { CallOverlayPlacement.BOTTOM_SAFE_CLEARANCE_DP.dp.toPx() }
+            val edgeMarginPx = with(density) { CallOverlayPlacement.EDGE_MARGIN_DP.dp.toPx() }
+
+            if (displayMode == CallDisplayMode.BUBBLE) {
+                var bubbleWidthPx by remember { mutableStateOf(with(density) { 104.dp.toPx() }) }
+                var bubbleHeightPx by remember { mutableStateOf(with(density) { 44.dp.toPx() }) }
+                var isDragging by remember { mutableStateOf(false) }
+                var dragX by remember { mutableStateOf(0f) }
+                var dragY by remember { mutableStateOf(0f) }
+
+                val maxXPx = (containerWidthPx - edgeMarginPx - bubbleWidthPx).coerceAtLeast(edgeMarginPx)
+                val maxYPx = (containerHeightPx - bottomSafePx - bubbleHeightPx).coerceAtLeast(topSafePx)
+                val restingX = if (bubbleOnRight) maxXPx else edgeMarginPx
+                val restingY = CallOverlayPlacement.yOffsetFromFraction(bubbleYFraction, topSafePx, maxYPx)
+                val displayX = if (isDragging) dragX.coerceIn(edgeMarginPx, maxXPx) else restingX
+                val displayY = if (isDragging) CallOverlayPlacement.clampY(dragY, topSafePx, maxYPx) else restingY
+
+                val latestRestingX by rememberUpdatedState(restingX)
+                val latestRestingY by rememberUpdatedState(restingY)
+                val latestMinX by rememberUpdatedState(edgeMarginPx)
+                val latestMaxX by rememberUpdatedState(maxXPx)
+                val latestMinY by rememberUpdatedState(topSafePx)
+                val latestMaxY by rememberUpdatedState(maxYPx)
+                val latestContainerWidth by rememberUpdatedState(containerWidthPx)
+                val latestBubbleWidth by rememberUpdatedState(bubbleWidthPx)
+                val latestOnUpdatePosition by rememberUpdatedState(onUpdateBubblePosition)
+
+                val dotColor = if (liveActive && liveMuted) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    AppColors.status.success
+                }
+                val bubbleDescription = if (isJa) {
+                    "${current.name}、$phaseLabel、$elapsedLabel。タップして通話操作を表示"
+                } else {
+                    "${current.name}, $phaseLabel, $elapsedLabel. Tap to show call controls"
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(0.5.dp, AppColors.hairline),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .offset { IntOffset(displayX.roundToInt(), displayY.roundToInt()) }
+                        .onSizeChanged { size ->
+                            bubbleWidthPx = size.width.toFloat()
+                            bubbleHeightPx = size.height.toFloat()
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragX = latestRestingX
+                                    dragY = latestRestingY
+                                    isDragging = true
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragX = (dragX + dragAmount.x).coerceIn(latestMinX, latestMaxX)
+                                    dragY = CallOverlayPlacement.clampY(
+                                        rawY = dragY + dragAmount.y,
+                                        minY = latestMinY,
+                                        maxY = latestMaxY,
+                                    )
+                                },
+                                onDragEnd = {
+                                    val centerX = dragX + latestBubbleWidth / 2f
+                                    val snapRight = CallOverlayPlacement.snapToRight(centerX, latestContainerWidth)
+                                    val newFraction = CallOverlayPlacement.yFractionFromOffset(
+                                        y = dragY,
+                                        minY = latestMinY,
+                                        maxY = latestMaxY,
+                                    )
+                                    isDragging = false
+                                    latestOnUpdatePosition(snapRight, newFraction)
+                                },
+                                onDragCancel = { isDragging = false },
+                            )
+                        }
+                        .clip(CircleShape)
+                        .clickable { changeMode(CallDisplayMode.COMPACT) }
+                        .semantics { contentDescription = bubbleDescription }
+                        .testTag("call-bubble"),
                 ) {
-                    BotAvatar(
-                        bot = current,
-                        size = 34.dp,
-                        state = if (phase == CallPhase.SPEAKING) MausState.HAPPY else MausState.IDLE,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(modifier = Modifier.size(28.dp)) {
+                            BotAvatar(
+                                bot = current,
+                                size = 28.dp,
+                                state = if (phase == CallPhase.SPEAKING) MausState.HAPPY else MausState.IDLE,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .background(dotColor, CircleShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                            )
+                        }
                         Text(
-                            text = current.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            text = elapsedLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "$phaseLabel · $elapsedLabel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = secondaryTint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (liveActive) {
+                }
+            } else {
+                var compactHeightPx by remember { mutableStateOf(with(density) { 64.dp.toPx() }) }
+                val compactMaxYPx = (containerHeightPx - bottomSafePx - compactHeightPx).coerceAtLeast(topSafePx)
+                val compactY = CallOverlayPlacement.yOffsetFromFraction(bubbleYFraction, topSafePx, compactMaxYPx)
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(0.5.dp, AppColors.hairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = CallOverlayPlacement.EDGE_MARGIN_DP.dp)
+                        .offset { IntOffset(0, compactY.roundToInt()) }
+                        .onSizeChanged { size -> compactHeightPx = size.height.toFloat() }
+                        .testTag("call-compact-card"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { changeMode(CallDisplayMode.FULL) }
+                                .padding(vertical = 2.dp)
+                                .testTag("call-expand-full"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BotAvatar(
+                                bot = current,
+                                size = 34.dp,
+                                state = if (phase == CallPhase.SPEAKING) MausState.HAPPY else MausState.IDLE,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = current.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "$phaseLabel · $elapsedLabel",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = secondaryTint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         TouchTarget(
-                            onClick = ::interrupt,
-                            size = 38.dp,
-                            contentDescription = if (liveMuted) strings.unmuteLabel else strings.muteLabel,
+                            onClick = { changeMode(CallDisplayMode.BUBBLE) },
+                            size = 36.dp,
+                            contentDescription = if (isJa) "最小化" else "Minimize",
+                            modifier = Modifier.testTag("call-minimize-bubble"),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
-                                    .background(
-                                        if (liveMuted) MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
-                                        else secondaryTint.copy(alpha = 0.16f),
-                                        CircleShape,
-                                    ),
+                                    .background(secondaryTint.copy(alpha = 0.14f), CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_mic),
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
                                     contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
-                    }
-                    TouchTarget(
-                        onClick = ::hangUp,
-                        size = 38.dp,
-                        contentDescription = strings.hangUp,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .background(MaterialTheme.colorScheme.error, CircleShape),
-                            contentAlignment = Alignment.Center,
+                        if (liveActive) {
+                            TouchTarget(
+                                onClick = ::interrupt,
+                                size = 36.dp,
+                                contentDescription = if (liveMuted) strings.unmuteLabel else strings.muteLabel,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .background(
+                                            if (liveMuted) MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
+                                            else secondaryTint.copy(alpha = 0.16f),
+                                            CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_mic),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        TouchTarget(
+                            onClick = ::hangUp,
+                            size = 36.dp,
+                            contentDescription = strings.hangUp,
+                            modifier = Modifier.testTag("call-hangup"),
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_call_end),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onError,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(MaterialTheme.colorScheme.error, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_call_end),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onError,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -575,7 +791,7 @@ internal fun CallScreen(
         return
     }
 
-    BackHandler(enabled = !minimized) { onMinimize() }
+    BackHandler(enabled = displayMode == CallDisplayMode.FULL) { changeMode(CallDisplayMode.BUBBLE) }
     val pulse = rememberInfiniteTransition(label = "speaking")
     val breathe by pulse.animateFloat(
         initialValue = 1f,
@@ -615,7 +831,7 @@ internal fun CallScreen(
             ChromeButton(
                 icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                 contentDescription = strings.backLabel,
-                onClick = onMinimize,
+                onClick = { changeMode(CallDisplayMode.BUBBLE) },
                 size = 40.dp,
             )
         }
@@ -639,7 +855,7 @@ internal fun CallScreen(
             Text(text = current.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(
                 text = elapsedLabel,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 color = secondaryTint,
             )
             Text(text = phaseLabel, style = MaterialTheme.typography.bodyLarge, color = secondaryTint)
@@ -731,7 +947,12 @@ internal fun CallScreen(
                             )
                         }
                     }
-                    TouchTarget(onClick = ::hangUp, size = 68.dp, contentDescription = strings.hangUp) {
+                    TouchTarget(
+                        onClick = ::hangUp,
+                        size = 68.dp,
+                        contentDescription = strings.hangUp,
+                        modifier = Modifier.testTag("call-hangup"),
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(68.dp)
