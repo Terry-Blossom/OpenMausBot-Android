@@ -620,10 +620,10 @@ class FilePreviews(private val context: Context) {
 internal fun FilePreviewSheet(
     item: FilePreviewItem,
     onDismiss: () -> Unit,
-    onShare: () -> String?,
-    onOpen: () -> String?,
+    onShare: (FilePreviewItem) -> String?,
+    onOpen: (FilePreviewItem) -> String?,
     onSaveImage: (() -> SaveImageResult)? = null,
-    onApplyEdited: ((ByteArray, String) -> Unit)? = null,
+    onApplyEdited: ((ByteArray, String) -> String?)? = null,
 ) {
     var actionError by remember(item.file.absolutePath) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
@@ -660,8 +660,8 @@ internal fun FilePreviewSheet(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                         )
-                        TextButton(onClick = { actionError = onShare() }) { Text(strings.shareLabel) }
-                        TextButton(onClick = { actionError = onOpen() }) { Text(if (isJa) "開く" else "Open") }
+                        TextButton(onClick = { actionError = onShare(item) }) { Text(strings.shareLabel) }
+                        TextButton(onClick = { actionError = onOpen(item) }) { Text(if (isJa) "開く" else "Open") }
                     }
                     HorizontalDivider()
                     actionError?.let { message ->
@@ -765,16 +765,55 @@ internal fun updatedFilenameForEditedMime(filename: String, editedMime: String):
     return "$base.$ext"
 }
 
+/**
+ * Commits edited image bytes into the preview's own directory under the
+ * sanitized name its new MIME type implies. When the extension changes, the new
+ * file and its metadata are written first and the previous file is removed, so
+ * the viewer, FileProvider and share intent all resolve to the same bytes while
+ * the directory itself stays intact for [FilePreviews.dismiss].
+ */
+internal fun persistEditedPreviewItem(
+    current: FilePreviewItem,
+    editedBytes: ByteArray,
+    editedMime: String,
+): FilePreviewItem {
+    val updatedName = FilePreviewRules.sanitizeFilename(
+        updatedFilenameForEditedMime(current.filename, editedMime),
+    )
+    val directory = current.file.parentFile
+    if (directory == null || !directory.exists()) {
+        return FilePreviewItem(
+            file = current.file,
+            filename = updatedName,
+            contentType = editedMime,
+            data = editedBytes,
+        )
+    }
+    val target = File(directory, updatedName)
+    runCatching {
+        target.writeBytes(editedBytes)
+        if (target.absolutePath != current.file.absolutePath && current.file.exists()) {
+            current.file.delete()
+        }
+    }
+    return FilePreviewItem(
+        file = target,
+        filename = updatedName,
+        contentType = editedMime,
+        data = editedBytes,
+    )
+}
+
 @Composable
 private fun ImmersiveImageViewer(
     item: FilePreviewItem,
     isJa: Boolean,
     shareLabel: String,
     onDismiss: () -> Unit,
-    onShare: () -> String?,
-    onOpen: () -> String?,
+    onShare: (FilePreviewItem) -> String?,
+    onOpen: (FilePreviewItem) -> String?,
     onSaveImage: (() -> SaveImageResult)?,
-    onApplyEdited: ((ByteArray, String) -> Unit)? = null,
+    onApplyEdited: ((ByteArray, String) -> String?)? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -844,8 +883,9 @@ private fun ImmersiveImageViewer(
                     applyingEdit = true
                     scope.launch {
                         try {
+                            val sourceItem = activeItem
                             val rendered = withContext(Dispatchers.Default) {
-                                renderEditedImage(activeItem.data, activeItem.contentType, editState)
+                                renderEditedImage(sourceItem.data, sourceItem.contentType, editState)
                             }
                             if (rendered == null) {
                                 feedback = SaveImageResult(
@@ -855,23 +895,21 @@ private fun ImmersiveImageViewer(
                                 return@launch
                             }
                             val (editedBytes, editedMime) = rendered
+                            // Validate before anything is committed. A rejection keeps
+                            // the editor open with the reason shown and leaves the
+                            // item, bitmap, disk file and attachment draft untouched.
+                            val applyError = onApplyEdited?.invoke(editedBytes, editedMime)
+                            if (applyError != null) {
+                                feedback = SaveImageResult(ok = false, message = applyError)
+                                return@launch
+                            }
                             val editedBitmap = withContext(Dispatchers.Default) {
                                 decodeAttachmentImage(editedBytes, AttachmentImageRules.FULL_SCREEN_EDGE)
                             }
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    if (activeItem.file.parentFile?.exists() == true) {
-                                        activeItem.file.writeBytes(editedBytes)
-                                    }
-                                }
+                            val updatedItem = withContext(Dispatchers.IO) {
+                                persistEditedPreviewItem(sourceItem, editedBytes, editedMime)
                             }
-                            val updatedName = updatedFilenameForEditedMime(activeItem.filename, editedMime)
-                            activeItem = FilePreviewItem(
-                                file = activeItem.file,
-                                filename = updatedName,
-                                contentType = editedMime,
-                                data = editedBytes,
-                            )
+                            activeItem = updatedItem
                             if (editedBitmap != null) {
                                 bitmap = editedBitmap
                                 finished = true
@@ -881,7 +919,6 @@ private fun ImmersiveImageViewer(
                                 ok = true,
                                 message = if (isJa) "編集を適用しました" else "Edits applied",
                             )
-                            onApplyEdited?.invoke(editedBytes, editedMime)
                         } catch (error: kotlinx.coroutines.CancellationException) {
                             throw error
                         } catch (_: Throwable) {
@@ -1047,7 +1084,7 @@ private fun ImmersiveImageViewer(
                         enabled = !applyingEdit,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         onClick = {
-                            val err = onShare()
+                            val err = onShare(activeItem)
                             if (err != null) feedback = SaveImageResult(ok = false, message = err)
                         },
                     ) {
@@ -1069,7 +1106,7 @@ private fun ImmersiveImageViewer(
                         enabled = !applyingEdit,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         onClick = {
-                            val err = onOpen()
+                            val err = onOpen(activeItem)
                             if (err != null) feedback = SaveImageResult(ok = false, message = err)
                         },
                     ) {

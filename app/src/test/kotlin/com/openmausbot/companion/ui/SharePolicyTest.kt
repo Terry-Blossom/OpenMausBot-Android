@@ -123,6 +123,43 @@ class SharePolicyTest {
     }
 
     @Test
+    fun classifyStreamTreatsNamedTextSourcesAsFilesAndKeepsAnonymousTextAsText() {
+        // Named HTML, source code and stylesheets are files, not chat text.
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/html", "page.html"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/html", "index.htm"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/x-python", "script.py"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/javascript", "app.js"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/javascript", "app.mjs"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/x-kotlin", "Main.kt"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/x-java-source", "Main.java"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/css", "styles.css"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/html; charset=utf-8", "page.html"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/plain", "build.gradle.kts"))
+
+        // text/* types that DOCUMENT_MIMES already lists (text/plain, text/markdown,
+        // text/csv, ...) stay files even without a file name or extension.
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/plain", null))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/plain", "README"))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/plain", "notes."))
+        assertEquals(SharePolicy.StreamKind.FILE, SharePolicy.classifyStream("text/plain", ".bashrc"))
+
+        // Pure text streams outside DOCUMENT_MIMES without a file name or extension stay chat text.
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/html", null))
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/x-python", null))
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/html", ""))
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/html", "   "))
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/html", "README"))
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/x-python", "script"))
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/html", "notes."))
+        assertEquals(SharePolicy.StreamKind.TEXT, SharePolicy.classifyStream("text/css", ".bashrc"))
+
+        // URL streams are still recognised before the named-text rule.
+        assertEquals(SharePolicy.StreamKind.URL, SharePolicy.classifyStream("text/x-uri", null))
+        assertEquals(SharePolicy.StreamKind.URL, SharePolicy.classifyStream("text/uri-list", "links.txt"))
+        assertEquals(SharePolicy.StreamKind.URL, SharePolicy.classifyStream("text/x-uri", "link.html"))
+    }
+
+    @Test
     fun hostedRouteLabelAndAmbiguousErrorsStaySpecific() {
         val hosted = CompanionEndpoint.create("https://pair.example", CompanionEndpointKind.HOSTED, 0)!!
         val connection = Connection(id = "air", name = "Air", host = "air.local", port = 8810, activeEndpoint = hosted)

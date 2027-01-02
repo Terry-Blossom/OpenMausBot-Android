@@ -262,8 +262,8 @@ internal fun FilesScreen(
                     preview = null
                     scope.launch(Dispatchers.IO) { filePreviews.dismiss(item) }
                 },
-                onShare = { filePreviews.share(item, isJa) },
-                onOpen = { filePreviews.openWithSystem(item, isJa) },
+                onShare = { currentItem -> filePreviews.share(currentItem, isJa) },
+                onOpen = { currentItem -> filePreviews.openWithSystem(currentItem, isJa) },
             )
         }
     }

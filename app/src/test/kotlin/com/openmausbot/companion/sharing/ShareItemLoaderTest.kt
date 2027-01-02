@@ -220,11 +220,12 @@ class ShareItemLoaderTest {
 
     @Test
     fun sharedTextFileExceedingByteCeilingStopsEarlyAndThrowsTooMuchText() {
-        // text/plain is classified as a document attachment (StreamKind.FILE);
-        // text/x-note exercises the StreamKind.TEXT -> readText() path.
-        val uri = Uri.parse("content://$AUTHORITY/huge.note")
+        // A text/* stream that carries no file extension stays chat text
+        // (StreamKind.TEXT -> readText()); a named file such as huge.note or
+        // page.html is classified as StreamKind.FILE and copied instead (#65).
+        val uri = Uri.parse("content://$AUTHORITY/huge")
         provider.types[uri.toString()] = "text/x-note"
-        provider.names[uri.toString()] = "huge.note"
+        provider.names[uri.toString()] = "huge"
         var bytesRead = 0L
         shadowOf(resolver).registerInputStreamSupplier(uri) {
             object : java.io.InputStream() {

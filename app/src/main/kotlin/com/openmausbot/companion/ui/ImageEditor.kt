@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -147,7 +148,45 @@ internal fun computeCenterCropRect(width: Int, height: Int, ratio: Float?): Crop
 internal fun rotateNormalizedRotation90(rotationDegrees: Int): Int =
     (((rotationDegrees + 90) % 360) + 360) % 360
 
-private fun rotateStrokesClockwise90(strokes: List<EditStroke>): List<EditStroke> =
+/**
+ * The crop window expressed as fractions of the full (rotation/flip applied,
+ * pre-crop) image. Pure geometry shared by input, preview and export so a
+ * stroke keeps its place on the picture when the crop ratio changes.
+ */
+internal data class CropWindow(val left: Float, val top: Float, val width: Float, val height: Float)
+
+/** Normalized crop window for [ratio] inside a `[fullWidth] x [fullHeight]` image. */
+internal fun computeCropWindow(fullWidth: Int, fullHeight: Int, ratio: Float?): CropWindow {
+    val safeWidth = fullWidth.coerceAtLeast(1)
+    val safeHeight = fullHeight.coerceAtLeast(1)
+    val rect = computeCenterCropRect(safeWidth, safeHeight, ratio)
+    return CropWindow(
+        left = rect.left.toFloat() / safeWidth.toFloat(),
+        top = rect.top.toFloat() / safeHeight.toFloat(),
+        width = rect.width.toFloat() / safeWidth.toFloat(),
+        height = rect.height.toFloat() / safeHeight.toFloat(),
+    )
+}
+
+/**
+ * Projects a full-image normalized point into the cropped preview's normalized
+ * space. Deliberately unclamped: points outside the crop window land outside
+ * `[0, 1]` and are clipped by the drawing canvas rather than pinned to an edge.
+ */
+internal fun fullToCroppedNormalized(point: NormalizedPoint, window: CropWindow): NormalizedPoint =
+    NormalizedPoint(
+        x = (point.x - window.left) / window.width,
+        y = (point.y - window.top) / window.height,
+    )
+
+/** Inverse of [fullToCroppedNormalized]: a preview point back to the full image. */
+internal fun croppedToFullNormalized(point: NormalizedPoint, window: CropWindow): NormalizedPoint =
+    NormalizedPoint(
+        x = window.left + point.x * window.width,
+        y = window.top + point.y * window.height,
+    )
+
+internal fun rotateStrokesClockwise90(strokes: List<EditStroke>): List<EditStroke> =
     strokes.map { stroke ->
         stroke.copy(
             points = stroke.points.map { p ->
@@ -156,7 +195,7 @@ private fun rotateStrokesClockwise90(strokes: List<EditStroke>): List<EditStroke
         )
     }
 
-private fun flipStrokesHorizontal(strokes: List<EditStroke>): List<EditStroke> =
+internal fun flipStrokesHorizontal(strokes: List<EditStroke>): List<EditStroke> =
     strokes.map { stroke ->
         stroke.copy(
             points = stroke.points.map { p ->
@@ -270,7 +309,11 @@ internal fun renderEditedImage(
             } else {
                 track(cropped.copy(Bitmap.Config.ARGB_8888, true))
             }
-            drawStrokesOnBitmap(mutable, edit.strokes)
+            drawStrokesOnBitmap(
+                mutable,
+                edit.strokes,
+                computeCropWindow(bounded.width, bounded.height, edit.cropAspect.ratio),
+            )
             mutable
         }
 
@@ -293,7 +336,12 @@ internal fun renderEditedImage(
     }
 }
 
-private fun drawStrokesOnBitmap(target: Bitmap, strokes: List<EditStroke>) {
+/**
+ * Draws [strokes] (full-image normalized coordinates) onto the already cropped
+ * [target] bitmap. Each point is projected into the crop window without being
+ * clamped first, so the bitmap's own canvas clips anything outside it.
+ */
+private fun drawStrokesOnBitmap(target: Bitmap, strokes: List<EditStroke>, cropWindow: CropWindow) {
     val canvas = android.graphics.Canvas(target)
     val strokeWidthPx = (max(target.width, target.height) * STROKE_WIDTH_RATIO).coerceIn(4f, 24f)
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -307,30 +355,40 @@ private fun drawStrokesOnBitmap(target: Bitmap, strokes: List<EditStroke>) {
     for (stroke in strokes) {
         if (stroke.points.isEmpty()) continue
         paint.color = stroke.colorArgb.toInt()
-        if (stroke.points.size == 1) {
-            val pt = stroke.points[0]
+        val projected = stroke.points.map { fullToCroppedNormalized(it, cropWindow) }
+        if (projected.size == 1) {
+            val pt = projected[0]
             paint.style = android.graphics.Paint.Style.FILL
-            canvas.drawCircle(
-                pt.x.coerceIn(0f, 1f) * w,
-                pt.y.coerceIn(0f, 1f) * h,
-                strokeWidthPx / 2f,
-                paint,
-            )
+            canvas.drawCircle(pt.x * w, pt.y * h, strokeWidthPx / 2f, paint)
             paint.style = android.graphics.Paint.Style.STROKE
         } else {
             val path = android.graphics.Path()
-            val first = stroke.points[0]
-            path.moveTo(first.x.coerceIn(0f, 1f) * w, first.y.coerceIn(0f, 1f) * h)
-            for (index in 1 until stroke.points.size) {
-                val pt = stroke.points[index]
-                path.lineTo(pt.x.coerceIn(0f, 1f) * w, pt.y.coerceIn(0f, 1f) * h)
+            val first = projected[0]
+            path.moveTo(first.x * w, first.y * h)
+            for (index in 1 until projected.size) {
+                val pt = projected[index]
+                path.lineTo(pt.x * w, pt.y * h)
             }
             canvas.drawPath(path, paint)
         }
     }
 }
 
-private fun transformPreviewBitmap(source: ImageBitmap, edit: ImageEditState): ImageBitmap? {
+/**
+ * What the preview shows: the cropped bitmap actually painted on screen, the
+ * pixel size of the full (rotation/flip applied, pre-crop) image it came from,
+ * and the crop aspect that bitmap was cut with. Carrying [cropAspect] in the
+ * frame keeps the stroke crop window aligned with the painted bitmap even while
+ * a new selection is still being rendered off the main thread.
+ */
+private data class EditorPreviewFrame(
+    val bitmap: ImageBitmap,
+    val fullWidth: Int,
+    val fullHeight: Int,
+    val cropAspect: CropAspect,
+)
+
+private fun transformPreviewBitmap(source: ImageBitmap, edit: ImageEditState): EditorPreviewFrame? {
     val activeBitmaps = mutableListOf<Bitmap>()
     fun track(bmp: Bitmap): Bitmap {
         activeBitmaps.add(bmp)
@@ -376,7 +434,7 @@ private fun transformPreviewBitmap(source: ImageBitmap, edit: ImageEditState): I
         }
         // Keep the returned bitmap alive by removing it from the cleanup list.
         activeBitmaps.remove(result)
-        result.asImageBitmap()
+        EditorPreviewFrame(result.asImageBitmap(), transformed.width, transformed.height, edit.cropAspect)
     } catch (_: OutOfMemoryError) {
         null
     } catch (_: Throwable) {
@@ -476,14 +534,18 @@ internal fun ImageEditorOverlay(
     var cropPanelOpen by remember(sourceImage) { mutableStateOf(false) }
     var selectedColor by remember { mutableStateOf(EDIT_PEN_COLORS.first()) }
     var activeStrokePoints by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
-    var previewBitmap by remember(sourceImage) { mutableStateOf<ImageBitmap?>(sourceImage) }
+    var previewFrame by remember(sourceImage) {
+        mutableStateOf(
+            EditorPreviewFrame(sourceImage, sourceImage.width, sourceImage.height, CropAspect.ORIGINAL),
+        )
+    }
 
     LaunchedEffect(sourceImage, editState.rotationDegrees, editState.flipHorizontal, editState.cropAspect) {
         val updated = withContext(Dispatchers.Default) {
             transformPreviewBitmap(sourceImage, editState)
         }
         if (updated != null) {
-            previewBitmap = updated
+            previewFrame = updated
         }
     }
 
@@ -543,7 +605,12 @@ internal fun ImageEditorOverlay(
                 .padding(12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val activePreview = previewBitmap ?: sourceImage
+            val activeFrame = previewFrame
+            val activePreview = activeFrame.bitmap
+            // Use the aspect recorded in the frame, not the live edit state: while a
+            // newly selected crop is being rendered, the painted bitmap is still the
+            // old one and the stroke projection must match it.
+            val cropWindow = computeCropWindow(activeFrame.fullWidth, activeFrame.fullHeight, activeFrame.cropAspect.ratio)
             if (constraints.maxWidth > 0 && constraints.maxHeight > 0 && activePreview.width > 0 && activePreview.height > 0) {
                 val scale = minOf(
                     constraints.maxWidth.toFloat() / activePreview.width.toFloat(),
@@ -556,7 +623,8 @@ internal fun ImageEditorOverlay(
                 Box(
                     modifier = Modifier
                         .size(displayWidth, displayHeight)
-                        .pointerInput(penMode, selectedColor, activePreview) {
+                        .clipToBounds()
+                        .pointerInput(penMode, selectedColor, activePreview, cropWindow) {
                             if (!penMode) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -564,10 +632,15 @@ internal fun ImageEditorOverlay(
                                 down.consume()
                                 val w = size.width.toFloat().coerceAtLeast(1f)
                                 val h = size.height.toFloat().coerceAtLeast(1f)
+                                // Pointer positions are preview (cropped) normalized;
+                                // strokes are stored in full-image normalized space.
                                 val points = mutableListOf(
-                                    NormalizedPoint(
-                                        (down.position.x / w).coerceIn(0f, 1f),
-                                        (down.position.y / h).coerceIn(0f, 1f),
+                                    croppedToFullNormalized(
+                                        NormalizedPoint(
+                                            (down.position.x / w).coerceIn(0f, 1f),
+                                            (down.position.y / h).coerceIn(0f, 1f),
+                                        ),
+                                        cropWindow,
                                     ),
                                 )
                                 activeStrokePoints = points.toList()
@@ -580,11 +653,13 @@ internal fun ImageEditorOverlay(
                                         break
                                     }
                                     change.consume()
-                                    val nx = (change.position.x / w).coerceIn(0f, 1f)
-                                    val ny = (change.position.y / h).coerceIn(0f, 1f)
-                                    val last = points.last()
-                                    if (hypot(nx - last.x, ny - last.y) > 0.002f) {
-                                        points.add(NormalizedPoint(nx, ny))
+                                    val previewPoint = NormalizedPoint(
+                                        (change.position.x / w).coerceIn(0f, 1f),
+                                        (change.position.y / h).coerceIn(0f, 1f),
+                                    )
+                                    val lastPreview = fullToCroppedNormalized(points.last(), cropWindow)
+                                    if (hypot(previewPoint.x - lastPreview.x, previewPoint.y - lastPreview.y) > 0.002f) {
+                                        points.add(croppedToFullNormalized(previewPoint, cropWindow))
                                         activeStrokePoints = points.toList()
                                     }
                                 }
@@ -605,11 +680,14 @@ internal fun ImageEditorOverlay(
                     )
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val strokeWidthPx = (max(size.width, size.height) * STROKE_WIDTH_RATIO).coerceIn(4f, 20f)
+                        // Strokes are full-image normalized; project them into the
+                        // cropped preview without clamping so the clipped Box trims them.
                         fun drawStroke(points: List<NormalizedPoint>, colorArgb: Long) {
                             if (points.isEmpty()) return
                             val color = Color(colorArgb)
-                            if (points.size == 1) {
-                                val pt = points[0]
+                            val projected = points.map { fullToCroppedNormalized(it, cropWindow) }
+                            if (projected.size == 1) {
+                                val pt = projected[0]
                                 drawCircle(
                                     color = color,
                                     radius = strokeWidthPx / 2f,
@@ -617,9 +695,9 @@ internal fun ImageEditorOverlay(
                                 )
                             } else {
                                 val path = Path().apply {
-                                    moveTo(points[0].x * size.width, points[0].y * size.height)
-                                    for (i in 1 until points.size) {
-                                        lineTo(points[i].x * size.width, points[i].y * size.height)
+                                    moveTo(projected[0].x * size.width, projected[0].y * size.height)
+                                    for (i in 1 until projected.size) {
+                                        lineTo(projected[i].x * size.width, projected[i].y * size.height)
                                     }
                                 }
                                 drawPath(

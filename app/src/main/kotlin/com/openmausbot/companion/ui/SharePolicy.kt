@@ -81,10 +81,21 @@ object SharePolicy {
         }
         val inferred = fileName?.substringAfterLast('.', "")?.lowercase()?.let(::mimeForExtension)
         if (inferred in IMAGE_MIMES) return StreamKind.IMAGE
-        if (normalized in DOCUMENT_MIMES || inferred in DOCUMENT_MIMES) return StreamKind.FILE
         if (normalized == "text/x-uri" || normalized == "text/uri-list") return StreamKind.URL
-        if (normalized.startsWith("text/")) return StreamKind.TEXT
+        if (normalized in DOCUMENT_MIMES || inferred in DOCUMENT_MIMES) return StreamKind.FILE
+        if (normalized.startsWith("text/")) {
+            // Source code and HTML arrive as text/* but are files worth keeping
+            // whole; only extension-less text streams stay chat text.
+            return if (hasFileExtension(fileName)) StreamKind.FILE else StreamKind.TEXT
+        }
         return StreamKind.FILE
+    }
+
+    /** True when [fileName] ends with a real extension such as `.html` or `.py`. */
+    internal fun hasFileExtension(fileName: String?): Boolean {
+        val name = fileName?.trim().orEmpty()
+        val dot = name.lastIndexOf('.')
+        return dot > 0 && dot < name.lastIndex && name.substring(dot + 1).isNotBlank()
     }
 
     fun mimeForExtension(extension: String): String? = when (extension.lowercase()) {
