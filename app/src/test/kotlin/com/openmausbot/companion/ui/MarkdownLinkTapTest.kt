@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.test.click
@@ -48,6 +49,7 @@ class MarkdownLinkTapTest {
         val opened = mutableListOf<String>()
         compose.setContent {
             CompanionTheme(darkTheme = false) {
+                val interactionSource = remember { MutableInteractionSource() }
                 Box(
                     Modifier.pointerInput(Unit) {
                         detectTapGestures { }
@@ -57,7 +59,7 @@ class MarkdownLinkTapTest {
                         item {
                             Box(
                                 Modifier.combinedClickable(
-                                    interactionSource = MutableInteractionSource(),
+                                    interactionSource = interactionSource,
                                     indication = null,
                                     onLongClick = {},
                                     onClick = {},

@@ -1,5 +1,6 @@
 package com.openmausbot.companion.update
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipData
@@ -366,6 +367,9 @@ class ApkInstaller(
             return null
         }
 
+        // The API 28 calls below sit behind the sdkInt guard; lint only tracks
+        // Build.VERSION.SDK_INT, so the guarded branch is suppressed here.
+        @SuppressLint("NewApi")
         internal fun signingCertificateDigests(
             packageInfo: PackageInfo,
             sdkInt: Int = Build.VERSION.SDK_INT,

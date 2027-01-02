@@ -2226,6 +2226,53 @@ private fun LoadedChat(
 
     filePreview?.let { item ->
         val editingId = previewingAttachmentId
+        // Each callback receives the viewer's latest item, so a shared or opened
+        // image after in-place editing carries the edited file, MIME and name.
+        val applyEdited: ((ByteArray, String) -> String?)? = if (editingId != null) {
+            { bytes, mime ->
+                when (
+                    val decision = decideEditedAttachment(
+                        attachments = attachmentDraft.items,
+                        targetId = editingId,
+                        fallbackFilename = item.filename,
+                        editedBytes = bytes,
+                        editedMime = mime,
+                        isJa = isJa,
+                    )
+                ) {
+                    is EditedAttachmentDecision.Rejected -> decision.message
+                    is EditedAttachmentDecision.Accepted -> {
+                        decision.attachment?.let { updated ->
+                            if (decision.index in attachmentDraft.items.indices) {
+                                attachmentDraft.items[decision.index] = updated
+                            }
+                        }
+                        val normalizedMime = AttachmentPolicy.normalizedMime(mime)
+                        val updatedName = decision.filename
+                        val requestGeneration = filePreviews.beginRequest()
+                        fileDownloadJob?.cancel()
+                        fileDownloadJob = scope.launch {
+                            val updatedItem = withContext(Dispatchers.IO) {
+                                filePreviews.store(
+                                    DownloadedFile(
+                                        filename = updatedName,
+                                        contentType = normalizedMime,
+                                        data = bytes,
+                                    ),
+                                    requestGeneration,
+                                )
+                            }
+                            if (updatedItem != null && filePreviews.isCurrent(requestGeneration)) {
+                                filePreview = updatedItem
+                            }
+                        }
+                        null
+                    }
+                }
+            }
+        } else {
+            null
+        }
         FilePreviewSheet(
             item = item,
             onDismiss = {
@@ -2233,56 +2280,11 @@ private fun LoadedChat(
                 previewingAttachmentId = null
                 scope.launch(Dispatchers.IO) { filePreviews.dismiss(item) }
             },
-            onShare = { filePreviews.share(item, isJa) },
-            onOpen = { filePreviews.openWithSystem(item, isJa) },
-            onApplyEdited = if (editingId != null) {
-                { bytes, mime ->
-                    val normalizedMime = AttachmentPolicy.normalizedMime(mime)
-                    val ext = AttachmentImportRules.extensionForImageMime(normalizedMime)
-                    val idx = attachmentDraft.items.indexOfFirst { it.id == editingId }
-                    val updatedName = if (idx >= 0) {
-                        val old = attachmentDraft.items[idx]
-                        val nextName = replaceImageExtension(old.name, ext)
-                        attachmentDraft.items[idx] = PendingMessageAttachment(
-                            id = old.id,
-                            data = bytes,
-                            name = nextName,
-                            mime = normalizedMime,
-                            kind = old.kind,
-                        )
-                        nextName
-                    } else {
-                        replaceImageExtension(item.filename, ext)
-                    }
-                    val requestGeneration = filePreviews.beginRequest()
-                    fileDownloadJob?.cancel()
-                    fileDownloadJob = scope.launch {
-                        val updatedItem = withContext(Dispatchers.IO) {
-                            filePreviews.store(
-                                DownloadedFile(
-                                    filename = updatedName,
-                                    contentType = normalizedMime,
-                                    data = bytes,
-                                ),
-                                requestGeneration,
-                            )
-                        }
-                        if (updatedItem != null && filePreviews.isCurrent(requestGeneration)) {
-                            filePreview = updatedItem
-                        }
-                    }
-                }
-            } else {
-                null
-            },
+            onShare = { currentItem -> filePreviews.share(currentItem, isJa) },
+            onOpen = { currentItem -> filePreviews.openWithSystem(currentItem, isJa) },
+            onApplyEdited = applyEdited,
         )
     }
-}
-
-private fun replaceImageExtension(name: String, newExt: String): String {
-    val dot = name.lastIndexOf('.')
-    val base = if (dot > 0) name.substring(0, dot) else name
-    return "$base.$newExt"
 }
 
 private fun isGenericTeammateName(name: String?): Boolean {
